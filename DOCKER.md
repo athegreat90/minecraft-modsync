@@ -14,6 +14,10 @@ A conventional dev include exists at `docker/dev/compose.yaml`; the meaningful d
 
 Troubleshoot DNS and HTTPS from each host independently, then identity/authentication, mapping permissions and database readiness. Never solve a permission failure by mounting the Docker socket or making all Minecraft files writable.
 
+## Dependency mirror (integration test only)
+
+Both Dockerfiles accept an optional `MAVEN_MIRROR_URL` build argument, searched before Maven Central (see `settings.gradle.kts`). Only `scripts/integration/distributed.py` sets it, to `https://maven-central.storage-download.googleapis.com/maven2/`, a Google-hosted mirror that Google does not officially support. Set the environment variable `MAVEN_MIRROR_URL` to empty to run the test against Central only. Do not set it for images you publish or deploy.
+
 ## Administration interface
 
 The server image contains the compiled Angular application and serves it on the same port as the API under `/ui` (sign-in at `/ui/login`). The image build has an extra Node stage (`node:24.23.0-alpine3.24`) that runs `npm ci` and `npm run build`; the runtime image is `eclipse-temurin:25.0.5.1_2-jre-alpine-3.24` (Alpine/musl, JRE only, no Node; the build stage is `gradle:9.9.3-jdk25-alpine`). Terminate TLS in front of it (or use the built-in keystore settings) so the session cookie is only sent over HTTPS. No extra container, volume or port is required; the agent and client containers are unchanged.

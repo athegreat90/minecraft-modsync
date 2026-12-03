@@ -3,6 +3,8 @@ ARG COMPONENT=agent
 FROM --platform=$BUILDPLATFORM gradle:9.9.3-jdk25-alpine AS build
 ARG COMPONENT
 ARG RELEASE_VERSION=0.7.1-SNAPSHOT
+# Empty unless the integration test sets it; see settings.gradle.kts.
+ARG MAVEN_MIRROR_URL
 WORKDIR /workspace
 COPY . .
 RUN gradle --no-daemon -PreleaseVersion=${RELEASE_VERSION} :modsync-${COMPONENT}:installDist && cp -r modsync-${COMPONENT}/build/install/modsync-${COMPONENT} /opt/distribution

@@ -12,6 +12,7 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ### Fixed
 
+- The CI `integration` job no longer depends on Maven Central, which answered `429 Too Many Requests` to its uncached image builds. `scripts/integration/distributed.py` builds its disposable test images with `MAVEN_MIRROR_URL` pointing at Google's Maven Central mirror; Gradle dependency verification still checks every artifact. Published images, releases and normal builds are unchanged.
 - The `tmpfs` value in the four compose files (`docker/{server,agent}/compose.yaml`, `scripts/deploy/{server,agent}/compose.yml`) is now quoted. Unquoted, YAML split it at the comma into a second mount path `mode=1777`, and Docker Compose v5.7.1 refused to create the container ("mount path must be absolute"). `scripts/check-architecture.py` now fails on an unquoted `tmpfs` list.
 
 ## [0.7.1] - 2026-12-01
