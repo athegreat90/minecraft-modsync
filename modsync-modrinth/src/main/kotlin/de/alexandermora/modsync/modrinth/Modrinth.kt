@@ -103,9 +103,12 @@ class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) 
         }
     }
 
+    /** The cached response for a path, if it is at most one hour old. */
+    private fun cached(path: String): JsonElement? = cache[path]?.takeIf { System.currentTimeMillis() - it.first < HOUR }?.second
+
     /** A GET answered from the cache for one hour. */
     private fun get(path: String): JsonElement {
-        cache[path]?.takeIf { System.currentTimeMillis() - it.first < HOUR }?.let { return it.second }
+        cached(path)?.let { return it }
         val parsed = send(path)
         if (cache.size >= CACHE_LIMIT) cache.clear()
         cache[path] = System.currentTimeMillis() to parsed
@@ -197,18 +200,28 @@ class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) 
     /**
      * Like [artifacts], but a file whose details cannot be read fails alone.
      *
+     * After the first dependency lookup that Modrinth cannot answer, files that would need another request fail with the
+     * same [ModrinthUnavailable] without asking.
+     *
      * @param hashes SHA-512 digests.
      * @return The artifact, or why it could not be built, by hash; unknown hashes are absent.
      * @throws ModrinthUnavailable when identification could not be answered.
      */
-    fun artifactResults(hashes: List<String>): Map<String, Result<Artifact>> =
-        identify(hashes).mapValues { (hash, version) -> runCatching { toArtifact(hash, version) } }
+    fun artifactResults(hashes: List<String>): Map<String, Result<Artifact>> {
+        var outage: ModrinthUnavailable? = null
+        fun dependency(id: String): JsonObject {
+            cached("version/${component(id)}")?.let { return it.jsonObject }
+            outage?.let { throw it }
+            return runCatching { version(id) }.onFailure { if (it is ModrinthUnavailable) outage = it }.getOrThrow()
+        }
+        return identify(hashes).mapValues { (hash, version) -> runCatching { toArtifact(hash, version, ::dependency) } }
+    }
     /** Reads one identified version into an [Artifact]. */
-    private fun toArtifact(hash: String, v: JsonObject): Artifact {
+    private fun toArtifact(hash: String, v: JsonObject, lookup: (String) -> JsonObject = ::version): Artifact {
         val f = v.getValue("files").jsonArray.map { it.jsonObject }.first { it.getValue("hashes").jsonObject["sha512"]?.jsonPrimitive?.content == hash }
         val deps = v.getValue("dependencies").jsonArray.map { it.jsonObject }.mapNotNull { d ->
             val versionId = d["version_id"]?.jsonPrimitive?.contentOrNull
-            val projectId = d["project_id"]?.jsonPrimitive?.contentOrNull ?: versionId?.let { version(it).getValue("project_id").jsonPrimitive.content }
+            val projectId = d["project_id"]?.jsonPrimitive?.contentOrNull ?: versionId?.let { lookup(it).getValue("project_id").jsonPrimitive.content }
             projectId?.let { Dependency(it, versionId, when(d["dependency_type"]?.jsonPrimitive?.content) { "required" -> DependencyKind.REQUIRED; "incompatible" -> DependencyKind.INCOMPATIBLE; "embedded" -> DependencyKind.EMBEDDED; else -> DependencyKind.OPTIONAL }) }
         }
         fun names(key: String) = v.getValue(key).jsonArray.map { it.jsonPrimitive.content }.toSet()

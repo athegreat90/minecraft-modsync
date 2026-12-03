@@ -526,3 +526,4 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - Not built: automatic retry after an outage (phase 7), verified-identity storage and shadow mode (phase 6), the remaining UI badges. Concurrency of the client is not covered by a test.
 - The tests for this phase were written together with the code; no failing run was observed first.
 - PR #61 follow-up for review warnings R4-001/R3-001 and R4-003: `Modrinth.artifactResults` isolates a failed dependency lookup to its file, and an interrupt becomes `ModrinthUnavailable` with the flag kept. Both had a failing test first. Still open: no overall preview deadline (R4-002), preview 503/409 untested (R3-002).
+- Follow-up to the follow-up: per-file isolation had removed the early stop, so `artifactResults` now stops dependency requests after the first outage (cached and dependency-free files are still identified).

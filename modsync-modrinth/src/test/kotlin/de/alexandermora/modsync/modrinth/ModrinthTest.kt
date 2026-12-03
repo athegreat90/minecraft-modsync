@@ -97,6 +97,53 @@ class ModrinthTest {
         }
     }
 
+    /** Once a dependency lookup meets an outage, files that would need another request fail without asking. */
+    @Test fun `a dependency outage stops further lookups but keeps files that need none`() {
+        val (down, other, cached, plain) = listOf("a", "b", "c", "d").map { it.repeat(128) }
+
+        fun entry(hash: String, dependency: String?) =
+            """"$hash":{"id":"v","project_id":"p","game_versions":[],"loaders":[],"dependencies":[""" +
+                (dependency?.let { """{"version_id":"$it","dependency_type":"required"}""" } ?: "") +
+                """],"files":[{"filename":"f.jar","size":1,"url":"https://cdn.modrinth.com/f.jar","hashes":{"sha512":"$hash"}}]}"""
+        val identified = "{" + listOf(entry(down, "down"), entry(other, "other"), entry(cached, "known"), entry(plain, null)).joinToString(",") + "}"
+        val asked = CopyOnWriteArrayList<String>()
+        val partial = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        partial.createContext("/") { exchange ->
+            val path = exchange.requestURI.path
+            asked += path
+            val (status, text) =
+                when {
+                    path.endsWith("version_files") -> 200 to identified
+                    path.endsWith("known") -> 200 to """{"project_id":"library"}"""
+                    else -> 503 to "{}"
+                }
+            val bytes = text.toByteArray()
+            exchange.sendResponseHeaders(status, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        partial.start()
+        try {
+            val modrinth = Modrinth(URI("http://127.0.0.1:${partial.address.port}/"))
+            modrinth.version("known")
+            val results = modrinth.artifactResults(listOf(down, other, cached, plain))
+            assertIs<ModrinthUnavailable>(results.getValue(down).exceptionOrNull())
+            assertIs<ModrinthUnavailable>(results.getValue(other).exceptionOrNull())
+            assertEquals(
+                "library",
+                results
+                    .getValue(cached)
+                    .getOrThrow()
+                    .dependencies
+                    .single()
+                    .projectId
+            )
+            assertTrue(results.getValue(plain).isSuccess)
+            assertEquals(0, asked.count { it.endsWith("other") })
+        } finally {
+            partial.stop(0)
+        }
+    }
+
     @Test fun `invalid hashes are rejected before any request`() {
         assertFailsWith<IllegalArgumentException> { Modrinth().identify(listOf("ABC")) }
     }
