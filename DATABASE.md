@@ -22,6 +22,12 @@ Restoration validation must check Flyway history, control-plane UUID, user login
 
 Keep major-version upgrades separate from relocation. Roll back by stopping destination writers before restoring routing to the original database/application pair. If destination writes occurred, reconcile or restore those changes first; never let two unfenced control planes accept writes independently.
 
+## User-created mods (V7)
+
+`user_created_mods` holds the mods an administrator declared as their own, per server or `global` (`scope_key`). `identity_key` is SHA-256 of the loader plus the sorted mod ids, so a registration survives rebuilds and renames. `user_created_mod_ids` keeps one mod id in at most one registration per scope and is removed with its registration. Changes are audited in `audit_events` (`user-created-registered`, `-updated`, `-disabled`, `-removed`).
+
+The migration only adds the two tables. To roll back, back up the database, deploy the previous server image, then drop `user_created_mod_ids` and `user_created_mods` and delete the version 7 row from `flyway_schema_history`; registrations are lost, classification approvals recorded for files stay.
+
 ## External identities (V6)
 
 - `external_identities(id, user_id, provider, subject, linked_at)` links a local account to a Google or GitHub identity. `UNIQUE(provider, subject)` means one provider identity belongs to one account; `UNIQUE(user_id, provider)` limits an account to one identity per provider. `subject` is the provider's immutable id (Google `sub`, GitHub numeric id); e-mail addresses are never stored. `user_id` references `users(id)`.

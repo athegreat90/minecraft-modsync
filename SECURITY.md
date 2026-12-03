@@ -30,6 +30,10 @@ The Angular application (`frontend/`) is served by the server under `/ui`; the s
 - The session cookie is `HttpOnly`, `SameSite=Lax` and `Secure` by default; set `MODSYNC_SESSION_COOKIE_SECURE=false` only for a plain-HTTP test setup. `Lax` replaced `Strict` in 0.5.0 because the browser returns from Google/GitHub in a cross-site redirect and `Strict` would drop the session cookie that holds the OAuth `state`; CSRF tokens still protect every write. Sessions time out after 30 minutes and are tracked in an in-memory registry (lost on restart, like the sessions themselves).
 - Static files (`/ui/*.js`, `/ui/*.css`, `index.html`) and `/ui/login` are public; everything else under `/ui` needs an administrator session. Client-side routes are served by an explicit allow-list (`SpaController`), so the fallback never captures `/ui/api/**`.
 
+## User-created mods
+
+Registering a mod is a discovery policy, not a trust bypass. Only an administrator can do it (session and CSRF token, rejected during maintenance); mod ids, loader and hash come from the stored inventory, nothing is registered automatically, and the server never executes or distributes the file. The artifact has no download URL, so clients must already hold the exact file. Identity is the declared mod id set: a different jar that claims the same ids on a covered server inherits the registration, so prefer server scope and disable registrations you no longer need. `sourceRepository` is informational and not verified. A per-file approval is recorded only for a hash a registration request names, or by a `TRUSTED_AUTO` evaluation; editing a registration approves nothing, so under `REVIEW_UNKNOWN` a rebuilt file waits until it is registered or classified by its hash.
+
 ## Single sign-on (Google and GitHub)
 
 Optional; active only for providers whose client id is configured. Full setup, troubleshooting and a checklist: [SSO setup guide](docs/security/SSO_SETUP.md).

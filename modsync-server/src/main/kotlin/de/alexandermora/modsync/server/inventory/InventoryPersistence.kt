@@ -146,6 +146,16 @@ class ClassificationOverride(
 @Repository
 interface MinecraftServerRepository : JpaRepository<MinecraftServer, String> {
     /**
+     * Advances the policy revision atomically, so manifest previews taken before are refused on publication.
+     * Clears the persistence context.
+     *
+     * @param id Server UUID, or null for every server.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update MinecraftServer s set s.policyRevision = s.policyRevision + 1 where :id is null or s.id = :id")
+    fun bumpPolicyRevision(id: String?)
+
+    /**
      * Row-locks a server so assignment, snapshot begin and transfer serialize on it.
      *
      * @param id Server UUID.
