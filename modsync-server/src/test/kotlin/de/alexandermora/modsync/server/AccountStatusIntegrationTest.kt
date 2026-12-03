@@ -11,9 +11,9 @@ import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.security.crypto.password.PasswordEncoder
-import org.testcontainers.containers.MariaDBContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.mariadb.MariaDBContainer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -25,7 +25,7 @@ import kotlin.test.assertEquals
 class AccountStatusIntegrationTest {
     companion object {
         @Container @JvmField
-        val database = MariaDBContainer<Nothing>("mariadb:11.4.13")
+        val database = MariaDBContainer("mariadb:11.4.14")
     }
 
     private val state: Path = Files.createTempDirectory("modsync-status-test")

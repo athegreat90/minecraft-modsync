@@ -15,9 +15,9 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
-import org.testcontainers.containers.MariaDBContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.mariadb.MariaDBContainer
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -28,7 +28,7 @@ import kotlin.test.assertEquals
 class CoverageIntegrationTest {
     companion object {
         @Container @JvmField
-        val database = MariaDBContainer<Nothing>("mariadb:11.4.13")
+        val database = MariaDBContainer("mariadb:11.4.14")
     }
 
     private lateinit var db: JdbcTemplate

@@ -7,9 +7,9 @@ import org.junit.jupiter.api.TestInstance
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.context.ConfigurableApplicationContext
-import org.testcontainers.containers.MariaDBContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.mariadb.MariaDBContainer
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -32,7 +32,7 @@ import kotlin.test.assertTrue
 class SecurityHeadersIntegrationTest {
     companion object {
         @Container @JvmField
-        val database = MariaDBContainer<Nothing>("mariadb:11.4.13")
+        val database = MariaDBContainer("mariadb:11.4.14")
 
         private const val REFERRER_POLICY = "same-origin"
         private const val PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=()"

@@ -19,6 +19,9 @@ style:
     active: false
   ThrowsCount:
     active: false
+  # New in Detekt 2.0.0-alpha.7: purely stylistic, and raw strings make the JSON test fixtures harder to read.
+  StringShouldBeRawString:
+    active: false
 
 complexity:
   LongParameterList:

@@ -5,7 +5,7 @@ All checks run through Gradle (`./gradlew.bat` on Windows) and are part of `chec
 | Tool | Task | Scope and policy |
 |---|---|---|
 | Tests + JaCoCo | `test`, `jacocoTestReport` | XML reports at `<module>/build/reports/jacoco/test/jacocoTestReport.xml`; imported by Sonar from that default location. |
-| Detekt `2.0.0-alpha.6` (`dev.detekt`) | `detekt` | Config in `config/detekt/detekt.yml`, `maxIssues` 0. Requires KDoc on public classes and functions. |
+| Detekt `2.0.0-alpha.7` (`dev.detekt`) | `detekt` | Config in `config/detekt/detekt.yml`, `maxIssues` 0. Requires KDoc on public classes and functions. |
 | Spotless + ktlint | `spotlessCheck` / `spotlessApply` | Ratcheted: only files changed against `origin/main` (override with `-Pspotless.ratchetFrom=<ref>`). Settings in `.editorconfig`. |
 | Dokka `2.3.0` | `dokkaGenerate` (not in `check`; CI runs it) | `failOnWarning` per module, so broken KDoc links fail the build. HTML at `build/dokka/html`. |
 | Architecture / OpenAPI | `scripts/check-architecture.py`, `scripts/openapi.py --check` | See `ARCHITECTURE.md`. |
