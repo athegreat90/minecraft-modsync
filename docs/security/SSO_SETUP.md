@@ -330,7 +330,7 @@ DELETE FROM external_identities WHERE user_id = '<ACCOUNT_UUID>' AND provider = 
 1. **MariaDB** (any 11.x works; this matches the project's image):
 
    ```sh
-   docker run -d --name modsync-db -p 3306:3306 -e MARIADB_DATABASE=modsync -e MARIADB_USER=modsync -e MARIADB_PASSWORD=dev-password-1234 -e MARIADB_ROOT_PASSWORD=dev-root-password-1234 mariadb:11.4.13
+   docker run -d --name modsync-db -p 3306:3306 -e MARIADB_DATABASE=modsync -e MARIADB_USER=modsync -e MARIADB_PASSWORD=dev-password-1234 -e MARIADB_ROOT_PASSWORD=dev-root-password-1234 mariadb:11.4.14
    ```
 
 2. **Environment** (Linux/macOS shell):

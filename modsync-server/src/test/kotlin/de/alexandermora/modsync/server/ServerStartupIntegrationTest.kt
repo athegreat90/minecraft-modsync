@@ -12,9 +12,9 @@ import org.junit.jupiter.api.io.TempDir
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.jdbc.core.JdbcTemplate
-import org.testcontainers.containers.MariaDBContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.mariadb.MariaDBContainer
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -29,7 +29,7 @@ import kotlin.test.assertTrue
 class ServerStartupIntegrationTest {
     companion object {
         @Container @JvmField
-        val database = MariaDBContainer<Nothing>("mariadb:11.4.13")
+        val database = MariaDBContainer("mariadb:11.4.14")
     }
 
     @TempDir lateinit var state: Path

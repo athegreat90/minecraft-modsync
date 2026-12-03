@@ -2,9 +2,9 @@ package de.alexandermora.modsync.server
 
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Test
-import org.testcontainers.containers.MariaDBContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.mariadb.MariaDBContainer
 import java.sql.DriverManager
 import kotlin.test.assertEquals
 
@@ -13,7 +13,7 @@ import kotlin.test.assertEquals
 class UserStatusMigrationTest {
     companion object {
         @Container @JvmField
-        val database = MariaDBContainer<Nothing>("mariadb:11.4.13")
+        val database = MariaDBContainer("mariadb:11.4.14")
     }
 
     /** Builds a Flyway instance against the test database that stops at [version] (or the latest when null). */

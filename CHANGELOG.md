@@ -6,6 +6,24 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-01
+
+### Changed
+
+- Dependencies moved to the latest stable releases: Spring Boot 4.1.2 -> 4.2.0, Gradle 9.9.1 -> 9.9.3 (wrapper, bootstrap script, CI), Testcontainers 1.21.4 -> 2.0.5 (the explicit pin was dropped so the Spring Boot BOM manages it; integration tests now import `org.testcontainers.mariadb.MariaDBContainer`), BouncyCastle 1.86 -> 1.87, JLine 4.7.0 -> 4.7.1, Spotless 8.11.0 -> 8.12.0, Detekt 2.0.0-alpha.6 -> 2.0.0-alpha.7 (the latest available, an alpha line), MariaDB 11.4.13 -> 11.4.14 (compose files, tests, deployment scripts).
+- Frontend: Angular 22.2 -> 22.3.0, Vitest and coverage 5.1.2, ESLint 10.16.0, angular-eslint 22.8.0, typescript-eslint 8.74.0. TypeScript 7 and jsdom 31 (majors) stay out.
+- Container images moved from Debian/Ubuntu to Alpine 3.24 on the Java 25 LTS: runtime `eclipse-temurin:25.0.5.1_2-jre-alpine-3.24`, build `gradle:9.9.3-jdk25-alpine`, frontend build `node:24.23.0-alpine3.24`. The users are created with `addgroup`/`adduser` (uid/gid 10001 unchanged) and the OS packages are upgraded with `apk upgrade --no-cache`.
+- Tomcat is pinned to 11.0.29 (`tomcat-embed-core`, `-el`, `-websocket`) because the Spring Boot 4.2.0 BOM still manages 11.0.27, which Grype reports with 2 critical and 6 high vulnerabilities fixed in 11.0.29. Remove the pin when the Boot BOM catches up.
+- `server.tomcat.use-relative-redirects` is now explicitly `false`: Spring Boot 4.2 otherwise answers with a relative `Location` (`/ui/login`), which changed the documented behaviour of redirects built from the public address behind a proxy.
+- `config/detekt/detekt.yml` disables `StringShouldBeRawString`, a purely stylistic rule that Detekt 2.0.0-alpha.7 added and that flagged 22 existing strings.
+- `gradle/verification-metadata.xml` was regenerated from a clean Gradle cache (about 220 new component entries, including the `.module` files of the Spring BOMs); the old entries were kept.
+- Version bumped 0.7.0 -> 0.7.1 (patch: no feature or persisted-format change; wire protocol 1 and the API contracts are unchanged).
+
+### Not changed on purpose
+
+- Kotlin stays on 2.4.21 (2.5 is only a release candidate) and GraalVM Native Build Tools stay on 0.11.5 (the 1.x line can only be validated by the release `native` jobs).
+- The production bundle now exceeds the 350 kB warning budget by 51 bytes (350.05 kB) after the Angular 22.3 update; the 500 kB error budget is untouched.
+
 ## [0.7.0] - 2026-11-27
 
 ### Added

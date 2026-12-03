@@ -22,7 +22,7 @@ services:
     depends_on:
       mariadb: {condition: service_healthy}
   mariadb:
-    image: mariadb:11.4.13
+    image: mariadb:11.4.14
     restart: unless-stopped
     environment:
       MARIADB_DATABASE: modsync
