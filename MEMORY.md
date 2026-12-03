@@ -511,3 +511,8 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - Not built: the plan's "Modrinth verified", "auto-resolved" and "temporary failure" badges, which need the typed resolution results of phase 5; source-repository fork protection.
 - Findings: `text-wrap` does not exist in this app's Bootstrap build, so long badges overflowed phones; fixed with `.ms-table-stack` rules (`td > * { min-width: 0 }`, wrapping badges). Only the Playwright suite (local, not in CI) caught it. The initial bundle is 351.05 kB against the 350 kB warning budget (350.05 kB before).
 - The native review of the screens was approved with seven warnings, all fixed in a second commit with tests first: global removal not announced, the mark panel carrying typed values to another file, no 100-file limit in the UI, a stale error and out-of-order search responses on "My mods", and server-page statuses asserted only for one case.
+
+## Session 2026-12-03: 0.8.0 release held by the SonarQube gate (branch `fix/sonar-test-assertions`)
+
+- `sonar` failed on `main` at `f381303` ("QUALITY GATE STATUS: FAILED"); the CI log names no condition. The user's screenshot of the dashboard showed two Blocker issues, "Add at least one assertion to this test case", in `user-created.spec.ts`.
+- Sonar runs only after a merge, and Vitest, ESLint and Angular Testing do not require an assertion: `HttpTestingController.expectOne` alone does not count. Give every spec case an explicit `expect`.
