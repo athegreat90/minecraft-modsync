@@ -96,7 +96,10 @@
       @if (marking(); as files) {
         <ms-mark-panel [serverId]="id()" [loader]="p.info.loader" [files]="files" (saved)="marked($event)" (cancelled)="marking.set(null)" />
       } @else if (chosenEntries().length > 0) {
-        <p><button class="btn btn-outline-primary" type="button" (click)="mark(chosenEntries())">Mark {{ chosenEntries().length }} selected as mine</button></p>
+        <p><button class="btn btn-outline-primary" type="button" [disabled]="chosenEntries().length > bulkLimit" (click)="mark(chosenEntries())">Mark {{ chosenEntries().length }} selected as mine</button></p>
+        @if (chosenEntries().length > bulkLimit) {
+          <p class="alert alert-warning" role="alert">Select at most {{ bulkLimit }} files at once.</p>
+        }
       }
       @if (selected(); as entry) {
         <form id="classify-form" class="mb-4" [formGroup]="classifyForm" (ngSubmit)="saveClassification()">
@@ -169,6 +172,7 @@
                         @case ('CLASSIFICATION_REQUIRED') { <span class="badge text-bg-warning">User-Created: classification required</span> }
                         @case ('INCOMPATIBLE') { <span class="badge text-bg-warning">User-Created: compatibility conflict</span> }
                       }
+                      @if (mine.global) { <span class="badge border text-body">Every server</span> }
                     }
                     </div>
                   </td>
@@ -181,7 +185,10 @@
                       @if (e.userCreated; as mine) {
                         <a class="btn btn-outline-secondary" routerLink="/user-created" [queryParams]="{ edit: mine.registrationId }">Edit registration</a>
                         @if (removing() === e.sha512) {
-                          <button class="btn btn-danger" type="button" (click)="removeRegistration(e)">Confirm removal</button>
+                          @if (mine.global) {
+                            <p class="w-100 mb-0" role="alert">This registration applies to every server with this loader.</p>
+                          }
+                          <button class="btn btn-danger" type="button" (click)="removeRegistration(e)">{{ mine.global ? 'Remove for every server' : 'Confirm removal' }}</button>
                           <button class="btn btn-outline-secondary" type="button" (click)="removing.set(null)">Keep</button>
                         } @else {
                           <button class="btn btn-outline-danger" type="button" (click)="removing.set(e.sha512)">Remove User-Created</button>

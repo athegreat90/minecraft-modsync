@@ -17,6 +17,8 @@ import { MarkPanel } from '../user-created/mark-panel';
 
 /** Rows per page in the mods table. */
 const MODS_PAGE_SIZE = 25;
+/** Most files one bulk registration accepts. */
+const BULK_LIMIT = 100;
 
 /** One server: publication policy, history, client coverage, scanned mods with classification and the latest manifest. */
 @Component({
@@ -34,6 +36,7 @@ export class ServerPageView implements OnInit {
   readonly id = input.required<string>();
 
   protected readonly policies = POLICIES;
+  protected readonly bulkLimit = BULK_LIMIT;
   protected readonly classifications = CLASSIFICATIONS;
   /** Loaded page; `null` while loading. */
   protected readonly page = signal<ServerPage | null>(null);

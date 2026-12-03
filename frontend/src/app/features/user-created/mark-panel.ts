@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnChanges, computed, inject, input, output, signal } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { AdminApi, describeError } from '../../core/api/admin-api';
 import { CLASSIFICATIONS, Classification, EntryRow } from '../../core/api/models';
@@ -13,7 +13,7 @@ const NAME_LIMIT = 200;
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './mark-panel.html',
 })
-export class MarkPanel {
+export class MarkPanel implements OnChanges {
   private readonly api = inject(AdminApi);
 
   readonly serverId = input.required<string>();
@@ -35,6 +35,13 @@ export class MarkPanel {
     notes: new FormControl('', { nonNullable: true, validators: [Validators.maxLength(1000)] }),
     confirmed: new FormControl(false, { nonNullable: true }),
   });
+
+  /** The panel is reused when another file is chosen: nothing typed for the previous one may carry over. */
+  ngOnChanges(): void {
+    this.form.reset();
+    this.error.set('');
+    this.unconfirmed.set(false);
+  }
 
   protected register(): void {
     const value = this.form.getRawValue();

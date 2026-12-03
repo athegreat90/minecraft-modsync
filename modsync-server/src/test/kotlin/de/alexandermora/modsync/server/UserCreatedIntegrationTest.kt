@@ -295,6 +295,29 @@ class UserCreatedIntegrationTest {
         assertEquals(400, admin.call("POST", "/ui/api/user-created-mods/bulk", """{"serverId":"$server","files":[]}""").statusCode())
     }
 
+    @Test fun theServerPageTellsExcludedIncompatibleAndUnapprovedFilesApart() {
+        val classified = ""","classification":"BOTH_REQUIRED""""
+        val trusted = server()
+        val fits = jar('0', "fits")
+        val old = ModEntry("old.jar", "ab".repeat(64), 10, listOf("old"), mods = listOf(ModInfo("old", "1.0", "[1.20.1]")))
+        accept(trusted, 1, fits, old)
+        register(trusted, fits, classified)
+        register(trusted, old, classified)
+        val gated = server()
+        db.update("UPDATE minecraft_servers SET publication_policy = ? WHERE id = ?", PublicationPolicy.REVIEW_UNKNOWN.name, gated)
+        val first = jar('1', "gatedpage")
+        accept(gated, 1, first)
+        register(gated, first, classified)
+
+        assertEquals(listOf("EXCLUDED", "INCOMPATIBLE"), statuses(trusted))
+        assertEquals(listOf("EXCLUDED"), statuses(gated))
+        accept(gated, 2, jar('2', "gatedpage"))
+        assertEquals(listOf("CLASSIFICATION_REQUIRED"), statuses(gated))
+    }
+
+    private fun statuses(server: String): List<String> =
+        Regex(""""status":"([A-Z_]+)"\}""").findAll(admin.call("GET", "/ui/api/servers/$server").body()).map { it.groupValues[1] }.toList()
+
     @Test fun onlySignedInAdministratorsWithACsrfTokenMayWrite() {
         assertEquals(401, TestBrowser(base).json("GET", "/ui/api/user-created-mods").statusCode())
         assertEquals(403, admin.json("POST", "/ui/api/user-created-mods", "{}").statusCode())

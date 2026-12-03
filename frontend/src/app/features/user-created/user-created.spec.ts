@@ -127,6 +127,54 @@ describe('Server page, user-created mods', () => {
   });
 });
 
+describe('Server page, review follow-ups', () => {
+  it('says that removing a global registration affects every server', async () => {
+    const fixture = await openServer([entry('a', ['a'], { registrationId: 9, global: true, status: 'EXCLUDED' })]);
+    expect(root(fixture).textContent).toContain('Every server');
+    button(fixture, 'Remove User-Created').click();
+    await settle(fixture);
+
+    expect(root(fixture).textContent).toContain('This registration applies to every server with this loader.');
+    button(fixture, 'Remove for every server').click();
+    http.expectOne({ method: 'DELETE', url: '/ui/api/user-created-mods/9' });
+  });
+
+  it('does not carry typed details over to another file', async () => {
+    const fixture = await openServer([entry('one', ['one']), entry('two', ['two'])]);
+    const marks = () => Array.from(root(fixture).querySelectorAll('button')).filter((b) => b.textContent?.trim() === 'Mark as mine');
+    marks()[0].click();
+    await settle(fixture);
+    const name = root(fixture).querySelector<HTMLInputElement>('#mine-name')!;
+    name.value = 'Typed for one';
+    name.dispatchEvent(new Event('input'));
+    const scope = root(fixture).querySelector<HTMLSelectElement>('#mine-scope')!;
+    scope.value = 'global';
+    scope.dispatchEvent(new Event('change'));
+
+    marks()[1].click();
+    await settle(fixture);
+    button(fixture, 'Register').click();
+
+    const request = http.expectOne({ method: 'POST', url: '/ui/api/user-created-mods' });
+    expect(request.request.body).toEqual({ serverId: 's1', sha512: 'sha-two', displayName: 'two', global: false });
+  });
+
+  it('refuses a bulk selection above one hundred files before sending it', async () => {
+    const fixture = await openServer(Array.from({ length: 101 }, (_, i) => entry(`m${i}`, [`m${i}`])));
+    for (let page = 0; page < 5; page++) {
+      root(fixture).querySelectorAll<HTMLInputElement>('#mods-table input[type="checkbox"]').forEach((box) => box.click());
+      await settle(fixture);
+      if (page < 4) {
+        button(fixture, 'Next').click();
+        await settle(fixture);
+      }
+    }
+
+    expect(root(fixture).textContent).toContain('Select at most 100 files at once');
+    expect(button(fixture, 'Mark 101 selected as mine').disabled).toBe(true);
+  });
+});
+
 async function openRegistry(mods: object[] = [mod]): Promise<ComponentFixture<UserCreatedPage>> {
   const fixture = TestBed.createComponent(UserCreatedPage);
   fixture.detectChanges();
@@ -150,6 +198,22 @@ describe('My mods page', () => {
     const request = http.expectOne((r) => r.url === '/ui/api/user-created-mods');
     expect(request.request.params.get('q')).toBe('dri');
     expect(request.request.params.get('sort')).toBe('name');
+  });
+
+  it('drops a superseded search and the error of an earlier one', async () => {
+    const fixture = await openRegistry();
+    button(fixture, 'Search').click();
+    http.expectOne((r) => r.url === '/ui/api/user-created-mods').flush(null, { status: 500, statusText: 'Server Error' });
+    await settle(fixture);
+    expect(root(fixture).querySelector('[role="alert"]')).not.toBeNull();
+
+    button(fixture, 'Search').click();
+    const slow = http.expectOne((r) => r.url === '/ui/api/user-created-mods');
+    button(fixture, 'Search').click();
+    expect(slow.cancelled).toBe(true);
+    http.expectOne((r) => r.url === '/ui/api/user-created-mods').flush([mod]);
+    await settle(fixture);
+    expect(root(fixture).querySelector('[role="alert"]')).toBeNull();
   });
 
   it('saves an edit and clears the classification with UNKNOWN', async () => {

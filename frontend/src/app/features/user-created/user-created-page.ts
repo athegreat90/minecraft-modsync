@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { Observable } from 'rxjs';
+import { Observable, Subscription } from 'rxjs';
 import { AdminApi, describeError } from '../../core/api/admin-api';
 import { CLASSIFICATIONS, Classification, UserCreatedFilter, UserCreatedMod } from '../../core/api/models';
 import { runCommand } from '../../core/api/run-command';
@@ -20,6 +20,8 @@ export class UserCreatedPage implements OnInit {
   private readonly api = inject(AdminApi);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+
+  private pending?: Subscription;
 
   protected readonly pageSize = PAGE_SIZE;
   protected readonly classifications = CLASSIFICATIONS;
@@ -135,7 +137,10 @@ export class UserCreatedPage implements OnInit {
       queryParams: { q: filter.q || null, enabled: filter.enabled || null, sort: filter.sort === 'name' ? null : filter.sort, page: page || null },
       replaceUrl: true,
     });
-    this.api.userCreated({ ...filter, page }).subscribe({
+    // A slower, older answer must not replace the newest one, and an old failure is no longer true.
+    this.pending?.unsubscribe();
+    this.error.set('');
+    this.pending = this.api.userCreated({ ...filter, page }).subscribe({
       next: (mods) => this.mods.set(mods),
       error: (failure: unknown) => this.error.set(describeError(failure)),
     });
