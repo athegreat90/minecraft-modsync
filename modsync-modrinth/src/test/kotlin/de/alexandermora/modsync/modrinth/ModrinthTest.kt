@@ -85,6 +85,18 @@ class ModrinthTest {
         assertFailsWith<ModrinthUnavailable> { Modrinth(URI("http://127.0.0.1:1/")).identify(listOf("a".repeat(128))) }
     }
 
+    /** Interruption means no answer was obtained; the flag is kept so the owner can still stop. */
+    @Test fun `an interrupted call is reported as unavailable and keeps the interrupt`() {
+        val modrinth = client()
+        Thread.currentThread().interrupt()
+        try {
+            assertFailsWith<ModrinthUnavailable> { modrinth.identify(listOf("a".repeat(128))) }
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
     @Test fun `invalid hashes are rejected before any request`() {
         assertFailsWith<IllegalArgumentException> { Modrinth().identify(listOf("ABC")) }
     }

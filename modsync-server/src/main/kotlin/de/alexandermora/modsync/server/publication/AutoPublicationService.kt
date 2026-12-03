@@ -66,8 +66,8 @@ class ModrinthArtifactResolver(private val modrinth: Modrinth) : ArtifactResolve
      */
     override fun resolve(hashes: List<String>): Map<String, Resolution> =
         runCatching {
-            val found = modrinth.artifacts(hashes)
-            hashes.associateWith { hash -> found[hash]?.let(Resolution::Identified) ?: Resolution.NotFound }
+            val found = modrinth.artifactResults(hashes)
+            hashes.associateWith { hash -> found[hash]?.let { resolution(hash, it) } ?: Resolution.NotFound }
         }.getOrElse { error ->
             logger.warn(error) { "Modrinth lookup failed for ${hashes.size} files" }
             when {
@@ -78,6 +78,16 @@ class ModrinthArtifactResolver(private val modrinth: Modrinth) : ArtifactResolve
 
                 else -> hashes.associateWith { Resolution.NotFound }
             }
+        }
+
+    /** What one identified file's details established. */
+    private fun resolution(
+        hash: String,
+        result: Result<Artifact>
+    ): Resolution =
+        result.fold(Resolution::Identified) { error ->
+            logger.warn(error) { "Modrinth details failed for $hash" }
+            if (error is ModrinthUnavailable) Resolution.TemporarilyUnavailable else Resolution.NotFound
         }
 }
 

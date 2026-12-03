@@ -13,7 +13,7 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ### Changed
 
-- A Modrinth outage is no longer mistaken for an unknown mod. Rate limits, server errors and network failures are retried and then reported as temporary: the publication history records `TEMPORARILY_UNAVAILABLE` when that is the only problem, a manifest preview answers 503, and an exact file already published by hand is still carried over. A preview of a downloadable artifact Modrinth does not know now answers 409 instead of failing unhandled. Any other unusable answer leaves only the affected file unidentified, so it goes to review.
+- A Modrinth outage is no longer mistaken for an unknown mod. Rate limits, server errors and network failures are retried and then reported as temporary: the publication history records `TEMPORARILY_UNAVAILABLE` when that is the only problem, a manifest preview answers 503, and an exact file already published by hand is still carried over. A preview of a downloadable artifact Modrinth does not know now answers 409 instead of failing unhandled. Any other unusable answer leaves only the affected file unidentified, so it goes to review. A failure while reading one file's dependencies affects only that file, and an interrupted lookup counts as temporary instead of unknown.
 - Automatic publication and manifest preview identify all files in one batched pass instead of one request per file. The Modrinth client runs at most four requests at once, no longer waits while holding a lock, honours the reported rate limit and caches results per hash.
 
 ## [0.8.0] - 2026-12-03

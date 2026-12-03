@@ -10,6 +10,7 @@ import java.net.URI
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /** Verifies the Modrinth-backed artifact resolver degrades safely when Modrinth cannot be used. */
 class ModrinthArtifactResolverTest {
@@ -31,6 +32,28 @@ class ModrinthArtifactResolverTest {
             val answer = resolver.resolve(listOf(good, broken))
             assertIs<Resolution.Identified>(answer[good])
             assertEquals(Resolution.NotFound, answer[broken])
+        }
+    }
+
+    /** An outage while reading one file's dependency leaves the files already identified alone. */
+    @Test
+    fun aDependencyOutageOnlyAffectsItsOwnFile() {
+        val versions = """{"$good":${version("one", good, "")},"$broken":${version("two", broken, """{"version_id":"gone","dependency_type":"required"}""")}}"""
+        withModrinth({ path -> if (path.endsWith("version_files")) 200 to versions else 503 to "{}" }) { resolver ->
+            val answer = resolver.resolve(listOf(good, broken))
+            assertIs<Resolution.Identified>(answer[good])
+            assertEquals(Resolution.TemporarilyUnavailable, answer[broken])
+        }
+    }
+
+    /** An interrupted lookup learned nothing, and the thread stays interrupted for its owner. */
+    @Test
+    fun anInterruptedLookupIsTemporaryAndStaysInterrupted() {
+        withModrinth({ 200 to "{}" }) { resolver ->
+            Thread.currentThread().interrupt()
+            val answer = resolver.resolve(listOf(good, broken))
+            assertTrue(Thread.interrupted())
+            assertEquals(mapOf(good to Resolution.TemporarilyUnavailable, broken to Resolution.TemporarilyUnavailable), answer)
         }
     }
 

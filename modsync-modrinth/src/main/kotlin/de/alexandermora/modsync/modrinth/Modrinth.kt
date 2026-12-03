@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicLong
 
-/** Modrinth could not answer: rate limit, server error, network failure or timeout after retries. Nothing is known. */
+/** Modrinth could not answer: rate limit, server error, network failure or timeout after retries, or an interrupt. Nothing is known. */
 class ModrinthUnavailable(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 private const val HOUR = 3_600_000L
@@ -49,9 +49,19 @@ class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) 
      * @param path Path relative to the endpoint.
      * @param body JSON body for a POST, or null for a GET.
      * @return The parsed JSON response.
-     * @throws ModrinthUnavailable when every attempt met a rate limit, server error or I/O failure.
+     * @throws ModrinthUnavailable when every attempt met a rate limit, server error or I/O failure, or the thread was
+     * interrupted; the interrupt flag is kept.
      */
-    private fun send(path: String, body: String? = null): JsonElement {
+    private fun send(path: String, body: String? = null): JsonElement =
+        try {
+            retrying(path, body)
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw ModrinthUnavailable("Interrupted while asking Modrinth", error)
+        }
+
+    /** The attempts behind [send]. */
+    private fun retrying(path: String, body: String?): JsonElement {
         var failure: Throwable? = null
         repeat(ATTEMPTS) { attempt ->
             var delay = 500L shl attempt
@@ -184,6 +194,15 @@ class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) 
      * @throws ModrinthUnavailable when Modrinth could not answer.
      */
     fun artifacts(hashes: List<String>): Map<String, Artifact> = identify(hashes).mapValues { (hash, version) -> toArtifact(hash, version) }
+    /**
+     * Like [artifacts], but a file whose details cannot be read fails alone.
+     *
+     * @param hashes SHA-512 digests.
+     * @return The artifact, or why it could not be built, by hash; unknown hashes are absent.
+     * @throws ModrinthUnavailable when identification could not be answered.
+     */
+    fun artifactResults(hashes: List<String>): Map<String, Result<Artifact>> =
+        identify(hashes).mapValues { (hash, version) -> runCatching { toArtifact(hash, version) } }
     /** Reads one identified version into an [Artifact]. */
     private fun toArtifact(hash: String, v: JsonObject): Artifact {
         val f = v.getValue("files").jsonArray.map { it.jsonObject }.first { it.getValue("hashes").jsonObject["sha512"]?.jsonPrimitive?.content == hash }
