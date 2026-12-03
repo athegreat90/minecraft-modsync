@@ -90,7 +90,7 @@ class InstallerFailureTest {
         val withFake = Installer(root) { http }
         withFake.apply(Resolver().plan(manifest(listOf(artifact)), emptyList(), Scanner().scan(withFake.mods), withFake.state().hashes))
         assertEquals(
-            "Minecraft-ModSync/0.7.1",
+            "Minecraft-ModSync/0.8.0",
             http.requests
                 .single()
                 .headers()

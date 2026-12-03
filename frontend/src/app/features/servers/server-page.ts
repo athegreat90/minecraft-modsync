@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, ElementRef, Injector, OnInit, afterNextRender, computed, inject, input, signal } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { Observable } from 'rxjs';
 import { AdminApi, describeError } from '../../core/api/admin-api';
 import { runCommand } from '../../core/api/run-command';
@@ -12,14 +13,17 @@ import {
   ServerPage,
 } from '../../core/api/models';
 import { LabelPipe, TimestampPipe } from '../../shared/format/format';
+import { MarkPanel } from '../user-created/mark-panel';
 
 /** Rows per page in the mods table. */
 const MODS_PAGE_SIZE = 25;
+/** Most files one bulk registration accepts. */
+const BULK_LIMIT = 100;
 
 /** One server: publication policy, history, client coverage, scanned mods with classification and the latest manifest. */
 @Component({
   selector: 'ms-server-page',
-  imports: [ReactiveFormsModule, TimestampPipe, LabelPipe],
+  imports: [ReactiveFormsModule, RouterLink, TimestampPipe, LabelPipe, MarkPanel],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './server-page.html',
 })
@@ -32,6 +36,7 @@ export class ServerPageView implements OnInit {
   readonly id = input.required<string>();
 
   protected readonly policies = POLICIES;
+  protected readonly bulkLimit = BULK_LIMIT;
   protected readonly classifications = CLASSIFICATIONS;
   /** Loaded page; `null` while loading. */
   protected readonly page = signal<ServerPage | null>(null);
@@ -41,6 +46,12 @@ export class ServerPageView implements OnInit {
   protected readonly selected = signal<EntryRow | null>(null);
 
   /** Case-insensitive file name filter of the mods table. */
+  protected readonly marking = signal<readonly EntryRow[] | null>(null);
+  protected readonly chosen = signal<ReadonlySet<string>>(new Set());
+  protected readonly removing = signal<string | null>(null);
+  protected readonly chosenEntries = computed(() => (this.page()?.entries ?? []).filter((e) => this.chosen().has(e.sha512)));
+  protected readonly userCreatedCount = computed(() => (this.page()?.entries ?? []).filter((e) => e.userCreated).length);
+
   protected readonly filterText = signal('');
   /** When set, the mods table lists only mods nobody classified yet. */
   protected readonly needsReview = signal(false);
@@ -102,6 +113,40 @@ export class ServerPageView implements OnInit {
   }
 
   /** Closes the classification form and returns focus to the button that opened it. */
+  protected canMark(entry: EntryRow): boolean {
+    return !entry.userCreated && (entry.modIds?.length ?? 0) > 0;
+  }
+
+  protected choose(entry: EntryRow, event: Event): void {
+    const next = new Set(this.chosen());
+    if ((event.target as HTMLInputElement).checked) {
+      next.add(entry.sha512);
+    } else {
+      next.delete(entry.sha512);
+    }
+    this.chosen.set(next);
+  }
+
+  protected mark(entries: readonly EntryRow[]): void {
+    this.error.set('');
+    this.notice.set('');
+    this.marking.set(entries);
+  }
+
+  protected marked(message: string): void {
+    this.marking.set(null);
+    this.chosen.set(new Set());
+    this.notice.set(message);
+    this.load();
+  }
+
+  protected removeRegistration(entry: EntryRow): void {
+    const registration = entry.userCreated;
+    if (registration) {
+      this.run(this.api.removeUserCreated(registration.registrationId), 'Registration removed.', () => this.removing.set(null));
+    }
+  }
+
   protected cancel(): void {
     this.closeClassify();
   }

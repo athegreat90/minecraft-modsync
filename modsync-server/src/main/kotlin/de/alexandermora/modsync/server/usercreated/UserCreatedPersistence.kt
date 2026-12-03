@@ -158,6 +158,13 @@ data class UserCreatedMod(
 @Repository
 interface UserCreatedRepository : JpaRepository<UserCreatedEntity, Long> {
     /**
+     * Counts the registrations that currently apply.
+     *
+     * @return Enabled registrations.
+     */
+    fun countByEnabledTrue(): Long
+
+    /**
      * Reads the registration with an identity in a scope.
      *
      * @param scopeKey Server UUID or [GLOBAL_SCOPE].
@@ -181,13 +188,12 @@ interface UserCreatedRepository : JpaRepository<UserCreatedEntity, Long> {
      * @param query Text matched against display name and mod ids, or null.
      * @param serverId Only this server's own registrations, or null for all.
      * @param enabled Only enabled or disabled ones, or null for both.
-     * @param page Page to return.
-     * @return Matching registrations ordered by display name.
+     * @param page Page and order to return.
+     * @return Matching registrations.
      */
     @Query(
         "select m from UserCreatedEntity m where (:serverId is null or m.serverId = :serverId) and (:enabled is null or m.enabled = :enabled) " +
-            "and (:query is null or locate(:query, m.displayName) > 0 or exists (select i from m.modIds i where locate(:query, i.modId) > 0)) " +
-            "order by m.displayName, m.id"
+            "and (:query is null or locate(:query, m.displayName) > 0 or exists (select i from m.modIds i where locate(:query, i.modId) > 0))"
     )
     fun search(query: String?, serverId: String?, enabled: Boolean?, page: Pageable): List<UserCreatedEntity>
 

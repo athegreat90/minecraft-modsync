@@ -10,6 +10,13 @@ import {
   PublicationPolicy,
   ServerPage,
   ServerRow,
+  BulkRegister,
+  BulkResult,
+  RegisterUserCreated,
+  UpdateUserCreated,
+  UserCreatedFilter,
+  UserCreatedMod,
+  UserCreatedSummary,
   UserDetail,
   UserFilter,
   UserPage,
@@ -61,6 +68,45 @@ export class AdminApi {
   }
 
   /** Searches the user list. */
+  userCreated(filter: UserCreatedFilter): Observable<UserCreatedMod[]> {
+    let params = new HttpParams().set('page', filter.page).set('sort', filter.sort);
+    if (filter.q) {
+      params = params.set('q', filter.q);
+    }
+    if (filter.enabled) {
+      params = params.set('enabled', filter.enabled);
+    }
+    return this.http.get<UserCreatedMod[]>(`${BASE}/user-created-mods`, { params });
+  }
+
+  userCreatedMod(id: number): Observable<UserCreatedMod> {
+    return this.http.get<UserCreatedMod>(`${BASE}/user-created-mods/${id}`);
+  }
+
+  userCreatedSummary(): Observable<UserCreatedSummary> {
+    return this.http.get<UserCreatedSummary>(`${BASE}/user-created-mods/summary`);
+  }
+
+  registerUserCreated(body: RegisterUserCreated): Observable<UserCreatedMod> {
+    return this.http.post<UserCreatedMod>(`${BASE}/user-created-mods`, body);
+  }
+
+  bulkRegisterUserCreated(body: BulkRegister): Observable<BulkResult> {
+    return this.http.post<BulkResult>(`${BASE}/user-created-mods/bulk`, body);
+  }
+
+  updateUserCreated(id: number, body: UpdateUserCreated): Observable<UserCreatedMod> {
+    return this.http.patch<UserCreatedMod>(`${BASE}/user-created-mods/${id}`, body);
+  }
+
+  disableUserCreated(id: number): Observable<UserCreatedMod> {
+    return this.http.post<UserCreatedMod>(`${BASE}/user-created-mods/${id}/disable`, {});
+  }
+
+  removeUserCreated(id: number): Observable<UserCreatedMod> {
+    return this.http.delete<UserCreatedMod>(`${BASE}/user-created-mods/${id}`);
+  }
+
   users(filter: UserFilter): Observable<UserPage> {
     let params = new HttpParams().set('page', filter.page);
     if (filter.q) {

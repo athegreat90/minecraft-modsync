@@ -11,6 +11,9 @@ import de.alexandermora.modsync.server.clientinventory.CoverageService
 import de.alexandermora.modsync.server.inventory.InventoryService
 import de.alexandermora.modsync.server.publication.ManifestGateway
 import de.alexandermora.modsync.server.publication.PublicationPersistence
+import de.alexandermora.modsync.server.usercreated.UserCreatedMatch
+import de.alexandermora.modsync.server.usercreated.UserCreatedService
+import de.alexandermora.modsync.server.usercreated.declaredModIds
 import kotlinx.serialization.Serializable
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -28,15 +31,36 @@ private const val SHORT_HASH = 12
 data class ServerRow(val info: ServerInfo, val policy: PublicationPolicy)
 
 /**
+ * How a scanned file relates to the user-created registry.
+ *
+ * @property registrationId Matched registration.
+ * @property global Whether the registration applies to every server.
+ * @property status `EXCLUDED` (no external review), `CLASSIFICATION_REQUIRED` or `INCOMPATIBLE`.
+ */
+@Serializable
+data class UserCreatedState(val registrationId: Long, val global: Boolean, val status: String)
+
+/**
  * One scanned server mod with its approval state.
  *
  * @property fileName Scanned file name.
  * @property sha512 Full artifact hash.
  * @property shortHash Abbreviated hash for display.
  * @property classification Approved classification name, or null when unreviewed.
+ * @property modIds Mod ids the file declares.
+ * @property modVersion Version of its first mod, if declared.
+ * @property userCreated Matching user-created registration, if any.
  */
 @Serializable
-data class EntryRow(val fileName: String, val sha512: String, val shortHash: String, val classification: String?)
+data class EntryRow(
+    val fileName: String,
+    val sha512: String,
+    val shortHash: String,
+    val classification: String?,
+    val modIds: List<String>,
+    val modVersion: String?,
+    val userCreated: UserCreatedState?
+)
 
 /**
  * One client-relevant artifact of the latest manifest.
@@ -80,13 +104,15 @@ data class ServerPage(
  * @property manifests Manifest operations.
  * @property coverage Coverage computation.
  * @property persistence Publication policy and history storage.
+ * @property registry User-created mods, read without recording anything.
  */
 @Service
 class DashboardService(
     private val inventory: InventoryService,
     private val manifests: ManifestGateway,
     private val coverage: CoverageService,
-    private val persistence: PublicationPersistence
+    private val persistence: PublicationPersistence,
+    private val registry: UserCreatedService
 ) {
     /**
      * Lists all servers with their publication policies, using two queries.
@@ -116,15 +142,19 @@ class DashboardService(
         val id = uuid(serverId)
         val server = inventory.server(id)
         val approvals = inventory.overridesFor(id)
+        val policy = persistence.policy(id) ?: PublicationPolicy.MANUAL
+        val scanned = server.snapshotId?.let { scan -> inventory.entries(scan) }.orEmpty()
+        val own = registry.describe(server, scanned)
         val entries =
-            server.snapshotId
-                ?.let { scan -> inventory.entries(scan) }
-                .orEmpty()
-                .map { EntryRow(it.fileName, it.sha512, it.sha512.take(SHORT_HASH), approvals[it.sha512]?.classification) }
+            scanned.map { entry ->
+                val approval = approvals[entry.sha512]?.classification
+                val state = own[entry.sha512]?.let { (mod, match) -> UserCreatedState(mod.id, mod.serverId == null, statusOf(policy, match, approval)) }
+                EntryRow(entry.fileName, entry.sha512, entry.sha512.take(SHORT_HASH), approval, declaredModIds(entry), entry.mods.firstOrNull()?.version, state)
+            }
         val manifest: Manifest? = manifests.latest(id)
         return ServerPage(
             inventory.info(server),
-            persistence.policy(id) ?: PublicationPolicy.MANUAL,
+            policy,
             entries,
             entries.count { it.classification == null },
             manifest?.revision,
@@ -132,5 +162,15 @@ class DashboardService(
             manifest?.let { coverage.forManifest(id, it) },
             persistence.history(id, HISTORY_LIMIT)
         )
+    }
+
+    // Mirrors decidePublication: REVIEW_UNKNOWN needs an approval of the exact file, other policies also accept the registration's.
+    private fun statusOf(policy: PublicationPolicy, match: UserCreatedMatch, approval: String?): String {
+        val classified = approval != null || (policy != PublicationPolicy.REVIEW_UNKNOWN && match.classification != null)
+        return when {
+            match.artifact == null -> "INCOMPATIBLE"
+            classified -> "EXCLUDED"
+            else -> "CLASSIFICATION_REQUIRED"
+        }
     }
 }

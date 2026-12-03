@@ -1,0 +1,75 @@
+<form id="mine-form" class="mb-4" [formGroup]="form" (ngSubmit)="register()">
+  @if (single(); as file) {
+    <h3 class="h5 text-break">Mark {{ file.fileName }} as mine</h3>
+    <dl class="row mb-3">
+      <dt class="col-sm-3">Mod ids</dt>
+      <dd class="col-sm-9 text-break">{{ file.modIds.join(', ') }}</dd>
+      <dt class="col-sm-3">Version</dt>
+      <dd class="col-sm-9">{{ file.modVersion ?? 'not declared' }}</dd>
+      <dt class="col-sm-3">Loader</dt>
+      <dd class="col-sm-9">{{ loader() }}</dd>
+      <dt class="col-sm-3">Hash</dt>
+      <dd class="col-sm-9"><code>{{ file.shortHash }}</code></dd>
+    </dl>
+  } @else {
+    <h3 class="h5">Mark {{ files().length }} files as mine</h3>
+    <ul>
+      @for (file of files(); track file.sha512) {
+        <li class="text-break">{{ file.fileName }} ({{ file.modIds.join(', ') }})</li>
+      }
+    </ul>
+  }
+  <p class="text-body-secondary">
+    Matching files are no longer looked up externally. A rebuilt jar with the same mod ids keeps matching, so prefer this server over every server.
+  </p>
+  @if (error()) {
+    <p class="alert alert-danger" role="alert">{{ error() }}</p>
+  }
+  <div class="row g-3 mb-3">
+    @if (single(); as file) {
+      <div class="col-12 col-md-6 col-xl-4">
+        <label class="form-label" for="mine-name">Display name</label>
+        <input class="form-control" id="mine-name" formControlName="displayName" maxlength="200" [placeholder]="defaultName(file)" />
+      </div>
+    }
+    <div class="col-12 col-md-6 col-xl-4">
+      <label class="form-label" for="mine-scope">Applies to</label>
+      <select class="form-select" id="mine-scope" formControlName="scope">
+        <option value="server">This server only</option>
+        <option value="global">Every server with this loader</option>
+      </select>
+    </div>
+    <div class="col-12 col-md-6 col-xl-4">
+      <label class="form-label" for="mine-class">Classification</label>
+      <select class="form-select" id="mine-class" formControlName="classification">
+        <option value="">Decide later</option>
+        @for (option of classifications; track option) {
+          <option [value]="option">{{ option | msLabel }}</option>
+        }
+      </select>
+    </div>
+    @if (single()) {
+      <div class="col-12 col-md-6">
+        <label class="form-label" for="mine-source">Source repository (optional)</label>
+        <input class="form-control" id="mine-source" formControlName="sourceRepository" maxlength="500" />
+      </div>
+      <div class="col-12 col-md-6">
+        <label class="form-label" for="mine-notes">Notes (optional)</label>
+        <input class="form-control" id="mine-notes" formControlName="notes" maxlength="1000" />
+      </div>
+    }
+  </div>
+  @if (!single()) {
+    <div class="form-check mb-3">
+      <input class="form-check-input" id="mine-confirm" type="checkbox" formControlName="confirmed" [class.is-invalid]="unconfirmed()" />
+      <label class="form-check-label" for="mine-confirm">I wrote these mods and want them excluded from external review.</label>
+      @if (unconfirmed()) {
+        <div class="invalid-feedback d-block" role="alert">Confirm before registering several files.</div>
+      }
+    </div>
+  }
+  <div class="d-flex flex-wrap gap-2">
+    <button class="btn btn-primary" type="submit">Register</button>
+    <button class="btn btn-outline-secondary" type="button" (click)="cancelled.emit()">Cancel</button>
+  </div>
+</form>

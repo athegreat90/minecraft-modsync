@@ -6,9 +6,13 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-03
+
 ### Added
 
-- User-created mods registry (backend; the administration screens follow). An administrator registers a file of a server's inventory as a personally developed mod, per server or global. It is matched by loader and mod id set, so rebuilds and renames keep matching, is never looked up on Modrinth, and under `TRUSTED_AUTO` publishes with the registration's classification as a manual artifact. `REVIEW_UNKNOWN` still requires approval of the exact file and `MANUAL` is unchanged. API under `/ui/api/user-created-mods`; database migration V7 adds two tables.
+- Administration screens for the user-created mods registry. A server's mod list shows which files are user-created and why one still needs attention, marks one file or several (after a confirmation) as your own, and removes a registration. A new "My mods" page searches, filters, sorts, edits, disables, enables and removes registrations, and the overview counts them. New API routes: `POST /ui/api/user-created-mods/bulk`, `GET /ui/api/user-created-mods/summary` and a `sort` parameter on the list; refusals now answer `{"code","message"}` with their reason. A registration that applies to every server is labelled so and says it before removal, and one bulk selection holds at most 100 files.
+- Version 0.8.0.
+- User-created mods registry. An administrator registers a file of a server's inventory as a personally developed mod, per server or global. It is matched by loader and mod id set, so rebuilds and renames keep matching, is never looked up on Modrinth, and under `TRUSTED_AUTO` publishes with the registration's classification as a manual artifact. `REVIEW_UNKNOWN` still requires approval of the exact file and `MANUAL` is unchanged. API under `/ui/api/user-created-mods`; database migration V7 adds two tables.
 
 ### Fixed
 

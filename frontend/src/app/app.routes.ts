@@ -21,6 +21,10 @@ export const routes: Routes = [
         loadComponent: () => import('./features/servers/server-page').then((m) => m.ServerPageView),
       },
       {
+        path: 'user-created',
+        loadComponent: () => import('./features/user-created/user-created-page').then((m) => m.UserCreatedPage),
+      },
+      {
         path: 'account',
         loadComponent: () => import('./features/account/account-page').then((m) => m.AccountPage),
       },

@@ -499,6 +499,17 @@ Notes:
 
 Host B serves the Angular administration interface at `https://<host-b>/ui` (sign in at `/ui/login` with an `ADMIN` account such as the bootstrap admin, or with Google/GitHub after linking the provider on the Account page; see [SSO setup](security/SSO_SETUP.md)). It works on phones as well as desktops. It shows servers, inventory freshness, scanned mods and their approval state, the latest manifest, the client coverage matrix and publication history. Administrators can change a server's publication policy, approve a mod's classification with a reason, and request re-evaluation of automatic publication. Manifest preview and publish remain API operations. The interface runs no commands.
 
+### Your own mods
+
+Mods you wrote yourself are usually unknown to Modrinth and keep automatic publication in review. On a server page choose **Mark as mine** on a file (or tick several files, then **Mark selected as mine** and confirm). Choose whether it applies to this server or to every server with the same loader, and optionally its classification. A registered mod is matched by loader and mod ids, so a rebuilt jar keeps matching; it is never looked up externally.
+
+- Under **Trusted auto** the registration's classification publishes it. Without a classification the file shows "User-Created: classification required".
+- Under **Review unknown** each exact file still needs approval: use **Classify** on the server page.
+- "User-Created: compatibility conflict" means the jar declares a Minecraft range that does not include the server's version.
+- **My mods** lists every registration: search, sort, edit, disable, enable or remove. Editing approves no file.
+
+Clients are not sent your jar: a client-required mod of your own still has to be installed there by hand. Any jar claiming the same mod ids on a covered server inherits the registration.
+
 ### Managing users
 
 Open **Users** in the dashboard header (`/ui/users`).

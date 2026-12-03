@@ -26,11 +26,23 @@ export interface ServerRow {
   readonly policy: PublicationPolicy;
 }
 
+export type UserCreatedStatus = 'EXCLUDED' | 'CLASSIFICATION_REQUIRED' | 'INCOMPATIBLE';
+
+/** How a scanned file relates to the user-created mods registry. */
+export interface UserCreatedState {
+  readonly registrationId: number;
+  readonly global: boolean;
+  readonly status: UserCreatedStatus;
+}
+
 export interface EntryRow {
   readonly fileName: string;
   readonly sha512: string;
   readonly shortHash: string;
   readonly classification: Classification | null;
+  readonly modIds: readonly string[];
+  readonly modVersion: string | null;
+  readonly userCreated: UserCreatedState | null;
 }
 
 export interface ManifestRow {
@@ -130,4 +142,63 @@ export interface IdentitiesView {
 
 export interface LinkStart {
   readonly authorizationUrl: string;
+}
+
+export interface UserCreatedMod {
+  readonly id: number;
+  readonly serverId: string | null;
+  readonly loader: string;
+  readonly modIds: readonly string[];
+  readonly displayName: string;
+  readonly sourceRepository: string | null;
+  readonly classification: Classification | null;
+  readonly enabled: boolean;
+  readonly lastSeenVersion: string | null;
+  readonly lastSeenAt: string | null;
+  readonly notes: string | null;
+  readonly updatedBy: string;
+  readonly updatedAt: string;
+}
+
+export interface UserCreatedSummary {
+  readonly total: number;
+  readonly enabled: number;
+}
+
+export interface UserCreatedFilter {
+  readonly q: string;
+  readonly enabled: '' | 'true' | 'false';
+  readonly sort: 'name' | 'updated';
+  readonly page: number;
+}
+
+export interface RegisterUserCreated {
+  readonly serverId: string;
+  readonly sha512: string;
+  readonly displayName: string;
+  readonly global: boolean;
+  readonly classification?: Classification;
+  readonly sourceRepository?: string;
+  readonly notes?: string;
+}
+
+export interface BulkRegister {
+  readonly serverId: string;
+  readonly files: readonly { readonly sha512: string; readonly displayName: string }[];
+  readonly global: boolean;
+  readonly classification?: Classification;
+}
+
+export interface BulkResult {
+  readonly registered: number;
+  readonly failures: readonly { readonly sha512: string; readonly reason: string }[];
+}
+
+/** Absent fields stay unchanged; `UNKNOWN` clears the classification and a blank text clears that field. */
+export interface UpdateUserCreated {
+  readonly displayName?: string;
+  readonly classification?: Classification;
+  readonly sourceRepository?: string;
+  readonly notes?: string;
+  readonly enabled?: boolean;
 }

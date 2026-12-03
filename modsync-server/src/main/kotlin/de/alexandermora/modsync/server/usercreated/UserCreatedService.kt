@@ -9,15 +9,28 @@ import de.alexandermora.modsync.server.common.notFound
 import de.alexandermora.modsync.server.common.reject
 import de.alexandermora.modsync.server.common.requireState
 import de.alexandermora.modsync.server.inventory.InventoryService
+import de.alexandermora.modsync.server.inventory.MinecraftServer
 import kotlinx.serialization.Serializable
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.data.domain.PageRequest
+import org.springframework.data.domain.Sort
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
 private const val PAGE_SIZE = 50
+
+private val SORTS = mapOf("name" to Sort.by("displayName", "id"), "updated" to Sort.by(Sort.Order.desc("updatedAt"), Sort.Order.desc("id")))
+
+/**
+ * Registry counters.
+ *
+ * @property total All registrations.
+ * @property enabled Registrations that currently apply.
+ */
+@Serializable
+data class UserCreatedSummary(val total: Long, val enabled: Long)
 
 /**
  * Request to register a scanned file as a user-created mod.
@@ -82,6 +95,33 @@ class UserCreatedService(
 ) : UserCreatedLookup {
     override fun match(serverId: String, entries: List<ModEntry>): Map<String, UserCreatedMatch> {
         val server = inventory.server(serverId)
+        return matching(server, entries).associate { (entry, mod, match) ->
+            if (mod.lastSeenSha512 != entry.sha512) {
+                registrations.seen(
+                    mod.id,
+                    entry.mods
+                        .firstOrNull()
+                        ?.version
+                        ?.take(100),
+                    entry.sha512,
+                    now()
+                )
+            }
+            entry.sha512 to match
+        }
+    }
+
+    /**
+     * Matches a server's files like [match], but records nothing; used to display them.
+     *
+     * @param server Server whose loader and Minecraft version apply.
+     * @param entries Scanned entries.
+     * @return Registration and match keyed by exact hash.
+     */
+    fun describe(server: MinecraftServer, entries: List<ModEntry>): Map<String, Pair<UserCreatedMod, UserCreatedMatch>> =
+        matching(server, entries).associate { (entry, mod, match) -> entry.sha512 to (mod to match) }
+
+    private fun matching(server: MinecraftServer, entries: List<ModEntry>): List<Triple<ModEntry, UserCreatedMod, UserCreatedMatch>> {
         // Server registrations sort last and later entries win in associateBy, so they override global ones.
         val applicable =
             registrations
@@ -89,25 +129,20 @@ class UserCreatedService(
                 .map { it.view() }
                 .sortedBy { it.serverId != null }
                 .associateBy { it.identityKey }
-        if (applicable.isEmpty()) return emptyMap()
-        return entries
-            .mapNotNull { entry ->
-                val ids = declaredModIds(entry).ifEmpty { return@mapNotNull null }
-                val mod = applicable[identityKey(server.loader, ids)] ?: return@mapNotNull null
-                if (mod.lastSeenSha512 != entry.sha512) {
-                    registrations.seen(
-                        mod.id,
-                        entry.mods
-                            .firstOrNull()
-                            ?.version
-                            ?.take(100),
-                        entry.sha512,
-                        now()
-                    )
-                }
-                entry.sha512 to userCreatedMatch(mod.id, mod.classification, entry, server.minecraftVersion, server.loader)
-            }.toMap()
+        if (applicable.isEmpty()) return emptyList()
+        return entries.mapNotNull { entry ->
+            val ids = declaredModIds(entry).ifEmpty { return@mapNotNull null }
+            val mod = applicable[identityKey(server.loader, ids)] ?: return@mapNotNull null
+            Triple(entry, mod, userCreatedMatch(mod.id, mod.classification, entry, server.minecraftVersion, server.loader))
+        }
     }
+
+    /**
+     * Counts registrations.
+     *
+     * @return Total and enabled registrations.
+     */
+    fun summary() = UserCreatedSummary(registrations.count(), registrations.countByEnabledTrue())
 
     /**
      * Searches the registry.
@@ -116,11 +151,12 @@ class UserCreatedService(
      * @param serverId Only this server's own registrations.
      * @param enabled Filter by state.
      * @param page Zero-based page of 50.
+     * @param sort `name` (default) or `updated` for the last changed first.
      * @return One page of registrations.
      */
-    fun search(query: String?, serverId: String?, enabled: Boolean?, page: Int): List<UserCreatedMod> {
-        require(page in 0..10_000 && (query?.length ?: 0) <= 200)
-        return registrations.search(query?.trim()?.ifEmpty { null }, serverId, enabled, PageRequest.of(page, PAGE_SIZE)).map { it.view() }
+    fun search(query: String?, serverId: String?, enabled: Boolean?, page: Int, sort: String = "name"): List<UserCreatedMod> {
+        require(page in 0..10_000 && (query?.length ?: 0) <= 200 && sort in SORTS)
+        return registrations.search(query?.trim()?.ifEmpty { null }, serverId, enabled, PageRequest.of(page, PAGE_SIZE, SORTS.getValue(sort))).map { it.view() }
     }
 
     /**

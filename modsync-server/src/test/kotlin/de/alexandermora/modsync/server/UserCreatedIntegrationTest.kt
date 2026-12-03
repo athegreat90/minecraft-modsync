@@ -248,6 +248,76 @@ class UserCreatedIntegrationTest {
         assertEquals(409, register(server, entry).statusCode())
     }
 
+    @Test fun theServerPageReportsUserCreatedFilesWithoutWriting() {
+        val server = server()
+        val mine = jar('4', "paged")
+        val other = jar('5', "stranger")
+        accept(server, 1, mine, other)
+        val mod = wire.decodeFromString<UserCreatedMod>(register(server, mine).body())
+        awaitOutcome(server)
+        val rebuilt = jar('6', "paged", name = "paged-2.jar")
+        accept(server, 2, rebuilt, other)
+        val before = context.getBean(UserCreatedService::class.java).get(mod.id).lastSeenSha512
+
+        val page = admin.call("GET", "/ui/api/servers/$server").body()
+
+        assertTrue(""""modIds":["paged"]""" in page, page)
+        assertTrue(""""userCreated":{"registrationId":${mod.id},"global":false,"status":"CLASSIFICATION_REQUIRED"}""" in page, page)
+        assertEquals(before, context.getBean(UserCreatedService::class.java).get(mod.id).lastSeenSha512)
+    }
+
+    @Test fun bulkRegistrationReportsEachRefusalAndTheSummaryCounts() {
+        val server = server()
+        val one = jar('7', "bulk-one")
+        val two = jar('8', "bulk-two")
+        accept(server, 1, one, two)
+        val absent = "9".repeat(128)
+
+        val result =
+            admin.call(
+                "POST",
+                "/ui/api/user-created-mods/bulk",
+                """{"serverId":"$server","classification":"SERVER_ONLY","files":[{"sha512":"${one.sha512}","displayName":"One"},""" +
+                    """{"sha512":"${two.sha512}","displayName":"Two"},{"sha512":"$absent","displayName":"Ghost"}]}"""
+            )
+
+        assertEquals(200, result.statusCode(), result.body())
+        assertTrue(""""registered":2""" in result.body(), result.body())
+        assertTrue("File is not in the server's accepted inventory" in result.body(), result.body())
+        val refused = register(server, jar('9', "ghost"))
+        assertEquals("""{"code":"REFUSED","message":"File is not in the server's accepted inventory"}""", refused.body())
+        val summary = admin.call("GET", "/ui/api/user-created-mods/summary").body()
+        val total = db.queryForObject("SELECT COUNT(*) FROM user_created_mods", Long::class.java)
+        val enabled = db.queryForObject("SELECT COUNT(*) FROM user_created_mods WHERE enabled", Long::class.java)
+        assertEquals("""{"total":$total,"enabled":$enabled}""", summary)
+        val recent = admin.call("GET", "/ui/api/user-created-mods?server=$server&sort=updated").body()
+        assertTrue(recent.indexOf("\"Two\"") < recent.indexOf("\"One\""), recent)
+        assertEquals(400, admin.call("POST", "/ui/api/user-created-mods/bulk", """{"serverId":"$server","files":[]}""").statusCode())
+    }
+
+    @Test fun theServerPageTellsExcludedIncompatibleAndUnapprovedFilesApart() {
+        val classified = ""","classification":"BOTH_REQUIRED""""
+        val trusted = server()
+        val fits = jar('0', "fits")
+        val old = ModEntry("old.jar", "ab".repeat(64), 10, listOf("old"), mods = listOf(ModInfo("old", "1.0", "[1.20.1]")))
+        accept(trusted, 1, fits, old)
+        register(trusted, fits, classified)
+        register(trusted, old, classified)
+        val gated = server()
+        db.update("UPDATE minecraft_servers SET publication_policy = ? WHERE id = ?", PublicationPolicy.REVIEW_UNKNOWN.name, gated)
+        val first = jar('1', "gatedpage")
+        accept(gated, 1, first)
+        register(gated, first, classified)
+
+        assertEquals(listOf("EXCLUDED", "INCOMPATIBLE"), statuses(trusted))
+        assertEquals(listOf("EXCLUDED"), statuses(gated))
+        accept(gated, 2, jar('2', "gatedpage"))
+        assertEquals(listOf("CLASSIFICATION_REQUIRED"), statuses(gated))
+    }
+
+    private fun statuses(server: String): List<String> =
+        Regex(""""status":"([A-Z_]+)"\}""").findAll(admin.call("GET", "/ui/api/servers/$server").body()).map { it.groupValues[1] }.toList()
+
     @Test fun onlySignedInAdministratorsWithACsrfTokenMayWrite() {
         assertEquals(401, TestBrowser(base).json("GET", "/ui/api/user-created-mods").statusCode())
         assertEquals(403, admin.json("POST", "/ui/api/user-created-mods", "{}").statusCode())
