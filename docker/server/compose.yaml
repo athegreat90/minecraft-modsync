@@ -7,7 +7,7 @@ services:
       dockerfile: docker/server/Dockerfile
     restart: unless-stopped
     read_only: true
-    tmpfs: [/tmp:size=128m,mode=1777]
+    tmpfs: ["/tmp:size=128m,mode=1777"]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 768m
