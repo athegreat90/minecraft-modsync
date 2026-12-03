@@ -6,6 +6,10 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+### Fixed
+
+- Two administration UI tests only expected HTTP requests; they now assert what the screen shows afterwards. SonarQube reported both as blocker issues, which failed the quality gate on `main` and held back the 0.8.0 pre-release.
+
 ## [0.8.0] - 2026-12-03
 
 ### Added

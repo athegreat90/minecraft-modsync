@@ -123,7 +123,10 @@ describe('Server page, user-created mods', () => {
     button(fixture, 'Confirm removal').click();
 
     http.expectOne({ method: 'DELETE', url: '/ui/api/user-created-mods/9' }).flush(mod);
-    http.expectOne('/ui/api/servers/s1');
+    http.expectOne('/ui/api/servers/s1').flush({ info, policy: 'TRUSTED_AUTO', entries: [entry('a', ['a'])], unreviewed: 1, manifestRevision: 1, manifest: [], coverage: null, history: [] });
+    await settle(fixture);
+    expect(root(fixture).textContent).toContain('Registration removed.');
+    expect(root(fixture).textContent).not.toContain('User-Created:');
   });
 });
 
@@ -240,7 +243,11 @@ describe('My mods page', () => {
     button(fixture, 'Remove').click();
     await settle(fixture);
     button(fixture, 'Confirm removal').click();
-    http.expectOne({ method: 'DELETE', url: '/ui/api/user-created-mods/7' });
+    http.expectOne({ method: 'DELETE', url: '/ui/api/user-created-mods/7' }).flush(mod);
+    http.expectOne((r) => r.url === '/ui/api/user-created-mods').flush([]);
+    await settle(fixture);
+    expect(root(fixture).textContent).toContain('Registration removed.');
+    expect(root(fixture).textContent).toContain('No registrations match.');
   });
 });
 
