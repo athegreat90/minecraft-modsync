@@ -13,4 +13,8 @@ for name in ('agent','client'):
     if name=='agent': assert ':ro' in source and 'ports:' not in source
 server=(root/'docker/server/compose.yaml').read_text()
 assert '5432' not in server and 'mariadb:11.4.14' in server
+# YAML splits an unquoted flow item at its commas, which turns tmpfs options into extra mount paths.
+for path in [*root.glob('docker/*/compose.yaml'),*root.glob('scripts/deploy/*/compose.yml')]:
+    for line in path.read_text().splitlines():
+        assert not line.strip().startswith('tmpfs:') or '["' in line, f'quote the tmpfs value in {path}'
 print('Module and deployment boundary checks passed')

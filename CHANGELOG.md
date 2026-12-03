@@ -6,6 +6,10 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+### Fixed
+
+- The `tmpfs` value in the four compose files (`docker/{server,agent}/compose.yaml`, `scripts/deploy/{server,agent}/compose.yml`) is now quoted. Unquoted, YAML split it at the comma into a second mount path `mode=1777`, and Docker Compose v5.7.1 refused to create the container ("mount path must be absolute"). `scripts/check-architecture.py` now fails on an unquoted `tmpfs` list.
+
 ## [0.7.1] - 2026-12-01
 
 ### Changed
