@@ -1,17 +1,119 @@
 package de.alexandermora.modsync.server.usercreated
 
 import de.alexandermora.modsync.domain.Classification
+import jakarta.persistence.CollectionTable
+import jakarta.persistence.Column
+import jakarta.persistence.ElementCollection
+import jakarta.persistence.Embeddable
+import jakarta.persistence.Entity
+import jakarta.persistence.FetchType
+import jakarta.persistence.GeneratedValue
+import jakarta.persistence.GenerationType
+import jakarta.persistence.Id
+import jakarta.persistence.JoinColumn
+import jakarta.persistence.Table
 import kotlinx.serialization.Serializable
-import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.jdbc.core.RowMapper
-import org.springframework.jdbc.support.GeneratedKeyHolder
+import org.hibernate.annotations.BatchSize
+import org.hibernate.annotations.DynamicUpdate
+import org.hibernate.annotations.JdbcTypeCode
+import org.hibernate.type.SqlTypes
+import org.springframework.data.domain.Pageable
+import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Modifying
+import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Repository
-import java.sql.Statement
-import java.sql.Timestamp
+import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 
 /**
- * One user-created mod registration.
+ * One mod id of a registration.
+ *
+ * @property scopeKey Scope of the owning registration; a mod id is unique within it.
+ * @property modId Mod id the file declares.
+ */
+@Embeddable
+data class UserCreatedModId(
+    @Column(name = "scope_key", nullable = false, length = 36) var scopeKey: String = "",
+    @Column(name = "mod_id", nullable = false, length = 128) var modId: String = ""
+)
+
+/**
+ * Registration row.
+ *
+ * @property id Generated identifier.
+ * @property scopeKey Server UUID or [GLOBAL_SCOPE].
+ * @property serverId Server the registration is limited to, or null when it is global.
+ * @property identityKey Hash of loader and mod ids.
+ * @property loader Lower-case mod loader.
+ * @property displayName Name chosen by the administrator.
+ * @property sourceRepository Where the source lives, informational.
+ * @property classification Classification name, or null while undecided.
+ * @property enabled Whether matching files skip external resolution.
+ * @property lastSeenVersion Mod version of the last matched file.
+ * @property lastSeenSha512 Hash of the last matched file.
+ * @property lastSeenAt When it was last matched.
+ * @property notes Free text.
+ * @property createdBy Administrator who registered it.
+ * @property updatedBy Administrator who last changed it.
+ * @property createdAt Registration time.
+ * @property updatedAt Last change time.
+ * @property modIds Mod ids, loaded with the row in batches.
+ */
+@Entity
+@Table(name = "user_created_mods")
+@DynamicUpdate
+class UserCreatedEntity(
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY) var id: Long? = null,
+    @Column(name = "scope_key", nullable = false, length = 36) var scopeKey: String = "",
+    @JdbcTypeCode(SqlTypes.CHAR) @Column(name = "server_id", length = 36) var serverId: String? = null,
+    @JdbcTypeCode(SqlTypes.CHAR) @Column(name = "identity_key", nullable = false, length = 64) var identityKey: String = "",
+    @Column(nullable = false, length = 80) var loader: String = "",
+    @Column(name = "display_name", nullable = false, length = 200) var displayName: String = "",
+    @Column(name = "source_repository", length = 500) var sourceRepository: String? = null,
+    @Column(length = 30) var classification: String? = null,
+    @Column(nullable = false) var enabled: Boolean = true,
+    @Column(name = "last_seen_version", length = 100) var lastSeenVersion: String? = null,
+    @JdbcTypeCode(SqlTypes.CHAR) @Column(name = "last_seen_sha512", length = 128) var lastSeenSha512: String? = null,
+    @Column(name = "last_seen_at") var lastSeenAt: Instant? = null,
+    @Column(length = 1000) var notes: String? = null,
+    @Column(name = "created_by", nullable = false, length = 100) var createdBy: String = "",
+    @Column(name = "updated_by", nullable = false, length = 100) var updatedBy: String = "",
+    @Column(name = "created_at", nullable = false) var createdAt: Instant = Instant.EPOCH,
+    @Column(name = "updated_at", nullable = false) var updatedAt: Instant = Instant.EPOCH,
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "user_created_mod_ids", joinColumns = [JoinColumn(name = "registration_id")])
+    @BatchSize(size = 100)
+    var modIds: MutableSet<UserCreatedModId> = mutableSetOf()
+) {
+    /**
+     * Copies the row into the form the API returns.
+     *
+     * @return Detached view with the mod ids sorted.
+     */
+    fun view() =
+        UserCreatedMod(
+            requireNotNull(id),
+            serverId,
+            identityKey,
+            loader,
+            modIds.map { it.modId }.sorted(),
+            displayName,
+            sourceRepository,
+            classification?.let(Classification::valueOf),
+            enabled,
+            lastSeenVersion,
+            lastSeenSha512,
+            lastSeenAt?.toString(),
+            notes,
+            createdBy,
+            updatedBy,
+            createdAt.toString(),
+            updatedAt.toString()
+        )
+}
+
+/**
+ * One user-created mod registration as the API returns it.
  *
  * @property id Registration id.
  * @property serverId Server the registration is limited to, or null when it is global.
@@ -50,67 +152,11 @@ data class UserCreatedMod(
     val updatedBy: String,
     val createdAt: String,
     val updatedAt: String
-) {
-    /** Server UUID, or [GLOBAL_SCOPE]. */
-    val scopeKey: String get() = serverId ?: GLOBAL_SCOPE
-}
+)
 
-private const val COLUMNS =
-    "id, server_id, identity_key, loader, display_name, source_repository, classification, enabled, " +
-        "last_seen_version, last_seen_sha512, last_seen_at, notes, created_by, updated_by, created_at, updated_at"
-
-/**
- * Plain JDBC persistence of the user-created mods registry.
- *
- * @property db JDBC access.
- */
+/** Repository of [UserCreatedEntity] rows. */
 @Repository
-class UserCreatedPersistence(private val db: JdbcTemplate) {
-    private val row =
-        RowMapper { rs, _ ->
-            UserCreatedMod(
-                rs.getLong("id"),
-                rs.getString("server_id"),
-                rs.getString("identity_key"),
-                rs.getString("loader"),
-                emptyList(),
-                rs.getString("display_name"),
-                rs.getString("source_repository"),
-                rs.getString("classification")?.let(Classification::valueOf),
-                rs.getBoolean("enabled"),
-                rs.getString("last_seen_version"),
-                rs.getString("last_seen_sha512"),
-                rs.getTimestamp("last_seen_at")?.toInstant()?.toString(),
-                rs.getString("notes"),
-                rs.getString("created_by"),
-                rs.getString("updated_by"),
-                rs.getTimestamp("created_at").toInstant().toString(),
-                rs.getTimestamp("updated_at").toInstant().toString()
-            )
-        }
-
-    /** Reads rows and attaches their mod ids with one further query. */
-    private fun select(clause: String, vararg arguments: Any): List<UserCreatedMod> {
-        val mods = db.query("SELECT $COLUMNS FROM user_created_mods $clause", row, *arguments)
-        if (mods.isEmpty()) return mods
-        val ids =
-            db
-                .query(
-                    "SELECT registration_id, mod_id FROM user_created_mod_ids WHERE registration_id IN (${mods.joinToString(",") { "?" }}) ORDER BY mod_id",
-                    { rs, _ -> rs.getLong(1) to rs.getString(2) },
-                    *mods.map { it.id }.toTypedArray()
-                ).groupBy({ it.first }, { it.second })
-        return mods.map { it.copy(modIds = ids[it.id].orEmpty()) }
-    }
-
-    /**
-     * Reads one registration.
-     *
-     * @param id Registration id.
-     * @return The registration, or null.
-     */
-    fun find(id: Long): UserCreatedMod? = select("WHERE id = ?", id).firstOrNull()
-
+interface UserCreatedRepository : JpaRepository<UserCreatedEntity, Long> {
     /**
      * Reads the registration with an identity in a scope.
      *
@@ -118,18 +164,16 @@ class UserCreatedPersistence(private val db: JdbcTemplate) {
      * @param identityKey Identity hash.
      * @return The registration, or null.
      */
-    fun findByIdentity(scopeKey: String, identityKey: String): UserCreatedMod? =
-        select("WHERE scope_key = ? AND identity_key = ?", scopeKey, identityKey).firstOrNull()
+    fun findByScopeKeyAndIdentityKey(scopeKey: String, identityKey: String): UserCreatedEntity?
 
     /**
-     * Lists the enabled registrations that can apply to a server.
+     * Lists the enabled registrations of a loader in some scopes.
      *
-     * @param serverId Server UUID.
-     * @param loader Lower-case server loader.
-     * @return Global registrations first, then the server's own.
+     * @param loader Lower-case loader.
+     * @param scopeKeys Scopes to include.
+     * @return Matching registrations in no particular order.
      */
-    fun enabledFor(serverId: String, loader: String): List<UserCreatedMod> =
-        select("WHERE enabled = TRUE AND loader = ? AND scope_key IN (?, ?) ORDER BY server_id IS NOT NULL", loader, GLOBAL_SCOPE, serverId)
+    fun findByEnabledTrueAndLoaderAndScopeKeyIn(loader: String, scopeKeys: Collection<String>): List<UserCreatedEntity>
 
     /**
      * Searches registrations.
@@ -137,127 +181,26 @@ class UserCreatedPersistence(private val db: JdbcTemplate) {
      * @param query Text matched against display name and mod ids, or null.
      * @param serverId Only this server's own registrations, or null for all.
      * @param enabled Only enabled or disabled ones, or null for both.
-     * @param limit Page size.
-     * @param offset Rows to skip.
+     * @param page Page to return.
      * @return Matching registrations ordered by display name.
      */
-    fun search(query: String?, serverId: String?, enabled: Boolean?, limit: Int, offset: Int): List<UserCreatedMod> {
-        val where = mutableListOf("1 = 1")
-        val arguments = mutableListOf<Any>()
-        if (!query.isNullOrBlank()) {
-            where += "(LOCATE(?, display_name) > 0 OR EXISTS (SELECT 1 FROM user_created_mod_ids i WHERE i.registration_id = user_created_mods.id AND LOCATE(?, i.mod_id) > 0))"
-            arguments += query.trim()
-            arguments += query.trim()
-        }
-        serverId?.let {
-            where += "server_id = ?"
-            arguments += it
-        }
-        enabled?.let {
-            where += "enabled = ?"
-            arguments += it
-        }
-        arguments += limit
-        arguments += offset
-        return select("WHERE ${where.joinToString(" AND ")} ORDER BY display_name, id LIMIT ? OFFSET ?", *arguments.toTypedArray())
-    }
+    @Query(
+        "select m from UserCreatedEntity m where (:serverId is null or m.serverId = :serverId) and (:enabled is null or m.enabled = :enabled) " +
+            "and (:query is null or locate(:query, m.displayName) > 0 or exists (select i from m.modIds i where locate(:query, i.modId) > 0)) " +
+            "order by m.displayName, m.id"
+    )
+    fun search(query: String?, serverId: String?, enabled: Boolean?, page: Pageable): List<UserCreatedEntity>
 
     /**
-     * Stores a new registration and its mod ids.
-     *
-     * @param mod Registration; its id is ignored.
-     * @return The generated id.
-     * @throws org.springframework.dao.DuplicateKeyException when the identity or a mod id is already taken in the scope.
-     */
-    fun insert(mod: UserCreatedMod): Long {
-        val keys = GeneratedKeyHolder()
-        db.update({ connection ->
-            connection
-                .prepareStatement(
-                    "INSERT INTO user_created_mods (scope_key, server_id, identity_key, loader, display_name, source_repository, classification, enabled, " +
-                        "last_seen_version, last_seen_sha512, last_seen_at, notes, created_by, updated_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    Statement.RETURN_GENERATED_KEYS
-                ).apply {
-                    listOf(
-                        mod.scopeKey,
-                        mod.serverId,
-                        mod.identityKey,
-                        mod.loader,
-                        mod.displayName,
-                        mod.sourceRepository,
-                        mod.classification?.name,
-                        mod.enabled,
-                        mod.lastSeenVersion,
-                        mod.lastSeenSha512,
-                        mod.lastSeenAt?.let { Timestamp.from(Instant.parse(it)) },
-                        mod.notes,
-                        mod.createdBy,
-                        mod.updatedBy,
-                        Timestamp.from(Instant.parse(mod.createdAt)),
-                        Timestamp.from(Instant.parse(mod.updatedAt))
-                    ).forEachIndexed { index, value -> setObject(index + 1, value) }
-                }
-        }, keys)
-        val id = requireNotNull(keys.key).toLong()
-        mod.modIds.forEach { db.update("INSERT INTO user_created_mod_ids (registration_id, scope_key, mod_id) VALUES (?,?,?)", id, mod.scopeKey, it) }
-        return id
-    }
-
-    /**
-     * Stores the editable fields of a registration.
-     *
-     * @param mod Registration with its new values.
-     */
-    fun update(mod: UserCreatedMod) {
-        db.update(
-            "UPDATE user_created_mods SET display_name = ?, source_repository = ?, classification = ?, enabled = ?, notes = ?, updated_by = ?, updated_at = ? WHERE id = ?",
-            mod.displayName,
-            mod.sourceRepository,
-            mod.classification?.name,
-            mod.enabled,
-            mod.notes,
-            mod.updatedBy,
-            Timestamp.from(Instant.parse(mod.updatedAt)),
-            mod.id
-        )
-    }
-
-    /**
-     * Removes a registration; its mod ids cascade.
-     *
-     * @param id Registration id.
-     */
-    fun delete(id: Long) {
-        db.update("DELETE FROM user_created_mods WHERE id = ?", id)
-    }
-
-    /**
-     * Records the file a registration matched last.
+     * Records the file a registration matched last, without touching what an administrator may be editing.
      *
      * @param id Registration id.
      * @param version Declared mod version, if any.
      * @param sha512 File hash.
+     * @param at Match time.
      */
-    fun seen(id: Long, version: String?, sha512: String) {
-        db.update(
-            "UPDATE user_created_mods SET last_seen_version = ?, last_seen_sha512 = ?, last_seen_at = ? WHERE id = ?",
-            version?.take(100),
-            sha512,
-            Timestamp.from(Instant.now()),
-            id
-        )
-    }
-
-    /**
-     * Invalidates manifest previews of the servers a change affects.
-     *
-     * @param serverId The affected server, or null for every server.
-     * @return Accepted snapshot ids of the affected servers.
-     */
-    fun invalidatePolicy(serverId: String?): List<String> {
-        val clause = if (serverId == null) "" else " WHERE id = ?"
-        val arguments = listOfNotNull(serverId).toTypedArray<Any>()
-        db.update("UPDATE minecraft_servers SET policy_revision = policy_revision + 1$clause", *arguments)
-        return db.queryForList("SELECT snapshot_id FROM minecraft_servers$clause", String::class.java, *arguments).filterNotNull()
-    }
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update UserCreatedEntity m set m.lastSeenVersion = :version, m.lastSeenSha512 = :sha512, m.lastSeenAt = :at where m.id = :id")
+    fun seen(id: Long, version: String?, sha512: String, at: Instant)
 }

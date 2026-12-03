@@ -10,10 +10,12 @@ import de.alexandermora.modsync.server.common.reject
 import de.alexandermora.modsync.server.common.requireState
 import de.alexandermora.modsync.server.inventory.InventoryService
 import kotlinx.serialization.Serializable
-import org.springframework.dao.DuplicateKeyException
+import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.data.domain.PageRequest
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 private const val PAGE_SIZE = 50
 
@@ -68,26 +70,41 @@ data class RegistryChange(val mod: UserCreatedMod, val snapshots: List<String>)
 /**
  * Administrator-controlled registry of personally developed mods.
  *
- * @property persistence Registry storage.
+ * @property registrations Registry storage.
  * @property inventory Inventory service providing the scanned files and approvals.
  * @property audit Audit log writer.
  */
 @Service
 class UserCreatedService(
-    private val persistence: UserCreatedPersistence,
+    private val registrations: UserCreatedRepository,
     private val inventory: InventoryService,
     private val audit: AuditService
 ) : UserCreatedLookup {
     override fun match(serverId: String, entries: List<ModEntry>): Map<String, UserCreatedMatch> {
         val server = inventory.server(serverId)
-        // Later entries win in associateBy, so a server registration overrides a global one.
-        val registrations = persistence.enabledFor(server.id, server.loader.lowercase()).associateBy { it.identityKey }
-        if (registrations.isEmpty()) return emptyMap()
+        // Server registrations sort last and later entries win in associateBy, so they override global ones.
+        val applicable =
+            registrations
+                .findByEnabledTrueAndLoaderAndScopeKeyIn(server.loader.lowercase(), listOf(GLOBAL_SCOPE, server.id))
+                .map { it.view() }
+                .sortedBy { it.serverId != null }
+                .associateBy { it.identityKey }
+        if (applicable.isEmpty()) return emptyMap()
         return entries
             .mapNotNull { entry ->
                 val ids = declaredModIds(entry).ifEmpty { return@mapNotNull null }
-                val mod = registrations[identityKey(server.loader, ids)] ?: return@mapNotNull null
-                if (mod.lastSeenSha512 != entry.sha512) persistence.seen(mod.id, entry.mods.firstOrNull()?.version, entry.sha512)
+                val mod = applicable[identityKey(server.loader, ids)] ?: return@mapNotNull null
+                if (mod.lastSeenSha512 != entry.sha512) {
+                    registrations.seen(
+                        mod.id,
+                        entry.mods
+                            .firstOrNull()
+                            ?.version
+                            ?.take(100),
+                        entry.sha512,
+                        now()
+                    )
+                }
                 entry.sha512 to userCreatedMatch(mod.id, mod.classification, entry, server.minecraftVersion, server.loader)
             }.toMap()
     }
@@ -103,7 +120,7 @@ class UserCreatedService(
      */
     fun search(query: String?, serverId: String?, enabled: Boolean?, page: Int): List<UserCreatedMod> {
         require(page in 0..10_000 && (query?.length ?: 0) <= 200)
-        return persistence.search(query, serverId, enabled, PAGE_SIZE, page * PAGE_SIZE)
+        return registrations.search(query?.trim()?.ifEmpty { null }, serverId, enabled, PageRequest.of(page, PAGE_SIZE)).map { it.view() }
     }
 
     /**
@@ -112,7 +129,7 @@ class UserCreatedService(
      * @param id Registration id.
      * @return The registration; aborts with 404 when absent.
      */
-    fun get(id: Long): UserCreatedMod = persistence.find(id) ?: notFound()
+    fun get(id: Long): UserCreatedMod = entity(id).view()
 
     /**
      * Registers a file of a server's accepted inventory. Repeating a registration with matching details returns it, and
@@ -132,39 +149,41 @@ class UserCreatedService(
                 ?: reject("File is not in the server's accepted inventory")
         val ids = declaredModIds(entry)
         requireState(ids.isNotEmpty() && ids.all { it.length <= 128 }, "File declares no usable mod id")
-        val now = Instant.now().toString()
+        val scope = if (request.global) GLOBAL_SCOPE else server.id
+        val identity = identityKey(server.loader, ids)
+        registrations.findByScopeKeyAndIdentityKey(scope, identity)?.let { return registeredAgain(actor, it.view(), request, server.id, entry.sha512) }
+        val now = now()
         val draft =
-            UserCreatedMod(
-                0,
-                server.id.takeUnless { request.global },
-                identityKey(server.loader, ids),
-                server.loader.lowercase(),
-                ids,
-                request.displayName.trim(),
-                request.sourceRepository.blankToNull(),
-                request.classification,
-                true,
-                entry.mods
-                    .firstOrNull()
-                    ?.version
-                    ?.take(100),
-                entry.sha512,
-                now,
-                request.notes.blankToNull(),
-                actor,
-                actor,
-                now,
-                now
+            UserCreatedEntity(
+                scopeKey = scope,
+                serverId = server.id.takeUnless { request.global },
+                identityKey = identity,
+                loader = server.loader.lowercase(),
+                displayName = request.displayName.trim(),
+                sourceRepository = request.sourceRepository.blankToNull(),
+                classification = request.classification?.name,
+                lastSeenVersion =
+                    entry.mods
+                        .firstOrNull()
+                        ?.version
+                        ?.take(100),
+                lastSeenSha512 = entry.sha512,
+                lastSeenAt = now,
+                notes = request.notes.blankToNull(),
+                createdBy = actor,
+                updatedBy = actor,
+                createdAt = now,
+                updatedAt = now,
+                modIds = ids.map { UserCreatedModId(scope, it) }.toMutableSet()
             )
-        persistence.findByIdentity(draft.scopeKey, draft.identityKey)?.let { return registeredAgain(actor, it, request, server.id, entry.sha512) }
-        val id =
+        val created =
             try {
-                persistence.insert(draft)
-            } catch (_: DuplicateKeyException) {
+                registrations.saveAndFlush(draft).view()
+            } catch (_: DataIntegrityViolationException) {
                 reject("A mod id of this file is already registered in this scope")
             }
-        request.classification?.let { approve(actor, server.id, entry.sha512, it, id) }
-        return changed(actor, "user-created-registered", get(id))
+        request.classification?.let { approve(actor, server.id, entry.sha512, it, created.id) }
+        return changed(actor, "user-created-registered", created)
     }
 
     /**
@@ -177,21 +196,18 @@ class UserCreatedService(
      * @return The updated registration.
      */
     @Transactional fun update(actor: String, id: Long, request: UpdateUserCreated): RegistryChange {
-        val current = get(id)
-        val next =
-            current.copy(
-                displayName = request.displayName?.trim() ?: current.displayName,
-                classification = if (request.classification == null) current.classification else request.classification.takeIf { it != Classification.UNKNOWN },
-                sourceRepository = if (request.sourceRepository == null) current.sourceRepository else request.sourceRepository.blankToNull(),
-                notes = if (request.notes == null) current.notes else request.notes.blankToNull(),
-                enabled = request.enabled ?: current.enabled,
-                updatedBy = actor,
-                updatedAt = Instant.now().toString()
-            )
-        validate(next.displayName, next.sourceRepository, next.notes)
-        persistence.update(next)
-        val action = if (current.enabled && !next.enabled) "user-created-disabled" else "user-created-updated"
-        return changed(actor, action, get(id))
+        val mod = entity(id)
+        val wasEnabled = mod.enabled
+        request.displayName?.let { mod.displayName = it.trim() }
+        request.classification?.let { wanted -> mod.classification = wanted.takeIf { it != Classification.UNKNOWN }?.name }
+        request.sourceRepository?.let { mod.sourceRepository = it.blankToNull() }
+        request.notes?.let { mod.notes = it.blankToNull() }
+        request.enabled?.let { mod.enabled = it }
+        mod.updatedBy = actor
+        mod.updatedAt = now()
+        validate(mod.displayName, mod.sourceRepository, mod.notes)
+        val action = if (wasEnabled && !mod.enabled) "user-created-disabled" else "user-created-updated"
+        return changed(actor, action, registrations.saveAndFlush(mod).view())
     }
 
     /**
@@ -202,10 +218,17 @@ class UserCreatedService(
      * @return The removed registration.
      */
     @Transactional fun remove(actor: String, id: Long): RegistryChange {
-        val current = get(id)
-        persistence.delete(id)
-        return changed(actor, "user-created-removed", current)
+        val mod = entity(id)
+        val removed = mod.view()
+        registrations.delete(mod)
+        registrations.flush()
+        return changed(actor, "user-created-removed", removed)
     }
+
+    private fun entity(id: Long): UserCreatedEntity = registrations.findById(id).orElse(null) ?: notFound()
+
+    // The database keeps microseconds; truncating makes the returned view equal to what is read back.
+    private fun now(): Instant = Instant.now().truncatedTo(ChronoUnit.MICROS)
 
     // A repeat may approve the file it names; anything it would change goes through update and is never dropped silently.
     private fun registeredAgain(actor: String, current: UserCreatedMod, request: RegisterUserCreated, serverId: String, sha512: String): RegistryChange {
@@ -231,9 +254,8 @@ class UserCreatedService(
     private fun approve(actor: String, serverId: String, sha512: String, classification: Classification, id: Long) =
         inventory.classify(actor, serverId, OverrideRequest(sha512, classification, "User-created registration #$id"))
 
-    // Runs after any approve(): the JDBC revision bump must not be overwritten by a later JPA flush of the server row.
     private fun changed(actor: String, action: String, mod: UserCreatedMod): RegistryChange {
-        val snapshots = persistence.invalidatePolicy(mod.serverId)
+        val snapshots = inventory.invalidatePolicy(mod.serverId)
         audit.record(actor, action, "user-created:${mod.id}")
         return RegistryChange(mod, snapshots)
     }

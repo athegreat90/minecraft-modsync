@@ -170,6 +170,18 @@ class InventoryService(
     }
 
     /**
+     * Invalidates manifest previews after a change that affects how files are classified.
+     *
+     * @param serverId The affected server, or null for every server.
+     * @return Accepted snapshot ids of the affected servers.
+     */
+    @Transactional fun invalidatePolicy(serverId: String?): List<String> {
+        servers.bumpPolicyRevision(serverId)
+        val affected = if (serverId == null) servers.findAll() else listOfNotNull(servers.findById(serverId).orElse(null))
+        return affected.mapNotNull { it.snapshotId }
+    }
+
+    /**
      * Locks the server of a snapshot header and verifies that the agent is still authoritative for it.
      *
      * @param agent Authenticated agent UUID.

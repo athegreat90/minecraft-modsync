@@ -179,6 +179,13 @@ class UserCreatedIntegrationTest {
         assertEquals(200, patched.statusCode(), patched.body())
         assertEquals(200, admin.call("POST", "/ui/api/user-created-mods/${mod.id}/disable").statusCode())
         assertEquals(emptySet(), registry.match(server, listOf(mine)).keys)
+
+        fun found(query: String) = admin.call("GET", "/ui/api/user-created-mods$query").body().contains("\"id\":${mod.id},")
+        assertTrue(found(""))
+        assertTrue(found("?q=Min&enabled=false"))
+        assertTrue(!found("?enabled=true&server=$server"))
+        assertTrue(!found("?q=nothing-like-it"))
+        assertEquals("[]", admin.call("GET", "/ui/api/user-created-mods?server=$server&page=1").body())
         assertEquals(200, admin.call("DELETE", "/ui/api/user-created-mods/${mod.id}").statusCode())
         assertEquals(404, admin.call("GET", "/ui/api/user-created-mods/${mod.id}").statusCode())
         assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM user_created_mod_ids WHERE registration_id = ?", Int::class.java, mod.id))
