@@ -57,6 +57,11 @@ Used only by the Angular administration interface; it is **not** part of the cli
 | PUT `/ui/api/servers/{id}/publication-policy` | `{"policy"}` |
 | PUT `/ui/api/servers/{id}/classification` | `{"sha512","classification","reason"}` |
 | POST `/ui/api/servers/{id}/reevaluate` | Re-run automatic publication |
+| GET `/ui/api/user-created-mods?q&server&enabled&page` | Search the user-created mods registry (50 per page) |
+| GET `/ui/api/user-created-mods/{id}` | One registration |
+| POST `/ui/api/user-created-mods` | Register a file of the accepted inventory: `{"serverId","sha512","displayName","global"?,"classification"?,"sourceRepository"?,"notes"?}`. Repeating it with matching details returns the existing registration, and with a `classification` also approves the named file; `409` when the details differ, the registration is disabled, a mod id is already registered in that scope or the file declares none |
+| PATCH `/ui/api/user-created-mods/{id}` | Change `displayName`, `classification` (`UNKNOWN` clears), `sourceRepository`, `notes` (blank clears), `enabled`. Never approves a file |
+| POST `/ui/api/user-created-mods/{id}/disable`, DELETE `/ui/api/user-created-mods/{id}` | Stop applying, or remove. Approvals already recorded for individual files stay |
 | GET `/ui/api/users?q&role&status&page` | Search accounts (25 per page) |
 | GET `/ui/api/users/{id}` | One account |
 | POST `/ui/api/users` | Create a CLIENT account (201) |

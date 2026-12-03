@@ -33,6 +33,10 @@ Instance registration requires explicit game/loader metadata, checked against ma
 - **Dashboard:** the Angular application in `frontend/` is built into the server jar and served under `/ui`. `ui.api.UiApiController` exposes JSON under `/ui/api` over the same services behind a separate session/CSRF filter chain for administrators (see *Administration interface* below).
 - **User management:** `ui.api.UiApiController` exposes the user endpoints under `/ui/api/users` and delegates to `users.UserManagementService`, which holds the rules (CLIENT accounts only, row lock plus audit per change, sealed `UserCommandResult`). It reuses `AuthService.createUser`, the shared `auth.AccountPolicy` and `common.MaintenanceMode`, and depends on the small `UserSessionRevoker` interface that `ui.RegistryUserSessionRevoker` implements with Spring's `SessionRegistry`. Account status (`users.enabled`) is enforced in `AuthService`, the API `Guard` and the dashboard authentication provider.
 
+## User-created mods
+
+`usercreated/` is the registry of personally developed mods. `AutoPublicationService` asks it (the `UserCreatedLookup` port) before any external identification: a scanned file whose loader and mod id set match an enabled registration is never sent to Modrinth and becomes a manual artifact (`user-created:<id>`, no download URL). Under `TRUSTED_AUTO` the registration classification applies and is recorded as a per-file approval; `REVIEW_UNKNOWN` still needs the approval of the exact hash; `MANUAL` is unchanged. A declared Minecraft range that excludes the server version keeps the file in review; a jar declaring none (Fabric) is accepted.
+
 ## Administration interface
 
 ```mermaid

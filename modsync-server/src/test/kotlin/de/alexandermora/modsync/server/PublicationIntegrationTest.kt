@@ -152,7 +152,7 @@ class PublicationIntegrationTest {
     private fun evaluate(service: AutoPublicationService, scan: String): String? = tx.execute { service.evaluate(scan) }
 
     /** Creates the service under test with the supplied manifests. */
-    private fun service(manifests: FakeManifests) = AutoPublicationService(inventory, manifests, { known[it] }, persistence)
+    private fun service(manifests: FakeManifests) = AutoPublicationService(inventory, manifests, { known[it] }, persistence, { _, _ -> emptyMap() })
 
     /** MANUAL servers are never evaluated or recorded. */
     @Test fun manualPolicyDoesNothing() {

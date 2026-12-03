@@ -9,6 +9,8 @@ import de.alexandermora.modsync.server.publication.PublicationPersistence
 import de.alexandermora.modsync.server.ui.DashboardService
 import de.alexandermora.modsync.server.ui.api.UiApiController
 import de.alexandermora.modsync.server.ui.api.UiApiProblems
+import de.alexandermora.modsync.server.usercreated.UserCreatedController
+import de.alexandermora.modsync.server.usercreated.UserCreatedService
 import de.alexandermora.modsync.server.users.UserCommandResult
 import de.alexandermora.modsync.server.users.UserManagementService
 import de.alexandermora.modsync.server.users.UserProblem
@@ -22,6 +24,7 @@ import org.springframework.http.converter.json.KotlinSerializationJsonHttpMessag
 import org.springframework.security.authentication.TestingAuthenticationToken
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
@@ -115,6 +118,20 @@ class UiApiControllerTest {
             .andExpect(status().isConflict)
 
         verify(persistence, never()).setPolicy(server, PublicationPolicy.MANUAL)
+    }
+
+    /** Maintenance mode also rejects registry writes before the registry is touched. */
+    @Test
+    fun maintenanceRejectsRegistryWrites() {
+        val registry = Mockito.mock(UserCreatedService::class.java)
+
+        MockMvcBuilders
+            .standaloneSetup(UserCreatedController(registry, autoPublication, MaintenanceMode(true)))
+            .build()
+            .perform(delete("/ui/api/user-created-mods/1"))
+            .andExpect(status().isConflict)
+
+        Mockito.verifyNoInteractions(registry)
     }
 
     /** A new account answers 201 with its id. */

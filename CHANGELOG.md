@@ -6,6 +6,10 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+### Added
+
+- User-created mods registry (backend; the administration screens follow). An administrator registers a file of a server's inventory as a personally developed mod, per server or global. It is matched by loader and mod id set, so rebuilds and renames keep matching, is never looked up on Modrinth, and under `TRUSTED_AUTO` publishes with the registration's classification as a manual artifact. `REVIEW_UNKNOWN` still requires approval of the exact file and `MANUAL` is unchanged. API under `/ui/api/user-created-mods`; database migration V7 adds two tables.
+
 ### Fixed
 
 - The `tmpfs` value in the four compose files (`docker/{server,agent}/compose.yaml`, `scripts/deploy/{server,agent}/compose.yml`) is now quoted. Unquoted, YAML split it at the comma into a second mount path `mode=1777`, and Docker Compose v5.7.1 refused to create the container ("mount path must be absolute"). `scripts/check-architecture.py` now fails on an unquoted `tmpfs` list.

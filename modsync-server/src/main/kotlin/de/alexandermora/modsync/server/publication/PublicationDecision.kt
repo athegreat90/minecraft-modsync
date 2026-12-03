@@ -6,6 +6,7 @@ import de.alexandermora.modsync.domain.Evidence
 import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.domain.ModEntry
 import de.alexandermora.modsync.domain.PublicationPolicy
+import de.alexandermora.modsync.server.usercreated.UserCreatedMatch
 
 /**
  * Approval the automatic publisher records for an artifact it classified itself.
@@ -35,10 +36,60 @@ sealed interface PublicationDecision {
     data class ReviewRequired(val files: List<String>, val reasons: Map<String, String> = emptyMap()) : PublicationDecision
 }
 
+private const val USER_CREATED_UNCLASSIFIED = "User-created: classification required"
+private const val USER_CREATED_INCOMPATIBLE = "User-created: the declared Minecraft range does not include this server's version"
 private const val NOT_IDENTIFIED = "Modrinth cannot identify this file and the latest manifest does not list its exact hash"
 private const val NO_CLASSIFICATION = "No approved classification, and no trusted project to inherit one from"
 
 private val CLIENT_RELEVANT = setOf(Classification.CLIENT_REQUIRED, Classification.BOTH_REQUIRED, Classification.CLIENT_OPTIONAL)
+
+/** What one scanned file contributes: an artifact with an optional approval to record, or why it needs review. */
+private data class Verdict(val artifact: Artifact? = null, val approval: Approval? = null, val problem: String? = null)
+
+/** Judges a file matching a user-created registration; it is never identified externally. */
+private fun userCreatedVerdict(policy: PublicationPolicy, sha512: String, own: UserCreatedMatch, approved: Classification?): Verdict {
+    val approval = approved?.takeIf { it != Classification.UNKNOWN }
+    val chosen = if (policy == PublicationPolicy.TRUSTED_AUTO) own.classification ?: approval else approval
+    return when {
+        own.artifact == null -> {
+            Verdict(problem = USER_CREATED_INCOMPATIBLE)
+        }
+
+        chosen == null -> {
+            Verdict(problem = USER_CREATED_UNCLASSIFIED)
+        }
+
+        else -> {
+            Verdict(
+                own.artifact.copy(classification = chosen, evidence = listOf(Evidence("user-created", "Registration #${own.registrationId}"))),
+                Approval(sha512, chosen, "User-created registration #${own.registrationId}").takeIf { chosen != approval }
+            )
+        }
+    }
+}
+
+/** Judges every other file: identified by hash, or carried over from the latest published manifest. */
+private fun publicVerdict(
+    policy: PublicationPolicy,
+    sha512: String,
+    approved: Classification?,
+    trustedProjects: Map<String, Classification>,
+    resolve: (String) -> Artifact?,
+    published: Map<String, Artifact>
+): Verdict {
+    val identified = resolve(sha512)
+    val carried = if (identified == null) published[sha512]?.takeIf { it.classification != Classification.UNKNOWN } else null
+    val existing = approved?.takeIf { it != Classification.UNKNOWN }
+    val inherited = identified?.let { trustedProjects[it.projectId] }?.takeIf { it != Classification.UNKNOWN && policy == PublicationPolicy.TRUSTED_AUTO }
+    val classification = existing ?: inherited ?: carried?.classification?.takeIf { policy == PublicationPolicy.TRUSTED_AUTO }
+    val base = identified ?: carried
+    if (base == null || classification == null) return Verdict(problem = if (base == null) NOT_IDENTIFIED else NO_CLASSIFICATION)
+    val reason = if (inherited != null) "Automatically inherited from trusted project ${base.projectId}" else "Automatically carried over from the latest published manifest"
+    return Verdict(
+        base.copy(classification = classification, evidence = listOf(Evidence("auto-publish", "Policy $policy"))),
+        Approval(sha512, classification, reason).takeIf { existing == null }
+    )
+}
 
 /**
  * Evaluates a snapshot under an automatic publication policy.
@@ -54,12 +105,17 @@ private val CLIENT_RELEVANT = setOf(Classification.CLIENT_REQUIRED, Classificati
  * UNKNOWN; the same bytes an administrator already approved are carried over unchanged. Under [PublicationPolicy.REVIEW_UNKNOWN]
  * that also requires an approval of the hash. A new unidentifiable file, or one whose classification is UNKNOWN, always requires review.
  *
+ * A file matching a user-created registration is never passed to [resolve]. Under [PublicationPolicy.TRUSTED_AUTO] the
+ * registration classification applies, else an approval of the hash; [PublicationPolicy.REVIEW_UNKNOWN] still needs the
+ * approval of the hash.
+ *
  * @param policy Server publication policy.
  * @param entries Scanned artifacts.
  * @param approved Existing approvals by exact hash.
  * @param trustedProjects Classifications of projects present in the latest published manifest.
  * @param resolve Identifies an artifact by hash, or returns null when it cannot be identified.
  * @param published Manual artifacts (no download URL) of the latest published manifest by exact hash.
+ * @param userCreated Files matching a user-created registration, by exact hash.
  * @return [PublicationDecision.Ready] or [PublicationDecision.ReviewRequired].
  */
 fun decidePublication(
@@ -68,28 +124,24 @@ fun decidePublication(
     approved: Map<String, Classification>,
     trustedProjects: Map<String, Classification>,
     resolve: (String) -> Artifact?,
-    published: Map<String, Artifact> = emptyMap()
+    published: Map<String, Artifact> = emptyMap(),
+    userCreated: Map<String, UserCreatedMatch> = emptyMap()
 ): PublicationDecision {
     if (policy == PublicationPolicy.MANUAL) return PublicationDecision.ReviewRequired(entries.map { it.fileName })
     val artifacts = mutableListOf<Artifact>()
     val approvals = mutableListOf<Approval>()
     val review = linkedMapOf<String, String>()
     entries.forEach { entry ->
-        val identified = resolve(entry.sha512)
-        val carried = if (identified == null) published[entry.sha512]?.takeIf { it.classification != Classification.UNKNOWN } else null
-        val existing = approved[entry.sha512]?.takeIf { it != Classification.UNKNOWN }
-        val inherited = identified?.let { trustedProjects[it.projectId] }?.takeIf { it != Classification.UNKNOWN && policy == PublicationPolicy.TRUSTED_AUTO }
-        val classification = existing ?: inherited ?: carried?.classification?.takeIf { policy == PublicationPolicy.TRUSTED_AUTO }
-        val base = identified ?: carried
-        if (base == null || classification == null) {
-            review[entry.fileName] = if (base == null) NOT_IDENTIFIED else NO_CLASSIFICATION
-            return@forEach
-        }
-        if (existing == null) {
-            val reason = if (inherited != null) "Automatically inherited from trusted project ${base.projectId}" else "Automatically carried over from the latest published manifest"
-            approvals += Approval(entry.sha512, classification, reason)
-        }
-        artifacts += base.copy(classification = classification, evidence = listOf(Evidence("auto-publish", "Policy $policy")))
+        val own = userCreated[entry.sha512]
+        val verdict =
+            if (own != null) {
+                userCreatedVerdict(policy, entry.sha512, own, approved[entry.sha512])
+            } else {
+                publicVerdict(policy, entry.sha512, approved[entry.sha512], trustedProjects, resolve, published)
+            }
+        verdict.artifact?.let(artifacts::add)
+        verdict.approval?.let(approvals::add)
+        verdict.problem?.let { review[entry.fileName] = it }
     }
     return if (review.isEmpty()) PublicationDecision.Ready(artifacts, approvals) else PublicationDecision.ReviewRequired(review.keys.toList(), review)
 }

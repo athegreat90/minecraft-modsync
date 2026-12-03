@@ -9,6 +9,7 @@ import de.alexandermora.modsync.protocol.OverrideRequest
 import de.alexandermora.modsync.protocol.PublishRequest
 import de.alexandermora.modsync.server.inventory.InventoryService
 import de.alexandermora.modsync.server.manifest.ManifestService
+import de.alexandermora.modsync.server.usercreated.UserCreatedLookup
 import io.github.oshai.kotlinlogging.KotlinLogging
 import jakarta.annotation.PreDestroy
 import org.springframework.http.HttpStatusCode
@@ -128,13 +129,15 @@ class ManifestServiceGateway(private val manifests: ManifestService) : ManifestG
  * @property manifests Manifest operations.
  * @property resolver Hash-based artifact identification.
  * @property persistence Publication policy and history storage.
+ * @property userCreated Registry of personally developed mods, consulted before any external identification.
  */
 @Service
 class AutoPublicationService(
     private val inventory: InventoryService,
     private val manifests: ManifestGateway,
     private val resolver: ArtifactResolver,
-    private val persistence: PublicationPersistence
+    private val persistence: PublicationPersistence,
+    private val userCreated: UserCreatedLookup
 ) {
     private val logger = KotlinLogging.logger {}
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "auto-publication").apply { isDaemon = true } }
@@ -201,7 +204,9 @@ class AutoPublicationService(
                 .orEmpty()
                 .filter { it.url == null }
                 .associateBy { it.sha512 }
-        val decision = decidePublication(policy, entries, approved, trusted, resolver::resolve, published)
+        val own = userCreated.match(serverId, entries)
+        if (own.isNotEmpty()) logger.info { "${own.size} scanned artifacts are user-created and skip external identification" }
+        val decision = decidePublication(policy, entries, approved, trusted, resolver::resolve, published, own)
         if (decision is PublicationDecision.ReviewRequired) {
             decision.reasons.forEach { (file, reason) -> logger.warn { "Needs review: $file - $reason" } }
             return outcome(REVIEW_REQUIRED, "Needs review: " + decision.files.joinToString(", "))
