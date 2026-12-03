@@ -26,7 +26,7 @@ Protocol messages are defined in `modsync-protocol/.../Protocol.kt`; domain payl
 | GET `/api/v1/admin/servers/{id}/inventory` | admin | Current accepted snapshot |
 | GET `/api/v1/admin/servers/{id}/identified` | admin | Batch Modrinth hash identification |
 | PUT `/api/v1/admin/servers/{id}/classification` | admin | Hash-specific classification and reason |
-| POST `/api/v1/admin/servers/{id}/preview` | admin | Validate proposed complete artifact set |
+| POST `/api/v1/admin/servers/{id}/preview` | admin | Validate proposed complete artifact set; `409` when Modrinth does not know a downloadable artifact, `503` while Modrinth cannot answer |
 | POST `/api/v1/admin/servers/{id}/publish` | admin | Validate and publish an immutable revision |
 | GET `/api/v1/mods/{project}/updates?minecraft=V&loader=L` | user | Compatible version candidates |
 | GET `/api/v1/personal` | owner | Portable profiles |
@@ -36,7 +36,7 @@ Protocol messages are defined in `modsync-protocol/.../Protocol.kt`; domain payl
 | POST `/api/v1/sync/reports` | device | Record installation outcome |
 | GET `/api/v1/admin/servers/{id}/coverage` | admin | Coverage matrix of all client instances that selected the server against its latest manifest (hash-based, two queries, no N+1). Clients are online only if verified within 15 minutes and stale after 24 hours. |
 | PUT `/api/v1/admin/servers/{id}/publication-policy` | admin | Set `MANUAL` (default), `REVIEW_UNKNOWN` (auto-publish only when every artifact's exact hash is already approved) or `TRUSTED_AUTO` (also inherit the classification of a project an earlier manifest already classified). Evaluated after each snapshot commit on a background thread; a file Modrinth cannot identify publishes only when the latest manifest already lists its exact hash as a manual artifact with a known classification (carried over unchanged); other unknown/unidentified artifacts, dependency or compatibility conflicts never publish and are queued as `REVIEW_REQUIRED`. |
-| GET `/api/v1/admin/servers/{id}/publications` | admin | Publication history (outcome PUBLISHED, SKIPPED_NO_CHANGE, REVIEW_REQUIRED, FAILED), policy, revision and actor; automatic approvals are recorded as `system:auto-publish`. |
+| GET `/api/v1/admin/servers/{id}/publications` | admin | Publication history (outcome PUBLISHED, SKIPPED_NO_CHANGE, REVIEW_REQUIRED, TEMPORARILY_UNAVAILABLE, FAILED), policy, revision and actor; automatic approvals are recorded as `system:auto-publish`. |
 | POST `/api/v1/client/inventory` | device | Report a client instance's verified mod inventory. Per-instance `sequence`: higher replaces, equal is an idempotent retry, lower is returned with `accepted=false`. Instances owned by another device return 404. |
 
 Snapshots allow at most 10,000 entries and 6 MiB staged encoded batches. Requests are limited to 2 MiB; the agent sends one entry per batch. Large metadata can therefore fail explicitly rather than publish incomplete state. UUID/count/hash/digest/generation/sequence checks apply transactionally. Stage cleanup/retention and general server-list pagination remain outstanding scalability work.

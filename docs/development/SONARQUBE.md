@@ -51,7 +51,7 @@ Put the runner host itself on Tailscale (`tailscale up`), set `runs-on` to its l
 
 ## Release gate
 
-The release reconciler (`.github/workflows/reconcile.yaml`) is triggered by the `validate` workflow run, which contains the `sonar` job with `sonar.qualitygate.wait=true`. A failed quality gate therefore fails `validate` and no development prerelease is dispatched for that push; scheduled and manual reconciliations also require a successful `validate` run for the tip of `main`.
+The release reconciler (`.github/workflows/reconcile.yaml`) is triggered by the `validate` workflow run, which contains the `sonar` job with `sonar.qualitygate.wait=true`. A failed quality gate therefore fails `validate`, and that run dispatches no development prerelease; scheduled and manual reconciliations also require a successful `validate` run for the tip of `main`. The gate checks the tip only, so it delays rather than blocks a failing commit: a later reconciliation also dispatches earlier unreleased commits, unless a newer commit of the same version is already released.
 
 ## Frontend (Angular)
 

@@ -7,6 +7,7 @@ import de.alexandermora.modsync.domain.ModInfo
 import de.alexandermora.modsync.domain.PublicationPolicy
 import de.alexandermora.modsync.server.publication.Approval
 import de.alexandermora.modsync.server.publication.PublicationDecision
+import de.alexandermora.modsync.server.publication.Resolution
 import de.alexandermora.modsync.server.publication.decidePublication
 import de.alexandermora.modsync.server.usercreated.declaredModIds
 import de.alexandermora.modsync.server.usercreated.identityKey
@@ -21,7 +22,7 @@ import kotlin.test.assertNull
 /** Verifies user-created mod identity, compatibility and the publication branch that skips external resolution. */
 class UserCreatedDecisionTest {
     private val hash = "a".repeat(128)
-    private val noResolver: (String) -> Artifact? = { error("a user-created file must never be resolved externally") }
+    private val noResolver: (String) -> Resolution = { error("a user-created file must never be resolved externally") }
 
     private fun entry(range: String? = "[1.21.1]") = ModEntry("mine-2.0.jar", hash, 7, listOf("mine"), mods = listOf(ModInfo("mine", "2.0", range)))
 

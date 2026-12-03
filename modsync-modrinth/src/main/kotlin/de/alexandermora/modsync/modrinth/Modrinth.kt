@@ -4,69 +4,141 @@ import de.alexandermora.modsync.domain.*
 import de.alexandermora.modsync.protocol.*
 
 import kotlinx.serialization.json.*
+import java.io.IOException
 import java.net.URI
 import java.net.http.*
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicLong
+
+/** Modrinth could not answer: rate limit, server error, network failure or timeout after retries, or an interrupt. Nothing is known. */
+class ModrinthUnavailable(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
+private const val HOUR = 3_600_000L
+private const val UNKNOWN_TTL = 600_000L
+private const val CACHE_LIMIT = 4096
+private const val ATTEMPTS = 4
+private const val MAX_WAIT_SECONDS = 60L
 
 /**
  * Bounded client for the Modrinth API, used only to identify files by hash and read version metadata.
  *
- * Redirects are never followed, responses are capped at 8 MiB, responses are cached for one hour,
- * calls are serialized and 429/5xx answers are retried with backoff.
+ * Redirects are never followed and responses are capped at 8 MiB. At most four requests run at once; 429, 5xx and I/O
+ * failures are retried with jittered backoff and then reported as [ModrinthUnavailable]. When Modrinth reports no
+ * remaining requests, later calls wait for the announced reset. Responses are cached for one hour; identification is
+ * cached per hash, and hashes Modrinth does not know for ten minutes.
  *
  * @property endpoint Base URI of the Modrinth API, ending in a slash.
  */
 class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) {
     /** HTTP client without redirect following. */
     private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER).build()
-    /** Parsed responses keyed by path and body, with their fetch time in epoch milliseconds. */
+    /** Parsed GET responses keyed by path, with their fetch time in epoch milliseconds. */
     private val cache = ConcurrentHashMap<String, Pair<Long, JsonElement>>()
+    /** Identification results keyed by hash; a null version means Modrinth did not know the hash. */
+    private val identities = ConcurrentHashMap<String, Pair<Long, JsonObject?>>()
+    /** Limits requests in flight. */
+    private val slots = Semaphore(4)
+    /** No request is sent before this time, in epoch milliseconds. */
+    private val resumeAt = AtomicLong()
+
     /**
-     * Performs one cached, rate-limit-aware API call.
-     *
-     * Retries up to four times on HTTP 429 and 5xx, honoring a bounded `Retry-After`, and fails on any
-     * other non-2xx status or an oversized response.
+     * Sends one request, retrying what may pass.
      *
      * @param path Path relative to the endpoint.
      * @param body JSON body for a POST, or null for a GET.
      * @return The parsed JSON response.
+     * @throws ModrinthUnavailable when every attempt met a rate limit, server error or I/O failure, or the thread was
+     * interrupted; the interrupt flag is kept.
      */
-    @Synchronized private fun call(path: String, body: String? = null): JsonElement {
-        val key = path + (body ?: "")
-        cache[key]?.takeIf { System.currentTimeMillis() - it.first < 3600000 }?.let { return it.second }
-        repeat(4) { attempt ->
-            val builder = HttpRequest.newBuilder(endpoint.resolve(path)).timeout(Duration.ofSeconds(30))
-                .header("User-Agent", "Minecraft-ModSync/0.8.0 (self-hosted mod inventory)")
-            if (body != null) builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body))
+    private fun send(path: String, body: String? = null): JsonElement =
+        try {
+            retrying(path, body)
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw ModrinthUnavailable("Interrupted while asking Modrinth", error)
+        }
+
+    /** The attempts behind [send]. */
+    private fun retrying(path: String, body: String?): JsonElement {
+        var failure: Throwable? = null
+        repeat(ATTEMPTS) { attempt ->
+            var delay = 500L shl attempt
+            try {
+                val response = exchange(path, body)
+                if (response.first != 429 && response.first < 500) {
+                    check(response.first in 200..299) { "Modrinth HTTP ${response.first}" }
+                    return wire.parseToJsonElement(response.second)
+                }
+                response.third?.let { delay = it * 1000 }
+                failure = IOException("Modrinth HTTP ${response.first}")
+            } catch (error: IOException) {
+                failure = error
+            }
+            if (attempt < ATTEMPTS - 1) Thread.sleep(delay + kotlin.random.Random.nextLong(250))
+        }
+        throw ModrinthUnavailable("Modrinth temporarily unavailable", failure)
+    }
+
+    /** One HTTP exchange: status, body and the bounded `Retry-After` seconds, if any. */
+    private fun exchange(path: String, body: String?): Triple<Int, String, Long?> {
+        val wait = resumeAt.get() - System.currentTimeMillis()
+        if (wait > 0) Thread.sleep(wait)
+        val builder = HttpRequest.newBuilder(endpoint.resolve(path)).timeout(Duration.ofSeconds(30))
+            .header("User-Agent", "Minecraft-ModSync/0.8.0 (self-hosted mod inventory)")
+        if (body != null) builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body))
+        slots.acquire()
+        try {
             val response = http.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream())
             val text = response.body().use { stream -> val bytes = stream.readNBytes(8 * 1024 * 1024 + 1); require(bytes.size <= 8 * 1024 * 1024); bytes.toString(Charsets.UTF_8) }
-            if (response.statusCode() == 429 || response.statusCode() >= 500) {
-                if (attempt == 3) error("Modrinth temporarily unavailable")
-                val delay = response.headers().firstValue("Retry-After").orElse("").toLongOrNull()?.coerceIn(1, 30)?.times(1000) ?: (500L shl attempt)
-                Thread.sleep(delay + kotlin.random.Random.nextLong(250)); return@repeat
+            val headers = response.headers()
+            fun seconds(name: String) = headers.firstValue(name).orElse("").toLongOrNull()?.coerceIn(1, MAX_WAIT_SECONDS)
+            if (headers.firstValue("X-Ratelimit-Remaining").orElse("") == "0") {
+                seconds("X-Ratelimit-Reset")?.let { resumeAt.set(System.currentTimeMillis() + it * 1000) }
             }
-            check(response.statusCode() in 200..299) { "Modrinth HTTP ${response.statusCode()}" }
-            val parsed = wire.parseToJsonElement(text)
-            if (cache.size >= 4096) cache.clear()
-            cache[key] = System.currentTimeMillis() to parsed
-            return parsed
+            return Triple(response.statusCode(), text, seconds("Retry-After"))
+        } finally {
+            slots.release()
         }
-        error("Retry limit exceeded")
     }
+
+    /** The cached response for a path, if it is at most one hour old. */
+    private fun cached(path: String): JsonElement? = cache[path]?.takeIf { System.currentTimeMillis() - it.first < HOUR }?.second
+
+    /** A GET answered from the cache for one hour. */
+    private fun get(path: String): JsonElement {
+        cached(path)?.let { return it }
+        val parsed = send(path)
+        if (cache.size >= CACHE_LIMIT) cache.clear()
+        cache[path] = System.currentTimeMillis() to parsed
+        return parsed
+    }
+
     /**
      * Identifies files by SHA-512.
      *
-     * Requests are batched by 100 and invalid hashes are rejected.
+     * Hashes not cached are requested in batches of 100; invalid hashes are rejected.
      *
      * @param hashes Lower-case hex SHA-512 digests.
      * @return Map from each known hash to its Modrinth version; unknown hashes are absent.
+     * @throws ModrinthUnavailable when a batch could not be answered.
      */
     fun identify(hashes: List<String>): Map<String, JsonObject> {
         require(hashes.all(::validHash))
-        return hashes.distinct().chunked(100).flatMap { batch ->
-            call("version_files", buildJsonObject { put("algorithm", "sha512"); put("hashes", JsonArray(batch.map(::JsonPrimitive))) }.toString()).jsonObject.entries.map { it.key to it.value.jsonObject }
-        }.toMap()
+        val now = System.currentTimeMillis()
+        val known = mutableMapOf<String, JsonObject?>()
+        val missing = hashes.distinct().filter { hash ->
+            val cached = identities[hash]?.takeIf { now - it.first < if (it.second == null) UNKNOWN_TTL else HOUR }
+            if (cached != null) known[hash] = cached.second
+            cached == null
+        }
+        missing.chunked(100).forEach { batch ->
+            val answer = send("version_files", buildJsonObject { put("algorithm", "sha512"); put("hashes", JsonArray(batch.map(::JsonPrimitive))) }.toString()).jsonObject
+            if (identities.size >= CACHE_LIMIT) identities.clear()
+            batch.forEach { hash -> val version = answer[hash]?.jsonObject; identities[hash] = System.currentTimeMillis() to version; known[hash] = version }
+        }
+        return hashes.distinct().mapNotNull { hash -> known[hash]?.let { hash to it } }.toMap()
     }
     /**
      * Reads a Modrinth version.
@@ -76,7 +148,7 @@ class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) 
      * @param id Version id.
      * @return The version object.
      */
-    fun version(id: String): JsonObject = call("version/${component(id)}").jsonObject
+    fun version(id: String): JsonObject = get("version/${component(id)}").jsonObject
     /**
      * Reads a Modrinth project.
      *
@@ -85,7 +157,7 @@ class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) 
      * @param id Project id or slug.
      * @return The project object.
      */
-    fun project(id: String): JsonObject = call("project/${component(id)}").jsonObject
+    fun project(id: String): JsonObject = get("project/${component(id)}").jsonObject
     /**
      * Lists project versions for one game version and loader.
      *
@@ -95,7 +167,9 @@ class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) 
      * @return Matching versions, in the order Modrinth returns them.
      */
     fun compatibleVersions(project: String, minecraft: String, loader: String): List<JsonObject> =
-        call("project/${component(project)}/version").jsonArray.map { it.jsonObject }.filter { v -> v.getValue("game_versions").jsonArray.any { it.jsonPrimitive.content == minecraft } && v.getValue("loaders").jsonArray.any { it.jsonPrimitive.content == loader } }
+        get("project/${component(project)}/version").jsonArray.map { it.jsonObject }.filter { v ->
+            v.getValue("game_versions").jsonArray.any { it.jsonPrimitive.content == minecraft } && v.getValue("loaders").jsonArray.any { it.jsonPrimitive.content == loader }
+        }
     /**
      * Validates a value for use as one URL path component.
      *
@@ -113,16 +187,46 @@ class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) 
      * @param evidence Caller-supplied evidence.
      * @return The artifact with Modrinth's file, version and dependency metadata.
      */
-    fun artifact(hash: String, classification: Classification, evidence: List<Evidence>): Artifact {
-        val v = identify(listOf(hash))[hash] ?: error("Artifact is not available from Modrinth; manual resolution required")
+    fun artifact(hash: String, classification: Classification, evidence: List<Evidence>): Artifact =
+        artifacts(listOf(hash))[hash]?.copy(classification = classification, evidence = evidence) ?: error("Artifact is not available from Modrinth; manual resolution required")
+    /**
+     * Builds the artifacts of every file Modrinth knows, identifying them in one batched pass.
+     *
+     * @param hashes SHA-512 digests.
+     * @return Artifacts (classification UNKNOWN, no evidence) by hash; unknown hashes are absent.
+     * @throws ModrinthUnavailable when Modrinth could not answer.
+     */
+    fun artifacts(hashes: List<String>): Map<String, Artifact> = identify(hashes).mapValues { (hash, version) -> toArtifact(hash, version) }
+    /**
+     * Like [artifacts], but a file whose details cannot be read fails alone.
+     *
+     * After the first dependency lookup that Modrinth cannot answer, files that would need another request fail with the
+     * same [ModrinthUnavailable] without asking.
+     *
+     * @param hashes SHA-512 digests.
+     * @return The artifact, or why it could not be built, by hash; unknown hashes are absent.
+     * @throws ModrinthUnavailable when identification could not be answered.
+     */
+    fun artifactResults(hashes: List<String>): Map<String, Result<Artifact>> {
+        var outage: ModrinthUnavailable? = null
+        fun dependency(id: String): JsonObject {
+            cached("version/${component(id)}")?.let { return it.jsonObject }
+            outage?.let { throw it }
+            return runCatching { version(id) }.onFailure { if (it is ModrinthUnavailable) outage = it }.getOrThrow()
+        }
+        return identify(hashes).mapValues { (hash, version) -> runCatching { toArtifact(hash, version, ::dependency) } }
+    }
+    /** Reads one identified version into an [Artifact]. */
+    private fun toArtifact(hash: String, v: JsonObject, lookup: (String) -> JsonObject = ::version): Artifact {
         val f = v.getValue("files").jsonArray.map { it.jsonObject }.first { it.getValue("hashes").jsonObject["sha512"]?.jsonPrimitive?.content == hash }
         val deps = v.getValue("dependencies").jsonArray.map { it.jsonObject }.mapNotNull { d ->
             val versionId = d["version_id"]?.jsonPrimitive?.contentOrNull
-            val projectId = d["project_id"]?.jsonPrimitive?.contentOrNull ?: versionId?.let { version(it).getValue("project_id").jsonPrimitive.content }
+            val projectId = d["project_id"]?.jsonPrimitive?.contentOrNull ?: versionId?.let { lookup(it).getValue("project_id").jsonPrimitive.content }
             projectId?.let { Dependency(it, versionId, when(d["dependency_type"]?.jsonPrimitive?.content) { "required" -> DependencyKind.REQUIRED; "incompatible" -> DependencyKind.INCOMPATIBLE; "embedded" -> DependencyKind.EMBEDDED; else -> DependencyKind.OPTIONAL }) }
         }
+        fun names(key: String) = v.getValue(key).jsonArray.map { it.jsonPrimitive.content }.toSet()
         return Artifact(v.getValue("project_id").jsonPrimitive.content, v.getValue("id").jsonPrimitive.content, f.getValue("filename").jsonPrimitive.content, hash,
             f.getValue("size").jsonPrimitive.long, f.getValue("url").jsonPrimitive.content,
-            v.getValue("game_versions").jsonArray.map { it.jsonPrimitive.content }.toSet(), v.getValue("loaders").jsonArray.map { it.jsonPrimitive.content }.toSet(), classification, deps, evidence)
+            names("game_versions"), names("loaders"), Classification.UNKNOWN, deps, emptyList())
     }
 }

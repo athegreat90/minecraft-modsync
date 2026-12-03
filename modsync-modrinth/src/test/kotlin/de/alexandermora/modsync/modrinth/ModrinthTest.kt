@@ -50,6 +50,100 @@ class ModrinthTest {
         assertEquals(1, requests.size)
     }
 
+    /** Hashes are cached one by one, so another selection of known and unknown ones asks nothing again. */
+    @Test fun `identification is cached per hash including unknown ones`() {
+        val modrinth = client()
+        assertTrue(modrinth.identify(listOf("a".repeat(128), "b".repeat(128))).isEmpty())
+        assertTrue(modrinth.identify(listOf("b".repeat(128))).isEmpty())
+        assertEquals(1, requests.size)
+    }
+
+    @Test fun `many hashes are sent in batches of one hundred`() {
+        client().identify((0 until 150).map { it.toString(16).padStart(128, '0') })
+        assertEquals(2, requests.size)
+    }
+
+    /** An outage is its own failure, never an empty answer. */
+    @Test fun `server errors and rate limits are reported as unavailable`() {
+        listOf(503, 429).forEach { status ->
+            val failing = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+            failing.createContext("/") { exchange ->
+                exchange.responseHeaders.add("Retry-After", "1")
+                exchange.sendResponseHeaders(status, -1)
+                exchange.close()
+            }
+            failing.start()
+            try {
+                assertFailsWith<ModrinthUnavailable> { Modrinth(URI("http://127.0.0.1:${failing.address.port}/")).identify(listOf("a".repeat(128))) }
+            } finally {
+                failing.stop(0)
+            }
+        }
+    }
+
+    @Test fun `an unreachable server is reported as unavailable`() {
+        assertFailsWith<ModrinthUnavailable> { Modrinth(URI("http://127.0.0.1:1/")).identify(listOf("a".repeat(128))) }
+    }
+
+    /** Interruption means no answer was obtained; the flag is kept so the owner can still stop. */
+    @Test fun `an interrupted call is reported as unavailable and keeps the interrupt`() {
+        val modrinth = client()
+        Thread.currentThread().interrupt()
+        try {
+            assertFailsWith<ModrinthUnavailable> { modrinth.identify(listOf("a".repeat(128))) }
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    /** Once a dependency lookup meets an outage, files that would need another request fail without asking. */
+    @Test fun `a dependency outage stops further lookups but keeps files that need none`() {
+        val (down, other, cached, plain) = listOf("a", "b", "c", "d").map { it.repeat(128) }
+
+        fun entry(hash: String, dependency: String?) =
+            """"$hash":{"id":"v","project_id":"p","game_versions":[],"loaders":[],"dependencies":[""" +
+                (dependency?.let { """{"version_id":"$it","dependency_type":"required"}""" } ?: "") +
+                """],"files":[{"filename":"f.jar","size":1,"url":"https://cdn.modrinth.com/f.jar","hashes":{"sha512":"$hash"}}]}"""
+        val identified = "{" + listOf(entry(down, "down"), entry(other, "other"), entry(cached, "known"), entry(plain, null)).joinToString(",") + "}"
+        val asked = CopyOnWriteArrayList<String>()
+        val partial = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        partial.createContext("/") { exchange ->
+            val path = exchange.requestURI.path
+            asked += path
+            val (status, text) =
+                when {
+                    path.endsWith("version_files") -> 200 to identified
+                    path.endsWith("known") -> 200 to """{"project_id":"library"}"""
+                    else -> 503 to "{}"
+                }
+            val bytes = text.toByteArray()
+            exchange.sendResponseHeaders(status, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        partial.start()
+        try {
+            val modrinth = Modrinth(URI("http://127.0.0.1:${partial.address.port}/"))
+            modrinth.version("known")
+            val results = modrinth.artifactResults(listOf(down, other, cached, plain))
+            assertIs<ModrinthUnavailable>(results.getValue(down).exceptionOrNull())
+            assertIs<ModrinthUnavailable>(results.getValue(other).exceptionOrNull())
+            assertEquals(
+                "library",
+                results
+                    .getValue(cached)
+                    .getOrThrow()
+                    .dependencies
+                    .single()
+                    .projectId
+            )
+            assertTrue(results.getValue(plain).isSuccess)
+            assertEquals(0, asked.count { it.endsWith("other") })
+        } finally {
+            partial.stop(0)
+        }
+    }
+
     @Test fun `invalid hashes are rejected before any request`() {
         assertFailsWith<IllegalArgumentException> { Modrinth().identify(listOf("ABC")) }
     }

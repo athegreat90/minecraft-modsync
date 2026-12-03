@@ -516,3 +516,14 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 
 - `sonar` failed on `main` at `f381303` ("QUALITY GATE STATUS: FAILED"); the CI log names no condition. The user's screenshot of the dashboard showed two Blocker issues, "Add at least one assertion to this test case", in `user-created.spec.ts`.
 - Sonar runs only after a merge, and Vitest, ESLint and Angular Testing do not require an assertion: `HttpTestingController.expectOne` alone does not count. Give every spec case an explicit `expect`.
+- PR #60 was squash-merged as `a16427a`; `validate` passed first time (quality gate PASSED) and reconciliation published `v0.8.0-dev` pre-releases for both `a16427a` and `f381303`. The `f381303` one was published although its own `validate` run failed the gate: backfill does not gate historical commits (the limit noted for 0.4.7). The two commits differ only in a frontend spec and notes.
+
+## Session 2026-12-03: 0.8.0 merged; typed resolution (plan phase 5, branch `feat/typed-resolution`)
+
+- PR #59 was squash-merged as `f381303` and its branch deleted, at the user's request.
+- docs.modrinth.com (read 2026-12-03): 300 requests/minute per IP, headers `X-Ratelimit-Limit/Remaining/Reset`, unique User-Agent required, `/version_files` takes sha1/sha512. Unknown-hash behaviour, batch size limit, the 429 status and `Retry-After` are not documented, so the client stays defensive.
+- Built: `Resolution` (three variants only; the plan's others are added when something produces them), batched `Modrinth.artifacts`, `ModrinthUnavailable`, per-hash cache with a 10 minute negative TTL, semaphore of 4 instead of `@Synchronized`, outcome `TEMPORARILY_UNAVAILABLE`, preview 503 on outage and 409 (was an unhandled error) for a downloadable artifact Modrinth does not know.
+- Not built: automatic retry after an outage (phase 7), verified-identity storage and shadow mode (phase 6), the remaining UI badges. Concurrency of the client is not covered by a test.
+- The tests for this phase were written together with the code; no failing run was observed first.
+- PR #61 follow-up for review warnings R4-001/R3-001 and R4-003: `Modrinth.artifactResults` isolates a failed dependency lookup to its file, and an interrupt becomes `ModrinthUnavailable` with the flag kept. Both had a failing test first. Still open: no overall preview deadline (R4-002), preview 503/409 untested (R3-002).
+- Follow-up to the follow-up: per-file isolation had removed the early stop, so `artifactResults` now stops dependency requests after the first outage (cached and dependency-free files are still identified).
