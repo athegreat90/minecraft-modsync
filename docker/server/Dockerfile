@@ -7,6 +7,8 @@ COPY frontend/ ./
 RUN npm run build
 FROM --platform=$BUILDPLATFORM gradle:9.9.3-jdk25-alpine AS build
 ARG RELEASE_VERSION=0.7.1-SNAPSHOT
+# Empty unless the integration test sets it; see settings.gradle.kts.
+ARG MAVEN_MIRROR_URL
 WORKDIR /workspace
 COPY . .
 COPY --from=frontend /frontend/dist frontend/dist

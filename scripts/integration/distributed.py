@@ -5,6 +5,8 @@ Requires Docker daemon/build access, JDK keytool and openssl. Never targets a li
 import hashlib, json, os, pathlib, secrets, shutil, ssl, subprocess, sys, time, urllib.request, uuid, zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 WORK=ROOT/'.local/integration'
+# The test images are thrown away, and Maven Central rate-limits shared CI addresses. Set MAVEN_MIRROR_URL empty to use Central only.
+MAVEN_MIRROR=os.environ.get('MAVEN_MIRROR_URL','https://maven-central.storage-download.googleapis.com/maven2/')
 
 def command(args, **kwargs):
     try:
@@ -45,13 +47,13 @@ def main():
     for db in ['mariadb','mariadb2']:
         services[db]={'image':'mariadb:11.4.14','environment':{'MARIADB_DATABASE':'modsync','MARIADB_USER':'modsync','MARIADB_PASSWORD_FILE':'/run/secrets/db_password','MARIADB_ROOT_PASSWORD_FILE':'/run/secrets/db_root_password'},'volumes':[f'{fixtures}/secrets:/run/secrets:ro',f'{db}:/var/lib/mysql'],'networks':['database'],'healthcheck':{'test':['CMD','healthcheck.sh','--connect','--innodb_initialized'],'interval':'2s','timeout':'3s','retries':60}}
     for name,db in [('backend','mariadb'),('backend2','mariadb2')]:
-        services[name]={'image':'modsync-integration-server:local','build':{'context':str(ROOT),'dockerfile':'docker/server/Dockerfile'},'environment':{'MODSYNC_DB_URL':f'jdbc:mariadb://{db}:3306/modsync','MODSYNC_DB_PASSWORD_FILE':'/fixtures/secrets/db_password','MODSYNC_BOOTSTRAP_PASSWORD_FILE':'/fixtures/secrets/bootstrap_password','SERVER_PORT':'8443','SERVER_SSL_KEY_STORE':'file:/pki/server.p12','SERVER_SSL_KEY_STORE_PASSWORD':'fixture-only','MODSYNC_HEALTH_URL':'https://localhost:8443/actuator/health','JAVA_TOOL_OPTIONS':trust},'volumes':mounts,'ports':['127.0.0.1::8443'],'networks':{'a':{'aliases':['modsync.test']},'c':{'aliases':['modsync.test']},'metadata':{} ,'database':{},'ingress':{}},'depends_on':{db:{'condition':'service_healthy'}}}
+        services[name]={'image':'modsync-integration-server:local','build':{'context':str(ROOT),'dockerfile':'docker/server/Dockerfile','args':{'MAVEN_MIRROR_URL':MAVEN_MIRROR}},'environment':{'MODSYNC_DB_URL':f'jdbc:mariadb://{db}:3306/modsync','MODSYNC_DB_PASSWORD_FILE':'/fixtures/secrets/db_password','MODSYNC_BOOTSTRAP_PASSWORD_FILE':'/fixtures/secrets/bootstrap_password','SERVER_PORT':'8443','SERVER_SSL_KEY_STORE':'file:/pki/server.p12','SERVER_SSL_KEY_STORE_PASSWORD':'fixture-only','MODSYNC_HEALTH_URL':'https://localhost:8443/actuator/health','JAVA_TOOL_OPTIONS':trust},'volumes':mounts,'ports':['127.0.0.1::8443'],'networks':{'a':{'aliases':['modsync.test']},'c':{'aliases':['modsync.test']},'metadata':{} ,'database':{},'ingress':{}},'depends_on':{db:{'condition':'service_healthy'}}}
     services['modrinth']={'image':'python:3.13.7-alpine3.22','command':['python','/test/fake_modrinth.py'],'volumes':mounts+[f'{ROOT}/scripts/integration:/test:ro'],'networks':{'metadata':{'aliases':['api.modrinth.com']},'c':{'aliases':['cdn.modrinth.com']}}}
     for service,component,network,instance in [('agent','agent','a',None),('agent2','agent','a',None),('client','client','c','instance'),('client2','client','c','instance2')]:
         volumes=mounts+[f'{WORK/service}:/app/state']
         if component=='agent': volumes+=[f'{fixtures}/minecraft:/minecraft:ro']
         else: volumes+=[f'{WORK/instance}:/minecraft-instance']
-        services[service]={'image':f'modsync-integration-{component}:local','build':{'context':str(ROOT),'dockerfile':'docker/agent/Dockerfile','args':{'COMPONENT':component}},'environment':{'JAVA_TOOL_OPTIONS':trust},'volumes':volumes,'networks':[network],'profiles':['tools']}
+        services[service]={'image':f'modsync-integration-{component}:local','build':{'context':str(ROOT),'dockerfile':'docker/agent/Dockerfile','args':{'COMPONENT':component,'MAVEN_MIRROR_URL':MAVEN_MIRROR}},'environment':{'JAVA_TOOL_OPTIONS':trust},'volumes':volumes,'networks':[network],'profiles':['tools']}
     compose=WORK/'compose.json'; compose.write_text(json.dumps({'name':'modsync-integration','services':services,'networks':{**{n:{'internal':True} for n in ['a','c','metadata','database']},'ingress':{}},'volumes':{'mariadb':{},'mariadb2':{}}},indent=2))
     base=['docker','compose','-f',str(compose)]
     def dc(*args): return command(base+list(args))
