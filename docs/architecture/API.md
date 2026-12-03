@@ -26,7 +26,7 @@ Protocol messages are defined in `modsync-protocol/.../Protocol.kt`; domain payl
 | GET `/api/v1/admin/servers/{id}/inventory` | admin | Current accepted snapshot |
 | GET `/api/v1/admin/servers/{id}/identified` | admin | Batch Modrinth hash identification |
 | PUT `/api/v1/admin/servers/{id}/classification` | admin | Hash-specific classification and reason |
-| POST `/api/v1/admin/servers/{id}/preview` | admin | Validate proposed complete artifact set |
+| POST `/api/v1/admin/servers/{id}/preview` | admin | Validate proposed complete artifact set; `409` when Modrinth does not know a downloadable artifact, `503` while Modrinth cannot answer |
 | POST `/api/v1/admin/servers/{id}/publish` | admin | Validate and publish an immutable revision |
 | GET `/api/v1/mods/{project}/updates?minecraft=V&loader=L` | user | Compatible version candidates |
 | GET `/api/v1/personal` | owner | Portable profiles |

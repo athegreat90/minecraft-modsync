@@ -31,7 +31,7 @@ sealed interface Resolution {
      */
     data class Identified(val artifact: Artifact) : Resolution
 
-    /** The service answered and does not know these bytes. */
+    /** The service answered, but does not know these bytes or its answer for them is unusable. */
     data object NotFound : Resolution
 
     /** The service could not answer; nothing is known about the file. */
@@ -62,15 +62,22 @@ class ModrinthArtifactResolver(private val modrinth: Modrinth) : ArtifactResolve
      * Identifies artifacts through Modrinth.
      *
      * @param hashes Exact artifact hashes.
-     * @return A resolution per hash; every one is temporary when Modrinth could not answer.
+     * @return A resolution per hash; temporary when Modrinth could not answer.
      */
     override fun resolve(hashes: List<String>): Map<String, Resolution> =
-        try {
+        runCatching {
             val found = modrinth.artifacts(hashes)
             hashes.associateWith { hash -> found[hash]?.let(Resolution::Identified) ?: Resolution.NotFound }
-        } catch (error: ModrinthUnavailable) {
-            logger.warn(error) { "Modrinth unavailable; ${hashes.size} files left unresolved" }
-            hashes.associateWith { Resolution.TemporarilyUnavailable }
+        }.getOrElse { error ->
+            logger.warn(error) { "Modrinth lookup failed for ${hashes.size} files" }
+            when {
+                error is ModrinthUnavailable -> hashes.associateWith { Resolution.TemporarilyUnavailable }
+
+                // One unusable answer must not condemn the other files, so each is asked for on its own.
+                hashes.size > 1 -> hashes.associateWith { resolve(listOf(it)).getValue(it) }
+
+                else -> hashes.associateWith { Resolution.NotFound }
+            }
         }
 }
 
