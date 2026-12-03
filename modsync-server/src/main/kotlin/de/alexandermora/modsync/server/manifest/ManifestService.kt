@@ -9,18 +9,22 @@ import de.alexandermora.modsync.domain.safeFileName
 import de.alexandermora.modsync.domain.uuid
 import de.alexandermora.modsync.domain.validHash
 import de.alexandermora.modsync.modrinth.Modrinth
+import de.alexandermora.modsync.modrinth.ModrinthUnavailable
 import de.alexandermora.modsync.protocol.PublishRequest
 import de.alexandermora.modsync.protocol.SyncReport
 import de.alexandermora.modsync.protocol.wire
 import de.alexandermora.modsync.resolver.Resolver
 import de.alexandermora.modsync.server.common.AuditService
 import de.alexandermora.modsync.server.common.notFound
+import de.alexandermora.modsync.server.common.reject
 import de.alexandermora.modsync.server.common.requireState
 import de.alexandermora.modsync.server.inventory.InventoryService
 import de.alexandermora.modsync.server.inventory.MinecraftServerRepository
 import kotlinx.serialization.encodeToString
+import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.web.server.ResponseStatusException
 import java.time.Instant
 import java.util.UUID
 
@@ -91,6 +95,7 @@ class ManifestService(
         val entries = inventory.entries(request.scanId)
         val overrides = inventory.overridesFor(serverId)
         requireState(entries.all { overrides[it.sha512] != null }, "Every inventory artifact needs an explicit classification approval")
+        val verified = verified(request.artifacts.filter { it.url != null }.map { it.sha512 })
         val artifacts =
             request.artifacts.map { artifact ->
                 require(validHash(artifact.sha512) && safeFileName(artifact.fileName) && artifact.classification != Classification.UNKNOWN)
@@ -99,7 +104,8 @@ class ManifestService(
                 val classification = approval?.let { Classification.valueOf(it.classification) } ?: artifact.classification
                 val evidence = listOf(Evidence("administrator", approval?.reason ?: "Explicit dependency approval"))
                 if (artifact.url != null) {
-                    modrinth.artifact(artifact.sha512, classification, evidence).withInventoryMods(scanned)
+                    val known = verified[artifact.sha512] ?: reject("Artifact is not available from Modrinth; manual resolution required")
+                    known.copy(classification = classification, evidence = evidence).withInventoryMods(scanned)
                 } else {
                     requireState(scanned != null && scanned.size == artifact.size, "Manual artifact must match scanned inventory")
                     artifact.copy(classification = classification, evidence = evidence).withInventoryMods(scanned)
@@ -122,6 +128,17 @@ class ManifestService(
         val validation = Resolver().plan(manifest, emptyList(), artifacts.map { ModEntry(it.fileName, it.sha512, it.size) }, emptyMap(), includeOptional = true)
         requireState(!validation.blocked, "Manifest has unresolved dependencies or compatibility conflicts")
         return manifest
+    }
+
+    /** Identifies the downloadable artifacts of a candidate in one pass; an outage is a 503, not a refusal. */
+    private fun verified(hashes: List<String>): Map<String, Artifact> {
+        require(hashes.all(::validHash))
+        if (hashes.isEmpty()) return emptyMap()
+        return try {
+            modrinth.artifacts(hashes)
+        } catch (error: ModrinthUnavailable) {
+            throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Modrinth is temporarily unavailable", error)
+        }
     }
 
     /**

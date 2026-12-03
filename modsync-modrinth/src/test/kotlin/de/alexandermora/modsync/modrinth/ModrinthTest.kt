@@ -50,6 +50,41 @@ class ModrinthTest {
         assertEquals(1, requests.size)
     }
 
+    /** Hashes are cached one by one, so another selection of known and unknown ones asks nothing again. */
+    @Test fun `identification is cached per hash including unknown ones`() {
+        val modrinth = client()
+        assertTrue(modrinth.identify(listOf("a".repeat(128), "b".repeat(128))).isEmpty())
+        assertTrue(modrinth.identify(listOf("b".repeat(128))).isEmpty())
+        assertEquals(1, requests.size)
+    }
+
+    @Test fun `many hashes are sent in batches of one hundred`() {
+        client().identify((0 until 150).map { it.toString(16).padStart(128, '0') })
+        assertEquals(2, requests.size)
+    }
+
+    /** An outage is its own failure, never an empty answer. */
+    @Test fun `server errors and rate limits are reported as unavailable`() {
+        listOf(503, 429).forEach { status ->
+            val failing = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+            failing.createContext("/") { exchange ->
+                exchange.responseHeaders.add("Retry-After", "1")
+                exchange.sendResponseHeaders(status, -1)
+                exchange.close()
+            }
+            failing.start()
+            try {
+                assertFailsWith<ModrinthUnavailable> { Modrinth(URI("http://127.0.0.1:${failing.address.port}/")).identify(listOf("a".repeat(128))) }
+            } finally {
+                failing.stop(0)
+            }
+        }
+    }
+
+    @Test fun `an unreachable server is reported as unavailable`() {
+        assertFailsWith<ModrinthUnavailable> { Modrinth(URI("http://127.0.0.1:1/")).identify(listOf("a".repeat(128))) }
+    }
+
     @Test fun `invalid hashes are rejected before any request`() {
         assertFailsWith<IllegalArgumentException> { Modrinth().identify(listOf("ABC")) }
     }

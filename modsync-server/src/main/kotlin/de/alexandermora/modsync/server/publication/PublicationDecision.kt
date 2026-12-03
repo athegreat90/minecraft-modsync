@@ -32,12 +32,14 @@ sealed interface PublicationDecision {
      *
      * @property files File names needing review.
      * @property reasons Why each file needs review, keyed by file name; empty when the policy is MANUAL.
+     * @property temporary True when the only problem is that the external lookup could not answer.
      */
-    data class ReviewRequired(val files: List<String>, val reasons: Map<String, String> = emptyMap()) : PublicationDecision
+    data class ReviewRequired(val files: List<String>, val reasons: Map<String, String> = emptyMap(), val temporary: Boolean = false) : PublicationDecision
 }
 
 private const val USER_CREATED_UNCLASSIFIED = "User-created: classification required"
 private const val USER_CREATED_INCOMPATIBLE = "User-created: the declared Minecraft range does not include this server's version"
+private const val UNAVAILABLE = "Modrinth is temporarily unavailable; nothing was concluded about this file"
 private const val NOT_IDENTIFIED = "Modrinth cannot identify this file and the latest manifest does not list its exact hash"
 private const val NO_CLASSIFICATION = "No approved classification, and no trusted project to inherit one from"
 
@@ -74,15 +76,17 @@ private fun publicVerdict(
     sha512: String,
     approved: Classification?,
     trustedProjects: Map<String, Classification>,
-    resolve: (String) -> Artifact?,
+    resolve: (String) -> Resolution,
     published: Map<String, Artifact>
 ): Verdict {
-    val identified = resolve(sha512)
+    val resolution = resolve(sha512)
+    val identified = (resolution as? Resolution.Identified)?.artifact
     val carried = if (identified == null) published[sha512]?.takeIf { it.classification != Classification.UNKNOWN } else null
     val existing = approved?.takeIf { it != Classification.UNKNOWN }
     val inherited = identified?.let { trustedProjects[it.projectId] }?.takeIf { it != Classification.UNKNOWN && policy == PublicationPolicy.TRUSTED_AUTO }
     val classification = existing ?: inherited ?: carried?.classification?.takeIf { policy == PublicationPolicy.TRUSTED_AUTO }
     val base = identified ?: carried
+    if (base == null && resolution == Resolution.TemporarilyUnavailable) return Verdict(problem = UNAVAILABLE)
     if (base == null || classification == null) return Verdict(problem = if (base == null) NOT_IDENTIFIED else NO_CLASSIFICATION)
     val reason = if (inherited != null) "Automatically inherited from trusted project ${base.projectId}" else "Automatically carried over from the latest published manifest"
     return Verdict(
@@ -113,7 +117,7 @@ private fun publicVerdict(
  * @param entries Scanned artifacts.
  * @param approved Existing approvals by exact hash.
  * @param trustedProjects Classifications of projects present in the latest published manifest.
- * @param resolve Identifies an artifact by hash, or returns null when it cannot be identified.
+ * @param resolve What the external lookup established about a hash.
  * @param published Manual artifacts (no download URL) of the latest published manifest by exact hash.
  * @param userCreated Files matching a user-created registration, by exact hash.
  * @return [PublicationDecision.Ready] or [PublicationDecision.ReviewRequired].
@@ -123,7 +127,7 @@ fun decidePublication(
     entries: List<ModEntry>,
     approved: Map<String, Classification>,
     trustedProjects: Map<String, Classification>,
-    resolve: (String) -> Artifact?,
+    resolve: (String) -> Resolution,
     published: Map<String, Artifact> = emptyMap(),
     userCreated: Map<String, UserCreatedMatch> = emptyMap()
 ): PublicationDecision {
@@ -143,7 +147,8 @@ fun decidePublication(
         verdict.approval?.let(approvals::add)
         verdict.problem?.let { review[entry.fileName] = it }
     }
-    return if (review.isEmpty()) PublicationDecision.Ready(artifacts, approvals) else PublicationDecision.ReviewRequired(review.keys.toList(), review)
+    if (review.isEmpty()) return PublicationDecision.Ready(artifacts, approvals)
+    return PublicationDecision.ReviewRequired(review.keys.toList(), review, review.values.all { it == UNAVAILABLE })
 }
 
 /**

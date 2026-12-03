@@ -18,6 +18,7 @@ import de.alexandermora.modsync.server.inventory.MinecraftServerRepository
 import de.alexandermora.modsync.server.publication.AutoPublicationService
 import de.alexandermora.modsync.server.publication.ManifestGateway
 import de.alexandermora.modsync.server.publication.PublicationPersistence
+import de.alexandermora.modsync.server.publication.Resolution
 import kotlinx.serialization.encodeToString
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.BeforeEach
@@ -56,6 +57,7 @@ class PublicationIntegrationTest {
     private val hashA = "a".repeat(128)
     private val hashB = "b".repeat(128)
     private val known = mutableMapOf<String, Artifact>()
+    private var outage = false
 
     /** Gateway recording publications and optionally failing preview. */
     private class FakeManifests(var latest: Manifest? = null, var previewFailure: ResponseStatusException? = null) : ManifestGateway {
@@ -103,6 +105,7 @@ class PublicationIntegrationTest {
                 AuditService(factory.getRepository(AuditEventRepository::class.java))
             )
         known.clear()
+        outage = false
         tx = TransactionTemplate(JpaTransactionManager(emf.`object`!!))
     }
 
@@ -152,7 +155,19 @@ class PublicationIntegrationTest {
     private fun evaluate(service: AutoPublicationService, scan: String): String? = tx.execute { service.evaluate(scan) }
 
     /** Creates the service under test with the supplied manifests. */
-    private fun service(manifests: FakeManifests) = AutoPublicationService(inventory, manifests, { known[it] }, persistence, { _, _ -> emptyMap() })
+    private fun service(manifests: FakeManifests) = AutoPublicationService(inventory, manifests, { hashes -> hashes.associateWith { hash -> known[hash]?.let(Resolution::Identified) ?: if (outage) Resolution.TemporarilyUnavailable else Resolution.NotFound } }, persistence, { _, _ -> emptyMap() })
+
+    /** An outage is recorded as its own outcome and publishes nothing. */
+    @Test fun outageIsRecordedAsTemporary() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashA, 1))
+        val manifests = FakeManifests()
+        outage = true
+
+        assertEquals(AutoPublicationService.TEMPORARILY_UNAVAILABLE, service(manifests).evaluate(scan))
+
+        assertTrue(manifests.published.isEmpty())
+        assertEquals(AutoPublicationService.TEMPORARILY_UNAVAILABLE, persistence.history(server, 1).single().outcome)
+    }
 
     /** MANUAL servers are never evaluated or recorded. */
     @Test fun manualPolicyDoesNothing() {

@@ -7,12 +7,15 @@ import de.alexandermora.modsync.domain.ModEntry
 import de.alexandermora.modsync.domain.PublicationPolicy
 import de.alexandermora.modsync.server.publication.Approval
 import de.alexandermora.modsync.server.publication.PublicationDecision
+import de.alexandermora.modsync.server.publication.Resolution
 import de.alexandermora.modsync.server.publication.decidePublication
 import de.alexandermora.modsync.server.publication.effectiveClientRequirements
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 /** Verifies the pure publication decision logic. */
 class PublicationDecisionTest {
@@ -37,7 +40,23 @@ class PublicationDecisionTest {
     private fun entry(project: String, hash: String) = ModEntry("$project.jar", hash, 1)
 
     /** Resolver knowing the supplied artifacts. */
-    private fun resolver(vararg known: Artifact): (String) -> Artifact? = { hash -> known.find { it.sha512 == hash } }
+    private fun resolver(vararg known: Artifact): (String) -> Resolution = { hash -> known.find { it.sha512 == hash }?.let(Resolution::Identified) ?: Resolution.NotFound }
+
+    /** A temporary failure is named as such and marks the whole outcome only when nothing else is wrong. */
+    @Test fun temporaryFailureIsNotUnknown() {
+        val outage: (String) -> Resolution = { Resolution.TemporarilyUnavailable }
+        val only = assertIs<PublicationDecision.ReviewRequired>(decidePublication(PublicationPolicy.TRUSTED_AUTO, listOf(entry("p", hashA)), emptyMap(), emptyMap(), outage))
+        assertEquals("Modrinth is temporarily unavailable; nothing was concluded about this file", only.reasons["p.jar"])
+        assertTrue(only.temporary)
+        val mixed: (String) -> Resolution = { if (it == hashA) Resolution.TemporarilyUnavailable else Resolution.NotFound }
+        assertFalse(assertIs<PublicationDecision.ReviewRequired>(decidePublication(PublicationPolicy.TRUSTED_AUTO, listOf(entry("p", hashA), entry("q", hashB)), emptyMap(), emptyMap(), mixed)).temporary)
+    }
+
+    /** The exact bytes an administrator already published by hand stay publishable during an outage. */
+    @Test fun publishedManualArtifactIsCarriedOverDuringAnOutage() {
+        val manual = artifact("manual-local", hashA).copy(url = null, classification = Classification.BOTH_REQUIRED)
+        assertIs<PublicationDecision.Ready>(decidePublication(PublicationPolicy.TRUSTED_AUTO, listOf(entry("local", hashA)), emptyMap(), emptyMap(), { Resolution.TemporarilyUnavailable }, mapOf(hashA to manual)))
+    }
 
     /** MANUAL policy always requires review. */
     @Test fun manualAlwaysReviews() {

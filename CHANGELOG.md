@@ -8,7 +8,13 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ### Fixed
 
-- Two administration UI tests only expected HTTP requests; they now assert what the screen shows afterwards. SonarQube reported both as blocker issues, which failed the quality gate on `main` and held back the 0.8.0 pre-release.
+- Two administration UI tests only expected HTTP requests; they now assert what the screen shows afterwards. SonarQube reported both as blocker issues, which failed the quality gate on `main` and delayed the 0.8.0 pre-release.
+- `docs/development/SONARQUBE.md` now says that a failed quality gate delays, but does not permanently block, the pre-release of that commit.
+
+### Changed
+
+- A Modrinth outage is no longer mistaken for an unknown mod. Rate limits, server errors and network failures are retried and then reported as temporary: the publication history records `TEMPORARILY_UNAVAILABLE` when that is the only problem, a manifest preview answers 503, and an exact file already published by hand is still carried over.
+- Automatic publication and manifest preview identify all files in one batched pass instead of one request per file. The Modrinth client runs at most four requests at once, no longer waits while holding a lock, honours the reported rate limit and caches results per hash.
 
 ## [0.8.0] - 2026-12-03
 

@@ -5,6 +5,7 @@ import de.alexandermora.modsync.domain.Classification
 import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.domain.PublicationPolicy
 import de.alexandermora.modsync.modrinth.Modrinth
+import de.alexandermora.modsync.modrinth.ModrinthUnavailable
 import de.alexandermora.modsync.protocol.OverrideRequest
 import de.alexandermora.modsync.protocol.PublishRequest
 import de.alexandermora.modsync.server.inventory.InventoryService
@@ -21,15 +22,31 @@ import java.util.concurrent.Executors
 
 private const val SYSTEM_ACTOR = "system:auto-publish"
 
+/** What looking a file up externally established. */
+sealed interface Resolution {
+    /**
+     * The exact bytes are a known public artifact.
+     *
+     * @property artifact Identified artifact (classification UNKNOWN).
+     */
+    data class Identified(val artifact: Artifact) : Resolution
+
+    /** The service answered and does not know these bytes. */
+    data object NotFound : Resolution
+
+    /** The service could not answer; nothing is known about the file. */
+    data object TemporarilyUnavailable : Resolution
+}
+
 /** Identifies artifacts by hash without trusting file names. */
 fun interface ArtifactResolver {
     /**
-     * Identifies an artifact.
+     * Identifies artifacts in one pass.
      *
-     * @param sha512 Exact artifact hash.
-     * @return The identified artifact (classification UNKNOWN), or null when it cannot be identified.
+     * @param hashes Exact artifact hashes.
+     * @return A resolution for every given hash.
      */
-    fun resolve(sha512: String): Artifact?
+    fun resolve(hashes: List<String>): Map<String, Resolution>
 }
 
 /**
@@ -39,14 +56,22 @@ fun interface ArtifactResolver {
  */
 @Component
 class ModrinthArtifactResolver(private val modrinth: Modrinth) : ArtifactResolver {
+    private val logger = KotlinLogging.logger {}
+
     /**
-     * Identifies an artifact through Modrinth.
+     * Identifies artifacts through Modrinth.
      *
-     * @param sha512 Exact artifact hash.
-     * @return Identified artifact, or null when Modrinth does not know the hash or is unavailable.
+     * @param hashes Exact artifact hashes.
+     * @return A resolution per hash; every one is temporary when Modrinth could not answer.
      */
-    override fun resolve(sha512: String): Artifact? =
-        runCatching { modrinth.artifact(sha512, Classification.UNKNOWN, emptyList()) }.getOrNull()
+    override fun resolve(hashes: List<String>): Map<String, Resolution> =
+        try {
+            val found = modrinth.artifacts(hashes)
+            hashes.associateWith { hash -> found[hash]?.let(Resolution::Identified) ?: Resolution.NotFound }
+        } catch (error: ModrinthUnavailable) {
+            logger.warn(error) { "Modrinth unavailable; ${hashes.size} files left unresolved" }
+            hashes.associateWith { Resolution.TemporarilyUnavailable }
+        }
 }
 
 /** Manifest operations needed by automatic publication. */
@@ -206,10 +231,16 @@ class AutoPublicationService(
                 .associateBy { it.sha512 }
         val own = userCreated.match(serverId, entries)
         if (own.isNotEmpty()) logger.info { "${own.size} scanned artifacts are user-created and skip external identification" }
-        val decision = decidePublication(policy, entries, approved, trusted, resolver::resolve, published, own)
+        val external = entries.map { it.sha512 }.filterNot { it in own }
+        val found = if (external.isEmpty()) emptyMap() else resolver.resolve(external)
+        val decision = decidePublication(policy, entries, approved, trusted, { found[it] ?: Resolution.NotFound }, published, own)
         if (decision is PublicationDecision.ReviewRequired) {
             decision.reasons.forEach { (file, reason) -> logger.warn { "Needs review: $file - $reason" } }
-            return outcome(REVIEW_REQUIRED, "Needs review: " + decision.files.joinToString(", "))
+            return if (decision.temporary) {
+                outcome(TEMPORARILY_UNAVAILABLE, "Modrinth was unavailable for: " + decision.files.joinToString(", ") + ". Re-evaluate later.")
+            } else {
+                outcome(REVIEW_REQUIRED, "Needs review: " + decision.files.joinToString(", "))
+            }
         }
         decision as PublicationDecision.Ready
         val carried = decision.approvals.count { it.reason.contains("carried over") }
@@ -244,6 +275,7 @@ class AutoPublicationService(
         const val PUBLISHED = "PUBLISHED"
         const val SKIPPED_NO_CHANGE = "SKIPPED_NO_CHANGE"
         const val REVIEW_REQUIRED = "REVIEW_REQUIRED"
+        const val TEMPORARILY_UNAVAILABLE = "TEMPORARILY_UNAVAILABLE"
         const val FAILED = "FAILED"
     }
 }
