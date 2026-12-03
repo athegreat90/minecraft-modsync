@@ -248,6 +248,53 @@ class UserCreatedIntegrationTest {
         assertEquals(409, register(server, entry).statusCode())
     }
 
+    @Test fun theServerPageReportsUserCreatedFilesWithoutWriting() {
+        val server = server()
+        val mine = jar('4', "paged")
+        val other = jar('5', "stranger")
+        accept(server, 1, mine, other)
+        val mod = wire.decodeFromString<UserCreatedMod>(register(server, mine).body())
+        awaitOutcome(server)
+        val rebuilt = jar('6', "paged", name = "paged-2.jar")
+        accept(server, 2, rebuilt, other)
+        val before = context.getBean(UserCreatedService::class.java).get(mod.id).lastSeenSha512
+
+        val page = admin.call("GET", "/ui/api/servers/$server").body()
+
+        assertTrue(""""modIds":["paged"]""" in page, page)
+        assertTrue(""""userCreated":{"registrationId":${mod.id},"global":false,"status":"CLASSIFICATION_REQUIRED"}""" in page, page)
+        assertEquals(before, context.getBean(UserCreatedService::class.java).get(mod.id).lastSeenSha512)
+    }
+
+    @Test fun bulkRegistrationReportsEachRefusalAndTheSummaryCounts() {
+        val server = server()
+        val one = jar('7', "bulk-one")
+        val two = jar('8', "bulk-two")
+        accept(server, 1, one, two)
+        val absent = "9".repeat(128)
+
+        val result =
+            admin.call(
+                "POST",
+                "/ui/api/user-created-mods/bulk",
+                """{"serverId":"$server","classification":"SERVER_ONLY","files":[{"sha512":"${one.sha512}","displayName":"One"},""" +
+                    """{"sha512":"${two.sha512}","displayName":"Two"},{"sha512":"$absent","displayName":"Ghost"}]}"""
+            )
+
+        assertEquals(200, result.statusCode(), result.body())
+        assertTrue(""""registered":2""" in result.body(), result.body())
+        assertTrue("File is not in the server's accepted inventory" in result.body(), result.body())
+        val refused = register(server, jar('9', "ghost"))
+        assertEquals("""{"code":"REFUSED","message":"File is not in the server's accepted inventory"}""", refused.body())
+        val summary = admin.call("GET", "/ui/api/user-created-mods/summary").body()
+        val total = db.queryForObject("SELECT COUNT(*) FROM user_created_mods", Long::class.java)
+        val enabled = db.queryForObject("SELECT COUNT(*) FROM user_created_mods WHERE enabled", Long::class.java)
+        assertEquals("""{"total":$total,"enabled":$enabled}""", summary)
+        val recent = admin.call("GET", "/ui/api/user-created-mods?server=$server&sort=updated").body()
+        assertTrue(recent.indexOf("\"Two\"") < recent.indexOf("\"One\""), recent)
+        assertEquals(400, admin.call("POST", "/ui/api/user-created-mods/bulk", """{"serverId":"$server","files":[]}""").statusCode())
+    }
+
     @Test fun onlySignedInAdministratorsWithACsrfTokenMayWrite() {
         assertEquals(401, TestBrowser(base).json("GET", "/ui/api/user-created-mods").statusCode())
         assertEquals(403, admin.json("POST", "/ui/api/user-created-mods", "{}").statusCode())

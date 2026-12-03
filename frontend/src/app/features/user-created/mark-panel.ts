@@ -1,0 +1,83 @@
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { AdminApi, describeError } from '../../core/api/admin-api';
+import { CLASSIFICATIONS, Classification, EntryRow } from '../../core/api/models';
+import { LabelPipe } from '../../shared/format/format';
+
+const NAME_LIMIT = 200;
+
+/** Registers one scanned file, or several at once, as the administrator's own mods. */
+@Component({
+  selector: 'ms-mark-panel',
+  imports: [ReactiveFormsModule, LabelPipe],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './mark-panel.html',
+})
+export class MarkPanel {
+  private readonly api = inject(AdminApi);
+
+  readonly serverId = input.required<string>();
+  readonly loader = input.required<string>();
+  readonly files = input.required<readonly EntryRow[]>();
+  /** Emits the message to show once the registration request succeeded. */
+  readonly saved = output<string>();
+  readonly cancelled = output<void>();
+
+  protected readonly classifications = CLASSIFICATIONS;
+  protected readonly single = computed(() => (this.files().length === 1 ? this.files()[0] : null));
+  protected readonly error = signal('');
+  protected readonly unconfirmed = signal(false);
+  protected readonly form = new FormGroup({
+    displayName: new FormControl('', { nonNullable: true, validators: [Validators.maxLength(NAME_LIMIT)] }),
+    scope: new FormControl<'server' | 'global'>('server', { nonNullable: true }),
+    classification: new FormControl<Exclude<Classification, 'UNKNOWN'> | ''>('', { nonNullable: true }),
+    sourceRepository: new FormControl('', { nonNullable: true, validators: [Validators.maxLength(500)] }),
+    notes: new FormControl('', { nonNullable: true, validators: [Validators.maxLength(1000)] }),
+    confirmed: new FormControl(false, { nonNullable: true }),
+  });
+
+  protected register(): void {
+    const value = this.form.getRawValue();
+    const file = this.single();
+    this.unconfirmed.set(!file && !value.confirmed);
+    if (this.form.invalid || this.unconfirmed()) {
+      this.form.markAllAsTouched();
+      return;
+    }
+    this.error.set('');
+    const shared = {
+      serverId: this.serverId(),
+      global: value.scope === 'global',
+      ...(value.classification ? { classification: value.classification } : {}),
+    };
+    const failed = (failure: unknown) => this.error.set(describeError(failure));
+    if (file) {
+      const source = value.sourceRepository.trim();
+      const notes = value.notes.trim();
+      this.api
+        .registerUserCreated({
+          ...shared,
+          sha512: file.sha512,
+          displayName: value.displayName.trim() || this.defaultName(file),
+          ...(source ? { sourceRepository: source } : {}),
+          ...(notes ? { notes } : {}),
+        })
+        .subscribe({ next: () => this.saved.emit('Registered as user-created.'), error: failed });
+      return;
+    }
+    const files = this.files();
+    this.api
+      .bulkRegisterUserCreated({ ...shared, files: files.map((f) => ({ sha512: f.sha512, displayName: this.defaultName(f) })) })
+      .subscribe({
+        next: (result) => {
+          const refused = result.failures.map((f) => ` ${files.find((x) => x.sha512 === f.sha512)?.fileName ?? f.sha512}: ${f.reason}`);
+          this.saved.emit(`Registered ${result.registered} of ${files.length} files.${refused.join(';')}`);
+        },
+        error: failed,
+      });
+  }
+
+  protected defaultName(file: EntryRow): string {
+    return (file.modIds[0] ?? file.fileName).slice(0, NAME_LIMIT);
+  }
+}

@@ -23,6 +23,7 @@
     <nav id="nav" class="collapse d-lg-block ms-sidebar bg-body-tertiary" [class.show]="drawerOpen()" aria-label="Main">
       <div class="nav nav-pills flex-column p-2">
         <a class="nav-link" routerLink="/" routerLinkActive="active" ariaCurrentWhenActive="page" [routerLinkActiveOptions]="{ exact: true }" (click)="closeDrawer()">Servers</a>
+        <a class="nav-link" routerLink="/user-created" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="closeDrawer()">My mods</a>
         <a class="nav-link" routerLink="/users" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="closeDrawer()">Users</a>
         <a class="nav-link" routerLink="/account" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="closeDrawer()">Account</a>
       </div>

@@ -35,7 +35,7 @@ Instance registration requires explicit game/loader metadata, checked against ma
 
 ## User-created mods
 
-`usercreated/` is the registry of personally developed mods. `AutoPublicationService` asks it (the `UserCreatedLookup` port) before any external identification: a scanned file whose loader and mod id set match an enabled registration is never sent to Modrinth and becomes a manual artifact (`user-created:<id>`, no download URL). Under `TRUSTED_AUTO` the registration classification applies and is recorded as a per-file approval; `REVIEW_UNKNOWN` still needs the approval of the exact hash; `MANUAL` is unchanged. A declared Minecraft range that excludes the server version keeps the file in review; a jar declaring none (Fabric) is accepted.
+`usercreated/` is the registry of personally developed mods. `AutoPublicationService` asks it (the `UserCreatedLookup` port) before any external identification: a scanned file whose loader and mod id set match an enabled registration is never sent to Modrinth and becomes a manual artifact (`user-created:<id>`, no download URL). Under `TRUSTED_AUTO` the registration classification applies and is recorded as a per-file approval; `REVIEW_UNKNOWN` still needs the approval of the exact hash; `MANUAL` is unchanged. A declared Minecraft range that excludes the server version keeps the file in review; a jar declaring none (Fabric) is accepted. The server page reads the same matching through `describe`, which records nothing; the screens are `features/user-created` in the Angular app.
 
 ## Administration interface
 

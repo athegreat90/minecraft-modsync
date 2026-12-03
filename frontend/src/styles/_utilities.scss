@@ -111,6 +111,16 @@ details > summary h2 {
       color: var(--bs-secondary-color);
       flex: none;
     }
+
+    // Flex items otherwise refuse to shrink below their content and push the page sideways.
+    td > * {
+      min-width: 0;
+    }
+
+    // Long badge texts would otherwise stay on one line.
+    .badge {
+      white-space: normal;
+    }
   }
 }
 

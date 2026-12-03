@@ -89,7 +89,15 @@
   <section class="card mb-3" aria-labelledby="mods">
     <div class="card-body">
       <h2 id="mods" class="h4">Server mods</h2>
-      <p class="text-body-secondary">{{ p.unreviewed }} of {{ p.entries.length }} still need review.</p>
+      <p class="text-body-secondary">
+        {{ p.unreviewed }} of {{ p.entries.length }} still need review.
+        @if (userCreatedCount() > 0) { {{ userCreatedCount() }} user-created. }
+      </p>
+      @if (marking(); as files) {
+        <ms-mark-panel [serverId]="id()" [loader]="p.info.loader" [files]="files" (saved)="marked($event)" (cancelled)="marking.set(null)" />
+      } @else if (chosenEntries().length > 0) {
+        <p><button class="btn btn-outline-primary" type="button" (click)="mark(chosenEntries())">Mark {{ chosenEntries().length }} selected as mine</button></p>
+      }
       @if (selected(); as entry) {
         <form id="classify-form" class="mb-4" [formGroup]="classifyForm" (ngSubmit)="saveClassification()">
           <h3 class="h5 text-break">Classify {{ entry.fileName }}</h3>
@@ -142,14 +150,44 @@
             <tbody>
               @for (e of visibleMods(); track e.sha512) {
                 <tr>
-                  <td data-label="File" class="text-break">{{ e.fileName }}</td>
+                  <td data-label="File" class="text-break">
+                    <span class="text-break">
+                      @if (canMark(e)) {
+                        <input class="form-check-input me-2" type="checkbox" [attr.aria-label]="'Select ' + e.fileName" [checked]="chosen().has(e.sha512)" (change)="choose(e, $event)" />
+                      }
+                      {{ e.fileName }}
+                    </span>
+                  </td>
                   <td data-label="Hash"><code>{{ e.shortHash }}</code></td>
                   <td data-label="Classification">
+                    <div class="d-flex flex-wrap gap-1">
                     @if (e.classification) { <span class="badge text-bg-success">{{ e.classification | msLabel }}</span> }
                     @else { <span class="badge text-bg-warning">Unreviewed</span> }
+                    @if (e.userCreated; as mine) {
+                      @switch (mine.status) {
+                        @case ('EXCLUDED') { <span class="badge border text-body">User-Created: external review excluded</span> }
+                        @case ('CLASSIFICATION_REQUIRED') { <span class="badge text-bg-warning">User-Created: classification required</span> }
+                        @case ('INCOMPATIBLE') { <span class="badge text-bg-warning">User-Created: compatibility conflict</span> }
+                      }
+                    }
+                    </div>
                   </td>
                   <td data-label="Action">
-                    <button class="btn btn-outline-secondary" type="button" [attr.data-sha]="e.sha512" (click)="select(e)">Classify</button>
+                    <div class="d-flex flex-wrap gap-2">
+                      <button class="btn btn-outline-secondary" type="button" [attr.data-sha]="e.sha512" (click)="select(e)">Classify</button>
+                      @if (canMark(e)) {
+                        <button class="btn btn-outline-secondary" type="button" (click)="mark([e])">Mark as mine</button>
+                      }
+                      @if (e.userCreated; as mine) {
+                        <a class="btn btn-outline-secondary" routerLink="/user-created" [queryParams]="{ edit: mine.registrationId }">Edit registration</a>
+                        @if (removing() === e.sha512) {
+                          <button class="btn btn-danger" type="button" (click)="removeRegistration(e)">Confirm removal</button>
+                          <button class="btn btn-outline-secondary" type="button" (click)="removing.set(null)">Keep</button>
+                        } @else {
+                          <button class="btn btn-outline-danger" type="button" (click)="removing.set(e.sha512)">Remove User-Created</button>
+                        }
+                      }
+                    </div>
                   </td>
                 </tr>
               }

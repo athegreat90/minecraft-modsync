@@ -20,7 +20,14 @@ const entries = Array.from({ length: 60 }, (_, i) => ({
   sha512: `sha-${i}`,
   shortHash: `h${i}f3a9`,
   classification: classifications[i % 4],
+  modIds: [`an_extraordinarily_long_mod_identifier_${i}`],
+  modVersion: '1.0.0',
+  userCreated: i % 3 === 0 ? { registrationId: i + 1, global: false, status: ['EXCLUDED', 'CLASSIFICATION_REQUIRED', 'INCOMPATIBLE'][(i / 3) % 3] } : null,
 }));
+const registration = {
+  id: 1, serverId: 's1', loader: 'neoforge', modIds: ['an_extraordinarily_long_mod_identifier_that_must_wrap'], displayName: 'A personal mod with an unreasonably long display name',
+  sourceRepository: null, classification: 'BOTH_REQUIRED', enabled: true, lastSeenVersion: '1.0.0', lastSeenAt: '2026-11-14T10:00:00Z', notes: null, updatedBy: 'admin', updatedAt: '2026-11-14T10:00:00Z',
+};
 const user = { id: 'u1', username: 'an-extraordinarily-long-username-for-overflow-testing@example.org', role: 'CLIENT', enabled: true, manageable: true };
 
 const api = {
@@ -51,6 +58,9 @@ const api = {
   },
   '/ui/api/users': { users: [user, { ...user, id: 'u2', username: 'ann', enabled: false }, { ...user, id: 'u3', username: 'root', role: 'ADMIN', manageable: false }], page: 0, totalPages: 2, total: 30 },
   '/ui/api/users/u1': { user, activeDevices: 2 },
+  '/ui/api/user-created-mods': [registration, { ...registration, id: 2, serverId: null, displayName: 'Drill cart', modIds: ['drill'], classification: null, enabled: false, lastSeenAt: null }],
+  '/ui/api/user-created-mods/summary': { total: 12, enabled: 11 },
+  '/ui/api/user-created-mods/1': registration,
   '/ui/api/me/identities': { linked: ['github'], available: ['github', 'google'] },
 };
 

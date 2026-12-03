@@ -1,4 +1,10 @@
 <h1 class="mb-3">Servers</h1>
+@if (mine(); as m) {
+  <p class="d-flex flex-wrap gap-2">
+    <a class="badge border text-body" routerLink="/user-created">{{ m.total }} user-created mods registered</a>
+    <span class="badge border text-body">{{ m.enabled }} excluded from external review</span>
+  </p>
+}
 @if (error()) {
   <p class="alert alert-danger" role="alert">{{ error() }}</p>
 } @else if (servers() === null) {
