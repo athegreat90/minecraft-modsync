@@ -9,6 +9,7 @@ import de.alexandermora.modsync.modrinth.ModrinthUnavailable
 import de.alexandermora.modsync.protocol.OverrideRequest
 import de.alexandermora.modsync.protocol.PublishRequest
 import de.alexandermora.modsync.server.inventory.InventoryService
+import de.alexandermora.modsync.server.knowledge.PublicModKnowledge
 import de.alexandermora.modsync.server.manifest.ManifestService
 import de.alexandermora.modsync.server.usercreated.UserCreatedLookup
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -179,7 +180,8 @@ class AutoPublicationService(
     private val manifests: ManifestGateway,
     private val resolver: ArtifactResolver,
     private val persistence: PublicationPersistence,
-    private val userCreated: UserCreatedLookup
+    private val userCreated: UserCreatedLookup,
+    private val knowledge: PublicModKnowledge
 ) {
     private val logger = KotlinLogging.logger {}
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "auto-publication").apply { isDaemon = true } }
@@ -249,7 +251,7 @@ class AutoPublicationService(
         val own = userCreated.match(serverId, entries)
         if (own.isNotEmpty()) logger.info { "${own.size} scanned artifacts are user-created and skip external identification" }
         val external = entries.map { it.sha512 }.filterNot { it in own }
-        val found = if (external.isEmpty()) emptyMap() else resolver.resolve(external)
+        val found = identify(external)
         val decision = decidePublication(policy, entries, approved, trusted, { found[it] ?: Resolution.NotFound }, published, own)
         if (decision is PublicationDecision.ReviewRequired) {
             decision.reasons.forEach { (file, reason) -> logger.warn { "Needs review: $file - $reason" } }
@@ -276,6 +278,13 @@ class AutoPublicationService(
         } catch (error: IllegalArgumentException) {
             outcome(REVIEW_REQUIRED, "Invalid manifest candidate: ${error.message ?: error.javaClass.simpleName}")
         }
+    }
+
+    /** Answers verified hashes from the knowledge base and asks the resolver only for the others. */
+    private fun identify(hashes: List<String>): Map<String, Resolution> {
+        val verified: Map<String, Resolution> = knowledge.verified(hashes).mapValues { Resolution.Identified(it.value) }
+        val unknown = hashes.filterNot { it in verified }
+        return if (unknown.isEmpty()) verified else verified + resolver.resolve(unknown)
     }
 
     /**

@@ -58,6 +58,8 @@ class PublicationIntegrationTest {
     private val hashB = "b".repeat(128)
     private val known = mutableMapOf<String, Artifact>()
     private var outage = false
+    private val knowledge = FakeKnowledge()
+    private val asked = mutableListOf<String>()
 
     /** Gateway recording publications and optionally failing preview. */
     private class FakeManifests(var latest: Manifest? = null, var previewFailure: ResponseStatusException? = null) : ManifestGateway {
@@ -105,6 +107,7 @@ class PublicationIntegrationTest {
                 AuditService(factory.getRepository(AuditEventRepository::class.java))
             )
         known.clear()
+        asked.clear()
         outage = false
         tx = TransactionTemplate(JpaTransactionManager(emf.`object`!!))
     }
@@ -155,7 +158,11 @@ class PublicationIntegrationTest {
     private fun evaluate(service: AutoPublicationService, scan: String): String? = tx.execute { service.evaluate(scan) }
 
     /** Creates the service under test with the supplied manifests. */
-    private fun service(manifests: FakeManifests) = AutoPublicationService(inventory, manifests, { hashes -> hashes.associateWith { hash -> known[hash]?.let(Resolution::Identified) ?: if (outage) Resolution.TemporarilyUnavailable else Resolution.NotFound } }, persistence, { _, _ -> emptyMap() })
+    private fun service(manifests: FakeManifests) =
+        AutoPublicationService(inventory, manifests, { hashes ->
+            asked.addAll(hashes)
+            hashes.associateWith { hash -> known[hash]?.let(Resolution::Identified) ?: if (outage) Resolution.TemporarilyUnavailable else Resolution.NotFound }
+        }, persistence, { _, _ -> emptyMap() }, knowledge)
 
     /** An outage is recorded as its own outcome and publishes nothing. */
     @Test fun outageIsRecordedAsTemporary() {
@@ -167,6 +174,18 @@ class PublicationIntegrationTest {
 
         assertTrue(manifests.published.isEmpty())
         assertEquals(AutoPublicationService.TEMPORARILY_UNAVAILABLE, persistence.history(server, 1).single().outcome)
+    }
+
+    /** A verified hash is not asked externally again, so an outage does not affect it. */
+    @Test fun verifiedHashIsNotAskedAgain() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashB, 1))
+        knowledge.identities[hashB] = artifact("p", hashB)
+        known.clear()
+        outage = true
+        val manifests = FakeManifests(Manifest(server, 1, "1.21.1", "neoforge", null, listOf(artifact("p", hashA, Classification.CLIENT_REQUIRED)), "t", "d"))
+
+        assertEquals("PUBLISHED", evaluate(service(manifests), scan))
+        assertTrue(asked.isEmpty())
     }
 
     /** MANUAL servers are never evaluated or recorded. */

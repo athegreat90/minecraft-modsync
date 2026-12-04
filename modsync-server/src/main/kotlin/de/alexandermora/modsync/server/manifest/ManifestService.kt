@@ -20,6 +20,7 @@ import de.alexandermora.modsync.server.common.reject
 import de.alexandermora.modsync.server.common.requireState
 import de.alexandermora.modsync.server.inventory.InventoryService
 import de.alexandermora.modsync.server.inventory.MinecraftServerRepository
+import de.alexandermora.modsync.server.knowledge.PublicModKnowledge
 import kotlinx.serialization.encodeToString
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
@@ -61,7 +62,8 @@ class ManifestService(
     private val revisions: ManifestRevisionRepository,
     private val history: SynchronizationHistoryRepository,
     private val modrinth: Modrinth,
-    private val audit: AuditService
+    private val audit: AuditService,
+    private val knowledge: PublicModKnowledge
 ) {
     /**
      * Loads a published manifest.
@@ -130,12 +132,14 @@ class ManifestService(
         return manifest
     }
 
-    /** Identifies the downloadable artifacts of a candidate in one pass; an outage is a 503, not a refusal. */
+    /** Identifies the downloadable artifacts of a candidate, asking Modrinth only for hashes not yet verified; an outage is a 503, not a refusal. */
     private fun verified(hashes: List<String>): Map<String, Artifact> {
         require(hashes.all(::validHash))
-        if (hashes.isEmpty()) return emptyMap()
+        val known = knowledge.verified(hashes)
+        val missing = hashes.filterNot { it in known }
+        if (missing.isEmpty()) return known
         return try {
-            modrinth.artifacts(hashes)
+            known + modrinth.artifacts(missing)
         } catch (error: ModrinthUnavailable) {
             throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Modrinth is temporarily unavailable", error)
         }
@@ -162,6 +166,7 @@ class ManifestService(
         revisions.saveAndFlush(ManifestRevision(candidate.serverId, candidate.revision, wire.encodeToString(candidate), Instant.parse(candidate.createdAt)))
         server.revision = candidate.revision
         servers.saveAndFlush(server)
+        knowledge.record(candidate)
         audit.record(actor, "manifest-published", "${candidate.serverId}:${candidate.revision}")
         return candidate
     }

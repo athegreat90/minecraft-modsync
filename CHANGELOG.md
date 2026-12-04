@@ -6,6 +6,10 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+### Added
+
+- Public mod knowledge base (migration V8): every publication remembers the exact files Modrinth verified and the classification they were published with. A verified file is not asked of Modrinth again, in automatic publication or manifest preview, so it also resolves during an outage. It starts empty and fills from the next publication.
+
 ### Fixed
 
 - Two administration UI tests only expected HTTP requests; they now assert what the screen shows afterwards. SonarQube reported both as blocker issues, which failed the quality gate on `main` and delayed the 0.8.0 pre-release.

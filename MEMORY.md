@@ -527,3 +527,11 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - The tests for this phase were written together with the code; no failing run was observed first.
 - PR #61 follow-up for review warnings R4-001/R3-001 and R4-003: `Modrinth.artifactResults` isolates a failed dependency lookup to its file, and an interrupt becomes `ModrinthUnavailable` with the flag kept. Both had a failing test first. Still open: no overall preview deadline (R4-002), preview 503/409 untested (R3-002).
 - Follow-up to the follow-up: per-file isolation had removed the early stop, so `artifactResults` now stops dependency requests after the first outage (cached and dependency-free files are still identified).
+
+## Session 2026-12-04: public mod knowledge base (plan phase 6, branch `feat/public-mod-knowledge`)
+
+- PR #61 merged as `fb8f2b2`; `validate` on `main` passed including Sonar.
+- V8 `public_mod_identity`, written inside `ManifestService.publish`. Verified hashes skip Modrinth in automatic publication and preview. Spring Data JPA, following the 2026-12-03 request for the registry.
+- Accepted limits: Modrinth metadata of a verified file (including dependencies) is not refreshed; a file delisted upstream stays verified; no backfill, so a server whose requirements do not change records nothing until it publishes.
+- Not stored: mod id aliases (nothing consumes them yet).
+- Local builds need Docker Desktop and stall in the Kotlin plugin statistics step (`~/.gradle/kotlin-profile`, about 78,000 files).
