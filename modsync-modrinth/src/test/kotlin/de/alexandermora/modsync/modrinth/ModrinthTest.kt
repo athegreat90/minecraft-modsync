@@ -58,6 +58,18 @@ class ModrinthTest {
         assertEquals(1, requests.size)
     }
 
+    /** Requests, failed attempts and identification cache use are counted. */
+    @Test fun `requests and cache use are counted`() {
+        val modrinth = client()
+        modrinth.identify(listOf("a".repeat(128)))
+        modrinth.identify(listOf("a".repeat(128), "b".repeat(128)))
+        assertEquals(ModrinthStats(requests = 2, failures = 0, cacheHits = 1, cacheMisses = 2), modrinth.stats())
+
+        val unreachable = Modrinth(URI("http://127.0.0.1:1/"))
+        assertFailsWith<ModrinthUnavailable> { unreachable.identify(listOf("a".repeat(128))) }
+        assertEquals(ModrinthStats(requests = 4, failures = 4, cacheHits = 0, cacheMisses = 1), unreachable.stats())
+    }
+
     @Test fun `many hashes are sent in batches of one hundred`() {
         client().identify((0 until 150).map { it.toString(16).padStart(128, '0') })
         assertEquals(2, requests.size)

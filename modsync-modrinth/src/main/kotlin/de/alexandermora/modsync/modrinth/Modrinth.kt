@@ -11,6 +11,7 @@ import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.LongAdder
 
 /** Modrinth could not answer: rate limit, server error, network failure or timeout after retries, or an interrupt. Nothing is known. */
 class ModrinthUnavailable(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
@@ -20,6 +21,16 @@ private const val UNKNOWN_TTL = 600_000L
 private const val CACHE_LIMIT = 4096
 private const val ATTEMPTS = 4
 private const val MAX_WAIT_SECONDS = 60L
+
+/**
+ * What a client has done since it was created.
+ *
+ * @property requests HTTP attempts, retries included.
+ * @property failures Attempts that met an error status or an I/O failure.
+ * @property cacheHits Hashes identified from the cache.
+ * @property cacheMisses Hashes that had to be asked for.
+ */
+data class ModrinthStats(val requests: Long, val failures: Long, val cacheHits: Long, val cacheMisses: Long)
 
 /**
  * Bounded client for the Modrinth API, used only to identify files by hash and read version metadata.
@@ -32,6 +43,10 @@ private const val MAX_WAIT_SECONDS = 60L
  * @property endpoint Base URI of the Modrinth API, ending in a slash.
  */
 class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) {
+    private val requests = LongAdder()
+    private val failures = LongAdder()
+    private val cacheHits = LongAdder()
+    private val cacheMisses = LongAdder()
     /** HTTP client without redirect following. */
     private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER).build()
     /** Parsed GET responses keyed by path, with their fetch time in epoch milliseconds. */
@@ -42,6 +57,9 @@ class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) 
     private val slots = Semaphore(4)
     /** No request is sent before this time, in epoch milliseconds. */
     private val resumeAt = AtomicLong()
+
+    /** Counts since this client was created, for monitoring. */
+    fun stats() = ModrinthStats(requests.sum(), failures.sum(), cacheHits.sum(), cacheMisses.sum())
 
     /**
      * Sends one request, retrying what may pass.
@@ -66,7 +84,9 @@ class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) 
         repeat(ATTEMPTS) { attempt ->
             var delay = 500L shl attempt
             try {
+                requests.increment()
                 val response = exchange(path, body)
+                if (response.first !in 200..299) failures.increment()
                 if (response.first != 429 && response.first < 500) {
                     check(response.first in 200..299) { "Modrinth HTTP ${response.first}" }
                     return wire.parseToJsonElement(response.second)
@@ -74,6 +94,7 @@ class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) 
                 response.third?.let { delay = it * 1000 }
                 failure = IOException("Modrinth HTTP ${response.first}")
             } catch (error: IOException) {
+                failures.increment()
                 failure = error
             }
             if (attempt < ATTEMPTS - 1) Thread.sleep(delay + kotlin.random.Random.nextLong(250))
@@ -133,6 +154,8 @@ class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) 
             if (cached != null) known[hash] = cached.second
             cached == null
         }
+        cacheHits.add(known.size.toLong())
+        cacheMisses.add(missing.size.toLong())
         missing.chunked(100).forEach { batch ->
             val answer = send("version_files", buildJsonObject { put("algorithm", "sha512"); put("hashes", JsonArray(batch.map(::JsonPrimitive))) }.toString()).jsonObject
             if (identities.size >= CACHE_LIMIT) identities.clear()

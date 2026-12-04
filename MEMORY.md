@@ -544,3 +544,4 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - The retry state is the publication history itself: no new table or migration. Delay 5 minutes, doubling per consecutive outage, capped at 1 hour, never given up, not configurable.
 - Skipped during maintenance: the API chain blocks agents then, and a timer would otherwise be the only writer.
 - Limits: an outage that only hits during manifest preview is recorded as `FAILED` and not retried; an unexpected exception during a retry leaves no history row, so that server is tried again each minute.
+- Metrics: names and tags are fixed sets, no identifiers. The Modrinth module stays free of Micrometer: it exposes `stats()` and the server publishes it. Manifest preview is not counted in the publication meters (its Modrinth requests are).

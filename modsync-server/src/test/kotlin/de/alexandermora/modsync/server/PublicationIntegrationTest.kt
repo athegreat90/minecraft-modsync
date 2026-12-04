@@ -20,6 +20,8 @@ import de.alexandermora.modsync.server.publication.AutoPublicationService
 import de.alexandermora.modsync.server.publication.ManifestGateway
 import de.alexandermora.modsync.server.publication.PublicationPersistence
 import de.alexandermora.modsync.server.publication.Resolution
+import de.alexandermora.modsync.server.usercreated.UserCreatedMatch
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import kotlinx.serialization.encodeToString
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.BeforeEach
@@ -62,6 +64,8 @@ class PublicationIntegrationTest {
     private var outage = false
     private val knowledge = FakeKnowledge()
     private val asked = mutableListOf<String>()
+    private val owned = mutableMapOf<String, UserCreatedMatch>()
+    private val meters = SimpleMeterRegistry()
 
     /** Gateway recording publications and optionally failing preview. */
     private class FakeManifests(var latest: Manifest? = null, var previewFailure: ResponseStatusException? = null) : ManifestGateway {
@@ -110,6 +114,8 @@ class PublicationIntegrationTest {
             )
         known.clear()
         asked.clear()
+        owned.clear()
+        meters.clear()
         outage = false
         tx = TransactionTemplate(JpaTransactionManager(emf.`object`!!))
     }
@@ -164,7 +170,7 @@ class PublicationIntegrationTest {
         AutoPublicationService(inventory, manifests, { hashes ->
             asked.addAll(hashes)
             hashes.associateWith { hash -> known[hash]?.let(Resolution::Identified) ?: if (outage) Resolution.TemporarilyUnavailable else Resolution.NotFound }
-        }, persistence, { _, _ -> emptyMap() }, knowledge, MaintenanceMode(maintenance))
+        }, persistence, { _, _ -> owned }, knowledge, MaintenanceMode(maintenance), meters)
 
     /** An outage is recorded as its own outcome and publishes nothing. */
     @Test fun outageIsRecordedAsTemporary() {
@@ -332,6 +338,37 @@ class PublicationIntegrationTest {
         persistence.record(server, scan, PublicationPolicy.TRUSTED_AUTO, "TEMPORARILY_UNAVAILABLE", null, "x", "system")
 
         assertEquals(1, retryAfter(service(FakeManifests(), maintenance = true), server, 600).size)
+    }
+
+    /** Every evaluation counts its outcome, how each file was resolved, and how long identification took. */
+    @Test fun publicationsAreCounted() {
+        val hashC = "c".repeat(128)
+        val hashD = "e".repeat(128)
+        val files = listOf(hashA, hashB, hashC, hashD).mapIndexed { index, hash -> ModEntry("$index.jar", hash, 1) }
+        val (_, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, *files.toTypedArray())
+        knowledge.identities[hashA] = artifact("p", hashA)
+        artifact("q", hashB)
+        known.remove(hashA)
+        owned[hashD] = UserCreatedMatch(1, null, null)
+
+        evaluate(service(FakeManifests()), scan)
+
+        assertEquals(1.0, meters.counter("modsync.publication.outcomes", "outcome", "REVIEW_REQUIRED").count())
+        listOf("verified", "identified", "not_found", "user_created").forEach {
+            assertEquals(1.0, meters.counter("modsync.publication.files", "result", it).count(), it)
+        }
+        assertEquals(1, meters.timer("modsync.publication.resolution").count())
+    }
+
+    /** Files Modrinth could not answer are counted apart. */
+    @Test fun unavailableFilesAreCounted() {
+        val (_, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashA, 1))
+        outage = true
+
+        evaluate(service(FakeManifests()), scan)
+
+        assertEquals(1.0, meters.counter("modsync.publication.files", "result", "unavailable").count())
+        assertEquals(1.0, meters.counter("modsync.publication.outcomes", "outcome", "TEMPORARILY_UNAVAILABLE").count())
     }
 
     /** MANUAL servers are never evaluated or recorded. */

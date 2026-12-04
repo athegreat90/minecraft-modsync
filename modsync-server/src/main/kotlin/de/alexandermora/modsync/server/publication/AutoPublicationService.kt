@@ -15,6 +15,8 @@ import de.alexandermora.modsync.server.knowledge.PublicModKnowledge
 import de.alexandermora.modsync.server.manifest.ManifestService
 import de.alexandermora.modsync.server.usercreated.UserCreatedLookup
 import io.github.oshai.kotlinlogging.KotlinLogging
+import io.micrometer.core.instrument.MeterRegistry
+import io.micrometer.core.instrument.Timer
 import jakarta.annotation.PreDestroy
 import org.springframework.http.HttpStatusCode
 import org.springframework.scheduling.annotation.Scheduled
@@ -180,6 +182,7 @@ class ManifestServiceGateway(private val manifests: ManifestService) : ManifestG
  * @property userCreated Registry of personally developed mods, consulted before any external identification.
  * @property knowledge Files Modrinth already verified.
  * @property maintenance Maintenance switch; nothing is retried while it is on.
+ * @property meters Counts outcomes and resolved files, and times identification.
  */
 @Service
 class AutoPublicationService(
@@ -189,7 +192,8 @@ class AutoPublicationService(
     private val persistence: PublicationPersistence,
     private val userCreated: UserCreatedLookup,
     private val knowledge: PublicModKnowledge,
-    private val maintenance: MaintenanceMode
+    private val maintenance: MaintenanceMode,
+    private val meters: MeterRegistry
 ) {
     private val logger = KotlinLogging.logger {}
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "auto-publication").apply { isDaemon = true } }
@@ -265,6 +269,7 @@ class AutoPublicationService(
          */
         fun outcome(name: String, detail: String, revision: Long? = null, shadow: String? = null): String {
             persistence.record(serverId, scanId, policy, name, revision, detail, SYSTEM_ACTOR, shadow)
+            meters.counter("modsync.publication.outcomes", "outcome", name).increment()
             logger.info { "Automatic publication of server $serverId (snapshot $scanId, policy $policy): $name${revision?.let { " r$it" }.orEmpty()} - $detail" }
             return name
         }
@@ -287,6 +292,7 @@ class AutoPublicationService(
         val own = userCreated.match(serverId, entries)
         if (own.isNotEmpty()) logger.info { "${own.size} scanned artifacts are user-created and skip external identification" }
         val external = entries.map { it.sha512 }.filterNot { it in own }
+        countFiles("user_created", own.size)
         val found = identify(external)
         val decision = decidePublication(policy, entries, approved, trusted, { found[it] ?: Resolution.NotFound }, published, own)
         if (decision is PublicationDecision.ReviewRequired) {
@@ -348,10 +354,26 @@ class AutoPublicationService(
 
     /** Answers verified hashes from the knowledge base and asks the resolver only for the others. */
     private fun identify(hashes: List<String>): Map<String, Resolution> {
+        val sample = Timer.start(meters)
         val verified: Map<String, Resolution> = knowledge.verified(hashes).mapValues { Resolution.Identified(it.value) }
         val unknown = hashes.filterNot { it in verified }
-        return if (unknown.isEmpty()) verified else verified + resolver.resolve(unknown)
+        val resolved = if (unknown.isEmpty()) emptyMap() else resolver.resolve(unknown)
+        sample.stop(meters.timer("modsync.publication.resolution"))
+        countFiles("verified", verified.size)
+        resolved.values.forEach {
+            val result =
+                when (it) {
+                    is Resolution.Identified -> "identified"
+                    Resolution.NotFound -> "not_found"
+                    Resolution.TemporarilyUnavailable -> "unavailable"
+                }
+            countFiles(result, 1)
+        }
+        return verified + resolved
     }
+
+    /** Counts scanned files by how they were resolved. */
+    private fun countFiles(result: String, files: Int) = meters.counter("modsync.publication.files", "result", result).increment(files.toDouble())
 
     /**
      * Formats an HTTP-status failure for the history.
