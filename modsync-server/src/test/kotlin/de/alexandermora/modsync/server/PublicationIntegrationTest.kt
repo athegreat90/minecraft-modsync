@@ -58,6 +58,8 @@ class PublicationIntegrationTest {
     private val hashB = "b".repeat(128)
     private val known = mutableMapOf<String, Artifact>()
     private var outage = false
+    private val knowledge = FakeKnowledge()
+    private val asked = mutableListOf<String>()
 
     /** Gateway recording publications and optionally failing preview. */
     private class FakeManifests(var latest: Manifest? = null, var previewFailure: ResponseStatusException? = null) : ManifestGateway {
@@ -105,6 +107,7 @@ class PublicationIntegrationTest {
                 AuditService(factory.getRepository(AuditEventRepository::class.java))
             )
         known.clear()
+        asked.clear()
         outage = false
         tx = TransactionTemplate(JpaTransactionManager(emf.`object`!!))
     }
@@ -155,7 +158,11 @@ class PublicationIntegrationTest {
     private fun evaluate(service: AutoPublicationService, scan: String): String? = tx.execute { service.evaluate(scan) }
 
     /** Creates the service under test with the supplied manifests. */
-    private fun service(manifests: FakeManifests) = AutoPublicationService(inventory, manifests, { hashes -> hashes.associateWith { hash -> known[hash]?.let(Resolution::Identified) ?: if (outage) Resolution.TemporarilyUnavailable else Resolution.NotFound } }, persistence, { _, _ -> emptyMap() })
+    private fun service(manifests: FakeManifests) =
+        AutoPublicationService(inventory, manifests, { hashes ->
+            asked.addAll(hashes)
+            hashes.associateWith { hash -> known[hash]?.let(Resolution::Identified) ?: if (outage) Resolution.TemporarilyUnavailable else Resolution.NotFound }
+        }, persistence, { _, _ -> emptyMap() }, knowledge)
 
     /** An outage is recorded as its own outcome and publishes nothing. */
     @Test fun outageIsRecordedAsTemporary() {
@@ -167,6 +174,90 @@ class PublicationIntegrationTest {
 
         assertTrue(manifests.published.isEmpty())
         assertEquals(AutoPublicationService.TEMPORARILY_UNAVAILABLE, persistence.history(server, 1).single().outcome)
+    }
+
+    /** A verified hash is not asked externally again, so an outage does not affect it. */
+    @Test fun verifiedHashIsNotAskedAgain() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashB, 1))
+        knowledge.identities[hashB] = artifact("p", hashB)
+        known.clear()
+        outage = true
+        val manifests = FakeManifests(Manifest(server, 1, "1.21.1", "neoforge", null, listOf(artifact("p", hashA, Classification.CLIENT_REQUIRED)), "t", "d"))
+
+        assertEquals("PUBLISHED", evaluate(service(manifests), scan))
+        assertTrue(asked.isEmpty())
+    }
+
+    /** With a partial hit only the other hash is asked, and both answers decide the publication. */
+    @Test fun onlyUnverifiedHashesAreAsked() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashA, 1), ModEntry("q.jar", hashB, 1))
+        knowledge.identities[hashA] = artifact("p", hashA)
+        artifact("q", hashB)
+        val trusted = listOf(artifact("p", "c".repeat(128), Classification.CLIENT_REQUIRED), artifact("q", "d".repeat(128), Classification.SERVER_ONLY))
+        known.keys.retainAll(setOf(hashB))
+        val manifests = FakeManifests(Manifest(server, 1, "1.21.1", "neoforge", null, trusted, "t", "d"))
+
+        assertEquals("PUBLISHED", evaluate(service(manifests), scan))
+        assertEquals(listOf(hashB), asked)
+        assertEquals(
+            listOf("p", "q"),
+            manifests.published
+                .single()
+                .artifacts
+                .map { it.projectId }
+        )
+    }
+
+    /** Shadow mode says what the knowledge base would inherit and changes nothing. */
+    @Test fun shadowInheritanceIsOnlyRecorded() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("one.jar", hashA, 1), ModEntry("two.jar", hashB, 1))
+        artifact("one", hashA)
+        artifact("two", hashB)
+        knowledge.projects["one"] = setOf(Classification.CLIENT_REQUIRED)
+        knowledge.projects["two"] = setOf(Classification.SERVER_ONLY, Classification.BOTH_REQUIRED)
+        val manifests = FakeManifests()
+
+        assertEquals("REVIEW_REQUIRED", evaluate(service(manifests), scan))
+
+        assertTrue(manifests.published.isEmpty())
+        assertTrue(inventory.overridesFor(server).isEmpty())
+        assertEquals(
+            "Needs review: one.jar, two.jar. Shadow: one.jar would inherit CLIENT_REQUIRED; two.jar conflicting BOTH_REQUIRED, SERVER_ONLY",
+            persistence.history(server, 1).single().detail
+        )
+    }
+
+    /** Shadow notes never take room from the review list, however long it is. */
+    @Test fun shadowNotesDoNotShortenTheReviewList() {
+        val files = (10 until 50).map { ModEntry("some-mod-$it-1.21.1-neoforge.jar", it.toString().repeat(64), 1) }
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, *files.toTypedArray())
+        files.forEach { artifact(it.fileName, it.sha512) }
+        knowledge.projects[files.last().fileName] = setOf(Classification.CLIENT_REQUIRED)
+
+        assertEquals("REVIEW_REQUIRED", evaluate(service(FakeManifests()), scan))
+
+        val list = ("Needs review: " + files.joinToString(", ") { it.fileName }).take(1000)
+        assertEquals("$list. Shadow: ${files.last().fileName} would inherit CLIENT_REQUIRED", persistence.history(server, 1).single().detail)
+    }
+
+    /** A failing shadow lookup costs only the note, never the review entry. */
+    @Test fun failedShadowLookupKeepsTheReview() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("one.jar", hashA, 1))
+        artifact("one", hashA)
+        knowledge.classificationsFailure = IllegalStateException("database gone")
+
+        assertEquals("REVIEW_REQUIRED", evaluate(service(FakeManifests()), scan))
+        assertEquals("Needs review: one.jar", persistence.history(server, 1).single().detail)
+    }
+
+    /** Inheritance is a TRUSTED_AUTO idea, so other policies record no shadow note. */
+    @Test fun noShadowOutsideTrustedAuto() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.REVIEW_UNKNOWN, ModEntry("one.jar", hashA, 1))
+        artifact("one", hashA)
+        knowledge.projects["one"] = setOf(Classification.CLIENT_REQUIRED)
+
+        assertEquals("REVIEW_REQUIRED", evaluate(service(FakeManifests()), scan))
+        assertEquals("Needs review: one.jar", persistence.history(server, 1).single().detail)
     }
 
     /** MANUAL servers are never evaluated or recorded. */

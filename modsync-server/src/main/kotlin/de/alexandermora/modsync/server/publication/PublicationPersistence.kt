@@ -54,10 +54,11 @@ class PublicationPersistence(private val db: JdbcTemplate) {
      * @param revision Published revision, if any.
      * @param detail Explanation, truncated to the column size.
      * @param actor Actor that triggered the attempt.
+     * @param shadow Shadow mode notes, stored whole beside the detail.
      */
-    fun record(serverId: String, scanId: String, policy: PublicationPolicy, outcome: String, revision: Long?, detail: String, actor: String) {
+    fun record(serverId: String, scanId: String, policy: PublicationPolicy, outcome: String, revision: Long?, detail: String, actor: String, shadow: String? = null) {
         db.update(
-            "INSERT INTO publication_history (server_id, scan_id, policy, outcome, revision, detail, actor, created_at) VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO publication_history (server_id, scan_id, policy, outcome, revision, detail, actor, created_at, shadow) VALUES (?,?,?,?,?,?,?,?,?)",
             serverId,
             scanId,
             policy.name,
@@ -65,7 +66,8 @@ class PublicationPersistence(private val db: JdbcTemplate) {
             revision,
             detail.take(1000),
             actor,
-            Timestamp.from(Instant.now())
+            Timestamp.from(Instant.now()),
+            shadow
         )
     }
 
@@ -74,11 +76,11 @@ class PublicationPersistence(private val db: JdbcTemplate) {
      *
      * @param serverId Server UUID.
      * @param limit Maximum number of records.
-     * @return Records in descending order.
+     * @return Records in descending order; shadow notes follow the detail.
      */
     fun history(serverId: String, limit: Int): List<PublicationRecord> =
         db.query(
-            "SELECT id, scan_id, policy, outcome, revision, detail, actor, created_at FROM publication_history WHERE server_id = ? ORDER BY id DESC LIMIT ?",
+            "SELECT id, scan_id, policy, outcome, revision, detail, actor, created_at, shadow FROM publication_history WHERE server_id = ? ORDER BY id DESC LIMIT ?",
             { rs, _ ->
                 PublicationRecord(
                     rs.getLong(1),
@@ -86,7 +88,7 @@ class PublicationPersistence(private val db: JdbcTemplate) {
                     PublicationPolicy.valueOf(rs.getString(3)),
                     rs.getString(4),
                     rs.getObject(5) as Long?,
-                    rs.getString(6),
+                    listOfNotNull(rs.getString(6), rs.getString(9)?.let { "Shadow: $it" }).joinToString(". "),
                     rs.getString(7),
                     rs.getTimestamp(8).toInstant().toString()
                 )

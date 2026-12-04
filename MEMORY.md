@@ -527,3 +527,14 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - The tests for this phase were written together with the code; no failing run was observed first.
 - PR #61 follow-up for review warnings R4-001/R3-001 and R4-003: `Modrinth.artifactResults` isolates a failed dependency lookup to its file, and an interrupt becomes `ModrinthUnavailable` with the flag kept. Both had a failing test first. Still open: no overall preview deadline (R4-002), preview 503/409 untested (R3-002).
 - Follow-up to the follow-up: per-file isolation had removed the early stop, so `artifactResults` now stops dependency requests after the first outage (cached and dependency-free files are still identified).
+
+## Session 2026-12-04: public mod knowledge base (plan phase 6, branch `feat/public-mod-knowledge`)
+
+- PR #61 merged as `fb8f2b2`; `validate` on `main` passed including Sonar.
+- V8 `public_mod_identity`, written inside `ManifestService.publish`. Verified hashes skip Modrinth in automatic publication and preview. Spring Data JPA, following the 2026-12-03 request for the registry.
+- Accepted limits: Modrinth metadata of a verified file (including dependencies) is not refreshed; a file delisted upstream stays verified; no backfill, so a server whose requirements do not change records nothing until it publishes.
+- Not stored: mod id aliases (nothing consumes them yet).
+- Local builds need Docker Desktop and stall in the Kotlin plugin statistics step (`~/.gradle/kotlin-profile`, about 78,000 files).
+- Shadow inheritance: evidence is every server's published classification for a project; one distinct value means `would inherit`, several mean `conflicting`. Enabling it is a later decision, after reading real history. Review of part 1 (`review-b54aa28bb63a96b7`) approved; accepted residual risk: no revocation for a delisted file.
+- Independent verifier blocker B1: inline shadow notes pushed file names out of the 1000-character history detail. Fixed with the `publication_history.shadow` column (added in V8, still unreleased). Advisories left open: `verified_at` is publication time; knowledge lookups load every server's rows with the metadata; a failing shadow lookup prevents the history row.
+- Review `review-c2717ea187270298` approved. Its warning on the failing shadow lookup is fixed: the review row is written without the note. The other two advisories above stay open.

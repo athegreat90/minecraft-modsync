@@ -3,12 +3,14 @@ package de.alexandermora.modsync.server.publication
 import de.alexandermora.modsync.domain.Artifact
 import de.alexandermora.modsync.domain.Classification
 import de.alexandermora.modsync.domain.Manifest
+import de.alexandermora.modsync.domain.ModEntry
 import de.alexandermora.modsync.domain.PublicationPolicy
 import de.alexandermora.modsync.modrinth.Modrinth
 import de.alexandermora.modsync.modrinth.ModrinthUnavailable
 import de.alexandermora.modsync.protocol.OverrideRequest
 import de.alexandermora.modsync.protocol.PublishRequest
 import de.alexandermora.modsync.server.inventory.InventoryService
+import de.alexandermora.modsync.server.knowledge.PublicModKnowledge
 import de.alexandermora.modsync.server.manifest.ManifestService
 import de.alexandermora.modsync.server.usercreated.UserCreatedLookup
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -179,7 +181,8 @@ class AutoPublicationService(
     private val manifests: ManifestGateway,
     private val resolver: ArtifactResolver,
     private val persistence: PublicationPersistence,
-    private val userCreated: UserCreatedLookup
+    private val userCreated: UserCreatedLookup,
+    private val knowledge: PublicModKnowledge
 ) {
     private val logger = KotlinLogging.logger {}
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "auto-publication").apply { isDaemon = true } }
@@ -225,8 +228,8 @@ class AutoPublicationService(
          * @param revision Published or unchanged revision, if any.
          * @return [name], so callers can return it directly.
          */
-        fun outcome(name: String, detail: String, revision: Long? = null): String {
-            persistence.record(serverId, scanId, policy, name, revision, detail, SYSTEM_ACTOR)
+        fun outcome(name: String, detail: String, revision: Long? = null, shadow: String? = null): String {
+            persistence.record(serverId, scanId, policy, name, revision, detail, SYSTEM_ACTOR, shadow)
             logger.info { "Automatic publication of server $serverId (snapshot $scanId, policy $policy): $name${revision?.let { " r$it" }.orEmpty()} - $detail" }
             return name
         }
@@ -249,14 +252,15 @@ class AutoPublicationService(
         val own = userCreated.match(serverId, entries)
         if (own.isNotEmpty()) logger.info { "${own.size} scanned artifacts are user-created and skip external identification" }
         val external = entries.map { it.sha512 }.filterNot { it in own }
-        val found = if (external.isEmpty()) emptyMap() else resolver.resolve(external)
+        val found = identify(external)
         val decision = decidePublication(policy, entries, approved, trusted, { found[it] ?: Resolution.NotFound }, published, own)
         if (decision is PublicationDecision.ReviewRequired) {
             decision.reasons.forEach { (file, reason) -> logger.warn { "Needs review: $file - $reason" } }
             return if (decision.temporary) {
                 outcome(TEMPORARILY_UNAVAILABLE, "Modrinth was unavailable for: " + decision.files.joinToString(", ") + ". Re-evaluate later.")
             } else {
-                outcome(REVIEW_REQUIRED, "Needs review: " + decision.files.joinToString(", "))
+                val shadow = shadowNotes(policy, entries, found, decision)
+                outcome(REVIEW_REQUIRED, "Needs review: " + decision.files.joinToString(", "), shadow = shadow)
             }
         }
         decision as PublicationDecision.Ready
@@ -276,6 +280,42 @@ class AutoPublicationService(
         } catch (error: IllegalArgumentException) {
             outcome(REVIEW_REQUIRED, "Invalid manifest candidate: ${error.message ?: error.javaClass.simpleName}")
         }
+    }
+
+    /**
+     * Shadow mode: what the knowledge base would inherit for identified files that lack a classification, or null when
+     * there is nothing to say. It is only reported; no decision, approval or manifest depends on it.
+     */
+    private fun shadowNotes(
+        policy: PublicationPolicy,
+        entries: List<ModEntry>,
+        found: Map<String, Resolution>,
+        decision: PublicationDecision.ReviewRequired
+    ): String? {
+        if (policy != PublicationPolicy.TRUSTED_AUTO) return null
+        val unclassified =
+            entries
+                .filter { decision.reasons[it.fileName] == NO_CLASSIFICATION }
+                .mapNotNull { entry -> (found[entry.sha512] as? Resolution.Identified)?.let { entry.fileName to it.artifact.projectId } }
+        val recorded =
+            runCatching { knowledge.classifications(unclassified.map { it.second }.toSet()) }
+                .onFailure { logger.warn(it) { "Shadow lookup failed; the review is recorded without notes" } }
+                .getOrDefault(emptyMap())
+        return unclassified
+            .mapNotNull { (file, project) ->
+                recorded[project]?.let { seen ->
+                    val verdict = if (seen.size == 1) "would inherit" else "conflicting"
+                    "$file $verdict ${seen.map { it.name }.sorted().joinToString(", ")}"
+                }
+            }.takeIf { it.isNotEmpty() }
+            ?.joinToString("; ")
+    }
+
+    /** Answers verified hashes from the knowledge base and asks the resolver only for the others. */
+    private fun identify(hashes: List<String>): Map<String, Resolution> {
+        val verified: Map<String, Resolution> = knowledge.verified(hashes).mapValues { Resolution.Identified(it.value) }
+        val unknown = hashes.filterNot { it in verified }
+        return if (unknown.isEmpty()) verified else verified + resolver.resolve(unknown)
     }
 
     /**
