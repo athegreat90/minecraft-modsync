@@ -43,7 +43,9 @@ import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -62,6 +64,7 @@ class PublicationIntegrationTest {
     private val hashB = "b".repeat(128)
     private val known = mutableMapOf<String, Artifact>()
     private var outage = false
+    private var duringLookup: () -> Unit = {}
     private val knowledge = FakeKnowledge()
     private val asked = mutableListOf<String>()
     private val owned = mutableMapOf<String, UserCreatedMatch>()
@@ -117,6 +120,7 @@ class PublicationIntegrationTest {
         owned.clear()
         meters.clear()
         outage = false
+        duringLookup = {}
         tx = TransactionTemplate(JpaTransactionManager(emf.`object`!!))
     }
 
@@ -169,6 +173,7 @@ class PublicationIntegrationTest {
     private fun service(manifests: FakeManifests, maintenance: Boolean = false) =
         AutoPublicationService(inventory, manifests, { hashes ->
             asked.addAll(hashes)
+            duringLookup()
             hashes.associateWith { hash -> known[hash]?.let(Resolution::Identified) ?: if (outage) Resolution.TemporarilyUnavailable else Resolution.NotFound }
         }, persistence, { _, _ -> owned }, knowledge, MaintenanceMode(maintenance), meters)
 
@@ -268,9 +273,9 @@ class PublicationIntegrationTest {
         assertEquals("Needs review: one.jar", persistence.history(server, 1).single().detail)
     }
 
-    /** Creates a TRUSTED_AUTO server with an accepted one-file snapshot and an empty history across all servers. */
-    private fun acceptedServer(): Pair<String, String> {
-        db.update("DELETE FROM publication_history")
+    /** Creates a TRUSTED_AUTO server with an accepted one-file snapshot, by default with an empty history across all servers. */
+    private fun acceptedServer(clearHistory: Boolean = true): Pair<String, String> {
+        if (clearHistory) db.update("DELETE FROM publication_history")
         val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashA, 1))
         db.update("UPDATE minecraft_servers SET snapshot_id = ? WHERE id = ?", scan, server)
         return server to scan
@@ -311,6 +316,86 @@ class PublicationIntegrationTest {
 
         assertEquals(listOf("TEMPORARILY_UNAVAILABLE"), retryAfter(service, server, 600))
         assertTrue(manifests.published.isEmpty())
+    }
+
+    /** A manifest with one approved downloadable artifact, as a manual publication would leave it. */
+    private fun publishedByHand(server: String, revision: Long) =
+        Manifest(server, revision, "1.21.1", "neoforge", null, listOf(artifact("p", hashB, Classification.CLIENT_REQUIRED)), Instant.now().toString(), "d")
+
+    /** A manual publication made while the failing attempt was still waiting is not replaced either. */
+    @Test fun publicationDuringTheFailingAttemptIsNotReplaced() {
+        val (server, scan) = acceptedServer()
+        val manifests = FakeManifests()
+        val service = service(manifests)
+        val manual = publishedByHand(server, 1)
+        outage = true
+        duringLookup = { manifests.latest = manual }
+        evaluate(service, scan)
+        duringLookup = {}
+        outage = false
+
+        assertEquals(listOf("TEMPORARILY_UNAVAILABLE"), retryAfter(service, server, 600))
+        assertTrue(manifests.published.isEmpty())
+    }
+
+    /** A manual publication made while the retry is resolving wins over the retry. */
+    @Test fun publicationDuringTheRetryIsNotReplaced() {
+        val (server, scan) = acceptedServer()
+        val manifests = FakeManifests(publishedByHand(server, 1))
+        val newer = publishedByHand(server, 2)
+        known.clear()
+        outage = true
+        val service = service(manifests)
+        evaluate(service, scan)
+        outage = false
+        artifact("p", hashA)
+        duringLookup = { manifests.latest = newer }
+
+        assertEquals(listOf("TEMPORARILY_UNAVAILABLE"), retryAfter(service, server, 6))
+        assertTrue(manifests.published.isEmpty())
+    }
+
+    /** A retry that leaves no history row still waits longer before the next one. */
+    @Test fun retryWithoutHistoryRowBacksOff() {
+        val (server, scan) = acceptedServer()
+        persistence.record(server, scan, PublicationPolicy.TRUSTED_AUTO, "TEMPORARILY_UNAVAILABLE", null, "x", "system")
+        duringLookup = { error("unexpected") }
+        val service = service(FakeManifests())
+
+        retryAfter(service, server, 6)
+        retryAfter(service, server, 7)
+        assertEquals(1, asked.size)
+        retryAfter(service, server, 17)
+        assertEquals(2, asked.size)
+    }
+
+    /** Once one server shows Modrinth is still down, the pass ends instead of holding the publication thread. */
+    @Test fun passStopsAtTheFirstServerStillUnavailable() {
+        val servers = listOf(acceptedServer(), acceptedServer(clearHistory = false))
+        servers.forEach { (server, scan) -> persistence.record(server, scan, PublicationPolicy.TRUSTED_AUTO, "TEMPORARILY_UNAVAILABLE", null, "x", "system") }
+        outage = true
+        val service = service(FakeManifests())
+
+        tx.execute { service.retryOutages(Instant.now().plus(Duration.ofMinutes(6))) }
+        assertEquals(1, asked.size)
+        tx.execute { service.retryOutages(Instant.now().plus(Duration.ofMinutes(6))) }
+        assertEquals(2, asked.size)
+    }
+
+    /** Only one retry pass is ever waiting for the publication thread. */
+    @Test fun onlyOneRetryPassIsQueued() {
+        val (_, scan) = acceptedServer()
+        val release = CountDownLatch(1)
+        duringLookup = { release.await() }
+        val service = service(FakeManifests(), maintenance = true)
+        outage = true
+        service.onSnapshotCommitted(scan)
+
+        assertTrue(service.scheduleOutageRetry())
+        assertFalse(service.scheduleOutageRetry())
+
+        release.countDown()
+        service.shutdown()
     }
 
     /** Each further outage doubles the delay. */
