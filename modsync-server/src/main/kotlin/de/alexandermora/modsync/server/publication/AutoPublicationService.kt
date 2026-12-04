@@ -297,7 +297,10 @@ class AutoPublicationService(
             entries
                 .filter { decision.reasons[it.fileName] == NO_CLASSIFICATION }
                 .mapNotNull { entry -> (found[entry.sha512] as? Resolution.Identified)?.let { entry.fileName to it.artifact.projectId } }
-        val recorded = knowledge.classifications(unclassified.map { it.second }.toSet())
+        val recorded =
+            runCatching { knowledge.classifications(unclassified.map { it.second }.toSet()) }
+                .onFailure { logger.warn(it) { "Shadow lookup failed; the review is recorded without notes" } }
+                .getOrDefault(emptyMap())
         return unclassified
             .mapNotNull { (file, project) ->
                 recorded[project]?.let { seen ->

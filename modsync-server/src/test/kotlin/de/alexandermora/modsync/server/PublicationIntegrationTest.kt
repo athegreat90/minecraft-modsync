@@ -240,6 +240,16 @@ class PublicationIntegrationTest {
         assertEquals("$list. Shadow: ${files.last().fileName} would inherit CLIENT_REQUIRED", persistence.history(server, 1).single().detail)
     }
 
+    /** A failing shadow lookup costs only the note, never the review entry. */
+    @Test fun failedShadowLookupKeepsTheReview() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("one.jar", hashA, 1))
+        artifact("one", hashA)
+        knowledge.classificationsFailure = IllegalStateException("database gone")
+
+        assertEquals("REVIEW_REQUIRED", evaluate(service(FakeManifests()), scan))
+        assertEquals("Needs review: one.jar", persistence.history(server, 1).single().detail)
+    }
+
     /** Inheritance is a TRUSTED_AUTO idea, so other policies record no shadow note. */
     @Test fun noShadowOutsideTrustedAuto() {
         val (server, scan) = serverWithSnapshot(PublicationPolicy.REVIEW_UNKNOWN, ModEntry("one.jar", hashA, 1))
