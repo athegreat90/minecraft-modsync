@@ -222,6 +222,7 @@ class AutoPublicationService(
     /**
      * Evaluates again every server whose newest attempt hit an outage and has waited long enough. The delay starts at
      * five minutes, doubles with each further outage and stops growing at an hour; the history keeps it across restarts.
+     * A server with a manifest published since the failure is left alone: a timer must not replace what someone published.
      *
      * @param now Time the delays are measured against.
      */
@@ -231,10 +232,14 @@ class AutoPublicationService(
             val attempts = persistence.history(serverId, ATTEMPTS_TO_LONGEST_RETRY).takeWhile { it.outcome == TEMPORARILY_UNAVAILABLE }
             val newest = attempts.firstOrNull() ?: return@forEach
             val delay = minOf(FIRST_RETRY.multipliedBy(1L shl (attempts.size - 1)), LONGEST_RETRY)
-            if (now.isBefore(Instant.parse(newest.createdAt).plus(delay))) return@forEach
-            logger.info { "Retrying automatic publication of server $serverId after ${attempts.size} unavailable attempts" }
-            runCatching { evaluate(inventory.acceptedSnapshot(serverId)) }
-                .onFailure { logger.warn(it) { "retry of server $serverId failed" } }
+            val failedAt = Instant.parse(newest.createdAt)
+            if (now.isBefore(failedAt.plus(delay))) return@forEach
+            runCatching {
+                // Publishing by hand writes no history row, so the manifest itself has to be asked.
+                if (manifests.latest(serverId)?.let { Instant.parse(it.createdAt).isAfter(failedAt) } == true) return@forEach
+                logger.info { "Retrying automatic publication of server $serverId after ${attempts.size} unavailable attempts" }
+                evaluate(inventory.acceptedSnapshot(serverId))
+            }.onFailure { logger.warn(it) { "retry of server $serverId failed" } }
         }
     }
 

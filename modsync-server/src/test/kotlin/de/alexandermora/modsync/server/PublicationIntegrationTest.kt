@@ -285,7 +285,7 @@ class PublicationIntegrationTest {
     /** An outage is retried on the accepted snapshot once its delay has passed, without a new scan. */
     @Test fun outageIsRetriedWhenDue() {
         val (server, scan) = acceptedServer()
-        val manifests = FakeManifests(Manifest(server, 1, "1.21.1", "neoforge", null, listOf(artifact("p", hashB, Classification.CLIENT_REQUIRED)), "t", "d"))
+        val manifests = FakeManifests(Manifest(server, 1, "1.21.1", "neoforge", null, listOf(artifact("p", hashB, Classification.CLIENT_REQUIRED)), "2026-01-01T00:00:00Z", "d"))
         known.clear()
         outage = true
         val service = service(manifests)
@@ -297,6 +297,20 @@ class PublicationIntegrationTest {
         artifact("p", hashA)
         assertEquals(listOf("PUBLISHED", "TEMPORARILY_UNAVAILABLE"), retryAfter(service, server, 6))
         assertEquals(listOf("PUBLISHED", "TEMPORARILY_UNAVAILABLE"), retryAfter(service, server, 600))
+    }
+
+    /** A manifest an administrator published after the outage is never replaced by a retry. */
+    @Test fun publicationSinceTheOutageIsNotReplaced() {
+        val (server, scan) = acceptedServer()
+        val manifests = FakeManifests()
+        outage = true
+        val service = service(manifests)
+        evaluate(service, scan)
+        outage = false
+        manifests.latest = Manifest(server, 1, "1.21.1", "neoforge", null, listOf(artifact("p", hashA, Classification.CLIENT_REQUIRED)), Instant.now().toString(), "d")
+
+        assertEquals(listOf("TEMPORARILY_UNAVAILABLE"), retryAfter(service, server, 600))
+        assertTrue(manifests.published.isEmpty())
     }
 
     /** Each further outage doubles the delay. */
