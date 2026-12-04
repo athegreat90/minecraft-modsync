@@ -13,3 +13,6 @@ CREATE TABLE public_mod_identity (
   INDEX public_mod_identity_project(project_id),
   FOREIGN KEY(server_id) REFERENCES minecraft_servers(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Shadow notes live apart from detail, so they never take room from the review list.
+ALTER TABLE publication_history ADD COLUMN shadow MEDIUMTEXT NULL;

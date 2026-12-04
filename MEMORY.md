@@ -536,3 +536,4 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - Not stored: mod id aliases (nothing consumes them yet).
 - Local builds need Docker Desktop and stall in the Kotlin plugin statistics step (`~/.gradle/kotlin-profile`, about 78,000 files).
 - Shadow inheritance: evidence is every server's published classification for a project; one distinct value means `would inherit`, several mean `conflicting`. Enabling it is a later decision, after reading real history. Review of part 1 (`review-b54aa28bb63a96b7`) approved; accepted residual risk: no revocation for a delisted file.
+- Independent verifier blocker B1: inline shadow notes pushed file names out of the 1000-character history detail. Fixed with the `publication_history.shadow` column (added in V8, still unreleased). Advisories left open: `verified_at` is publication time; knowledge lookups load every server's rows with the metadata; a failing shadow lookup prevents the history row.

@@ -228,8 +228,8 @@ class AutoPublicationService(
          * @param revision Published or unchanged revision, if any.
          * @return [name], so callers can return it directly.
          */
-        fun outcome(name: String, detail: String, revision: Long? = null): String {
-            persistence.record(serverId, scanId, policy, name, revision, detail, SYSTEM_ACTOR)
+        fun outcome(name: String, detail: String, revision: Long? = null, shadow: String? = null): String {
+            persistence.record(serverId, scanId, policy, name, revision, detail, SYSTEM_ACTOR, shadow)
             logger.info { "Automatic publication of server $serverId (snapshot $scanId, policy $policy): $name${revision?.let { " r$it" }.orEmpty()} - $detail" }
             return name
         }
@@ -260,7 +260,7 @@ class AutoPublicationService(
                 outcome(TEMPORARILY_UNAVAILABLE, "Modrinth was unavailable for: " + decision.files.joinToString(", ") + ". Re-evaluate later.")
             } else {
                 val shadow = shadowNotes(policy, entries, found, decision)
-                outcome(REVIEW_REQUIRED, "Needs review: " + decision.files.joinToString(", ") { file -> file + shadow[file].orEmpty() })
+                outcome(REVIEW_REQUIRED, "Needs review: " + decision.files.joinToString(", "), shadow = shadow)
             }
         }
         decision as PublicationDecision.Ready
@@ -283,16 +283,16 @@ class AutoPublicationService(
     }
 
     /**
-     * Shadow mode: what the knowledge base would inherit for identified files that lack a classification, by file name.
-     * It is only reported; no decision, approval or manifest depends on it.
+     * Shadow mode: what the knowledge base would inherit for identified files that lack a classification, or null when
+     * there is nothing to say. It is only reported; no decision, approval or manifest depends on it.
      */
     private fun shadowNotes(
         policy: PublicationPolicy,
         entries: List<ModEntry>,
         found: Map<String, Resolution>,
         decision: PublicationDecision.ReviewRequired
-    ): Map<String, String> {
-        if (policy != PublicationPolicy.TRUSTED_AUTO) return emptyMap()
+    ): String? {
+        if (policy != PublicationPolicy.TRUSTED_AUTO) return null
         val unclassified =
             entries
                 .filter { decision.reasons[it.fileName] == NO_CLASSIFICATION }
@@ -302,9 +302,10 @@ class AutoPublicationService(
             .mapNotNull { (file, project) ->
                 recorded[project]?.let { seen ->
                     val verdict = if (seen.size == 1) "would inherit" else "conflicting"
-                    file to " (shadow: $verdict ${seen.map { it.name }.sorted().joinToString(", ")})"
+                    "$file $verdict ${seen.map { it.name }.sorted().joinToString(", ")}"
                 }
-            }.toMap()
+            }.takeIf { it.isNotEmpty() }
+            ?.joinToString("; ")
     }
 
     /** Answers verified hashes from the knowledge base and asks the resolver only for the others. */

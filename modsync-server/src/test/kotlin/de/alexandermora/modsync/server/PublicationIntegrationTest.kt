@@ -222,9 +222,22 @@ class PublicationIntegrationTest {
         assertTrue(manifests.published.isEmpty())
         assertTrue(inventory.overridesFor(server).isEmpty())
         assertEquals(
-            "Needs review: one.jar (shadow: would inherit CLIENT_REQUIRED), two.jar (shadow: conflicting BOTH_REQUIRED, SERVER_ONLY)",
+            "Needs review: one.jar, two.jar. Shadow: one.jar would inherit CLIENT_REQUIRED; two.jar conflicting BOTH_REQUIRED, SERVER_ONLY",
             persistence.history(server, 1).single().detail
         )
+    }
+
+    /** Shadow notes never take room from the review list, however long it is. */
+    @Test fun shadowNotesDoNotShortenTheReviewList() {
+        val files = (10 until 50).map { ModEntry("some-mod-$it-1.21.1-neoforge.jar", it.toString().repeat(64), 1) }
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, *files.toTypedArray())
+        files.forEach { artifact(it.fileName, it.sha512) }
+        knowledge.projects[files.last().fileName] = setOf(Classification.CLIENT_REQUIRED)
+
+        assertEquals("REVIEW_REQUIRED", evaluate(service(FakeManifests()), scan))
+
+        val list = ("Needs review: " + files.joinToString(", ") { it.fileName }).take(1000)
+        assertEquals("$list. Shadow: ${files.last().fileName} would inherit CLIENT_REQUIRED", persistence.history(server, 1).single().detail)
     }
 
     /** Inheritance is a TRUSTED_AUTO idea, so other policies record no shadow note. */

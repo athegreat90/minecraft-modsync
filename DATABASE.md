@@ -26,7 +26,9 @@ Keep major-version upgrades separate from relocation. Roll back by stopping dest
 
 `public_mod_identity` keeps, per server and exact SHA-512, each Modrinth-verified artifact that server published: project id, version id, classification, provenance, publication time and the Modrinth metadata (JSON, without classification). Manual and user-created artifacts are never recorded. It is not backfilled from earlier manifests.
 
-The migration only adds this table. To roll back, back up the database, deploy the previous server image, then drop `public_mod_identity` and delete the version 8 row from `flyway_schema_history`; the knowledge is rebuilt by later publications, and manifests and approvals are unaffected.
+The same migration adds the nullable `publication_history.shadow` column, which holds shadow mode notes apart from `detail`.
+
+The migration only adds. To roll back, back up the database, deploy the previous server image, then drop `public_mod_identity` and the `shadow` column and delete the version 8 row from `flyway_schema_history`; the knowledge is rebuilt by later publications, and manifests and approvals are unaffected.
 
 ## User-created mods (V7)
 
