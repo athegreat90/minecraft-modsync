@@ -9,18 +9,26 @@ import de.alexandermora.modsync.modrinth.Modrinth
 import de.alexandermora.modsync.modrinth.ModrinthUnavailable
 import de.alexandermora.modsync.protocol.OverrideRequest
 import de.alexandermora.modsync.protocol.PublishRequest
+import de.alexandermora.modsync.server.common.MaintenanceMode
 import de.alexandermora.modsync.server.inventory.InventoryService
 import de.alexandermora.modsync.server.knowledge.PublicModKnowledge
 import de.alexandermora.modsync.server.manifest.ManifestService
 import de.alexandermora.modsync.server.usercreated.UserCreatedLookup
 import io.github.oshai.kotlinlogging.KotlinLogging
+import io.micrometer.core.instrument.MeterRegistry
+import io.micrometer.core.instrument.Timer
 import jakarta.annotation.PreDestroy
 import org.springframework.http.HttpStatusCode
+import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
 import org.springframework.web.server.ResponseStatusException
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val SYSTEM_ACTOR = "system:auto-publish"
 
@@ -174,6 +182,9 @@ class ManifestServiceGateway(private val manifests: ManifestService) : ManifestG
  * @property resolver Hash-based artifact identification.
  * @property persistence Publication policy and history storage.
  * @property userCreated Registry of personally developed mods, consulted before any external identification.
+ * @property knowledge Files Modrinth already verified.
+ * @property maintenance Maintenance switch; nothing is retried while it is on.
+ * @property meters Counts outcomes and resolved files, and times identification.
  */
 @Service
 class AutoPublicationService(
@@ -182,10 +193,19 @@ class AutoPublicationService(
     private val resolver: ArtifactResolver,
     private val persistence: PublicationPersistence,
     private val userCreated: UserCreatedLookup,
-    private val knowledge: PublicModKnowledge
+    private val knowledge: PublicModKnowledge,
+    private val maintenance: MaintenanceMode,
+    private val meters: MeterRegistry
 ) {
     private val logger = KotlinLogging.logger {}
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "auto-publication").apply { isDaemon = true } }
+    private val retryQueued = AtomicBoolean()
+
+    /** Retries that left no history row, by server; forgetting them on restart only means trying again sooner. */
+    private val quietRetries = ConcurrentHashMap<String, QuietRetry>()
+
+    /** How often and when a server was last retried without a new history row after [record]. */
+    private data class QuietRetry(val record: Long, val count: Int, val at: Instant)
 
     /**
      * Schedules evaluation of a committed snapshot without blocking the caller.
@@ -197,6 +217,60 @@ class AutoPublicationService(
             runCatching { evaluate(scanId) }
                 .onFailure { logger.warn(it) { "automatic publication failed unexpectedly" } }
         }
+    }
+
+    /**
+     * Queues a retry pass once a minute, on the publication thread so that it never races another publication. A pass
+     * that is still waiting or running is not queued twice, so a hanging Modrinth cannot pile passes up.
+     *
+     * @return True when a pass was queued.
+     */
+    @Scheduled(fixedDelay = 60000)
+    fun scheduleOutageRetry(): Boolean {
+        if (!retryQueued.compareAndSet(false, true)) return false
+        executor.execute {
+            runCatching { retryOutages(Instant.now()) }
+                .onFailure { logger.warn(it) { "retrying unavailable publications failed" } }
+            retryQueued.set(false)
+        }
+        return true
+    }
+
+    /**
+     * Evaluates again the servers whose newest attempt hit an outage and has waited long enough. The delay starts at
+     * five minutes, doubles with each further attempt and stops growing at an hour; the history keeps it across restarts.
+     * The pass ends at the first server that is still unavailable. A server with a manifest published since the failed
+     * attempt began is left alone: a timer must not replace what someone published.
+     *
+     * @param now Time the delays are measured against.
+     */
+    fun retryOutages(now: Instant) {
+        if (maintenance.active) return
+        for (serverId in persistence.serversWithNewest(TEMPORARILY_UNAVAILABLE)) {
+            val outcome =
+                runCatching { retryIfDue(serverId, now) }
+                    .onFailure { logger.warn(it) { "retry of server $serverId failed" } }
+                    .getOrNull()
+            if (outcome == TEMPORARILY_UNAVAILABLE) break
+        }
+    }
+
+    /** Retries one server when its delay has passed and nothing was published since; the outcome, or null without one. */
+    private fun retryIfDue(serverId: String, now: Instant): String? {
+        val attempts = persistence.history(serverId, ATTEMPTS_TO_LONGEST_RETRY).takeWhile { it.outcome == TEMPORARILY_UNAVAILABLE }
+        val newest = attempts.firstOrNull() ?: return null
+        val quiet = quietRetries[serverId]?.takeIf { it.record == newest.id }
+        val tried = attempts.size + (quiet?.count ?: 0)
+        val delay = minOf(FIRST_RETRY.multipliedBy(1L shl minOf(tried, ATTEMPTS_TO_LONGEST_RETRY) - 1), LONGEST_RETRY)
+        val last = quiet?.at ?: Instant.parse(newest.createdAt)
+        // An outage row carries the revision that was in place when the attempt began; publishing by hand writes no row.
+        val onTopOf = newest.revision ?: 0
+        val due = !now.isBefore(last.plus(delay)) && persistence.policy(serverId) != PublicationPolicy.MANUAL
+        if (!due || (manifests.latest(serverId)?.revision ?: 0) != onTopOf) return null
+        logger.info { "Retrying automatic publication of server $serverId after $tried unavailable attempts" }
+        val result = runCatching { evaluate(inventory.acceptedSnapshot(serverId), onTopOf) }
+        if (persistence.history(serverId, 1).first().id == newest.id) quietRetries[serverId] = QuietRetry(newest.id, (quiet?.count ?: 0) + 1, now)
+        return result.getOrThrow()
     }
 
     /**
@@ -215,25 +289,16 @@ class AutoPublicationService(
      * @param scanId Committed snapshot id.
      * @return The recorded outcome name, or null when the policy is MANUAL and nothing was recorded.
      */
-    fun evaluate(scanId: String): String? {
+    fun evaluate(scanId: String): String? = evaluate(scanId, null)
+
+    /** [evaluate]; a retry passes the revision it may publish on top of, and gives up once someone else published. */
+    private fun evaluate(scanId: String, retryOnTopOf: Long?): String? {
         val serverId = inventory.committedSnapshot(scanId).serverId
         val policy = persistence.policy(serverId) ?: return null
         if (policy == PublicationPolicy.MANUAL) return null
-
-        /**
-         * Records a publication outcome in the history.
-         *
-         * @param name Outcome name.
-         * @param detail Explanation stored with the record.
-         * @param revision Published or unchanged revision, if any.
-         * @return [name], so callers can return it directly.
-         */
-        fun outcome(name: String, detail: String, revision: Long? = null, shadow: String? = null): String {
-            persistence.record(serverId, scanId, policy, name, revision, detail, SYSTEM_ACTOR, shadow)
-            logger.info { "Automatic publication of server $serverId (snapshot $scanId, policy $policy): $name${revision?.let { " r$it" }.orEmpty()} - $detail" }
-            return name
-        }
+        val attempt = Attempt(serverId, scanId, policy)
         val latest = manifests.latest(serverId)
+        if (retryOnTopOf != null && (latest?.revision ?: 0) != retryOnTopOf) return null
         val entries = inventory.entries(scanId)
         logger.info { "Evaluating snapshot $scanId of server $serverId under $policy: ${entries.size} scanned artifacts, latest manifest ${latest?.let { "r${it.revision}" } ?: "none"}" }
         val approved = inventory.overridesFor(serverId).mapValues { Classification.valueOf(it.value.classification) }
@@ -252,34 +317,80 @@ class AutoPublicationService(
         val own = userCreated.match(serverId, entries)
         if (own.isNotEmpty()) logger.info { "${own.size} scanned artifacts are user-created and skip external identification" }
         val external = entries.map { it.sha512 }.filterNot { it in own }
+        countFiles("user_created", own.size)
         val found = identify(external)
         val decision = decidePublication(policy, entries, approved, trusted, { found[it] ?: Resolution.NotFound }, published, own)
-        if (decision is PublicationDecision.ReviewRequired) {
-            decision.reasons.forEach { (file, reason) -> logger.warn { "Needs review: $file - $reason" } }
-            return if (decision.temporary) {
-                outcome(TEMPORARILY_UNAVAILABLE, "Modrinth was unavailable for: " + decision.files.joinToString(", ") + ". Re-evaluate later.")
-            } else {
-                val shadow = shadowNotes(policy, entries, found, decision)
-                outcome(REVIEW_REQUIRED, "Needs review: " + decision.files.joinToString(", "), shadow = shadow)
-            }
+        return when (decision) {
+            is PublicationDecision.ReviewRequired -> recordReview(attempt, entries, found, decision, latest)
+            is PublicationDecision.Ready -> publishReady(attempt, decision, latest, retryOnTopOf)
         }
-        decision as PublicationDecision.Ready
+    }
+
+    /** Records why a snapshot was not published; an outage keeps the revision in place so that a retry can tell. */
+    private fun recordReview(
+        attempt: Attempt,
+        entries: List<ModEntry>,
+        found: Map<String, Resolution>,
+        decision: PublicationDecision.ReviewRequired,
+        latest: Manifest?
+    ): String {
+        decision.reasons.forEach { (file, reason) -> logger.warn { "Needs review: $file - $reason" } }
+        val files = decision.files.joinToString(", ")
+        if (decision.temporary) return record(attempt, TEMPORARILY_UNAVAILABLE, "Modrinth was unavailable for: $files. It is retried automatically.", latest?.revision)
+        return record(attempt, REVIEW_REQUIRED, "Needs review: $files", shadow = shadowNotes(attempt.policy, entries, found, decision))
+    }
+
+    /** Records the approvals, previews and publishes; null when a retry finds that someone else published meanwhile. */
+    private fun publishReady(
+        attempt: Attempt,
+        decision: PublicationDecision.Ready,
+        latest: Manifest?,
+        retryOnTopOf: Long?
+    ): String? {
         val carried = decision.approvals.count { it.reason.contains("carried over") }
         logger.info { "Decision ready: ${decision.artifacts.size} artifacts, ${decision.approvals.size} new approvals ($carried carried over from the latest manifest)" }
         return try {
-            decision.approvals.forEach { inventory.classify(SYSTEM_ACTOR, serverId, OverrideRequest(it.sha512, it.classification, it.reason)) }
-            val candidate = manifests.preview(serverId, PublishRequest(scanId, decision.artifacts))
+            decision.approvals.forEach { inventory.classify(SYSTEM_ACTOR, attempt.serverId, OverrideRequest(it.sha512, it.classification, it.reason)) }
+            val candidate = manifests.preview(attempt.serverId, PublishRequest(attempt.scanId, decision.artifacts))
+            // Publishing is refused if the revision moves after the preview; this covers the lookups before it.
+            if (retryOnTopOf != null && candidate.revision != retryOnTopOf + 1) return null
             if (latest != null && effectiveClientRequirements(candidate) == effectiveClientRequirements(latest)) {
-                outcome(SKIPPED_NO_CHANGE, "Effective client requirements unchanged at revision ${latest.revision}", latest.revision)
+                record(attempt, SKIPPED_NO_CHANGE, "Effective client requirements unchanged at revision ${latest.revision}", latest.revision)
             } else {
-                val published = manifests.publish(SYSTEM_ACTOR, candidate, scanId)
-                outcome(PUBLISHED, "Published automatically", published.revision)
+                val published = manifests.publish(SYSTEM_ACTOR, candidate, attempt.scanId)
+                record(attempt, PUBLISHED, "Published automatically", published.revision)
             }
         } catch (error: ResponseStatusException) {
-            outcome(if (error.statusCode.is4xxClientError) REVIEW_REQUIRED else FAILED, reasonOf(error.statusCode, error.reason))
+            record(attempt, if (error.statusCode.is4xxClientError) REVIEW_REQUIRED else FAILED, reasonOf(error.statusCode, error.reason))
         } catch (error: IllegalArgumentException) {
-            outcome(REVIEW_REQUIRED, "Invalid manifest candidate: ${error.message ?: error.javaClass.simpleName}")
+            record(attempt, REVIEW_REQUIRED, "Invalid manifest candidate: ${error.message ?: error.javaClass.simpleName}")
         }
+    }
+
+    /** The server and snapshot one evaluation works on. */
+    private data class Attempt(val serverId: String, val scanId: String, val policy: PublicationPolicy)
+
+    /**
+     * Records a publication outcome in the history.
+     *
+     * @param attempt Evaluation the outcome belongs to.
+     * @param name Outcome name.
+     * @param detail Explanation stored with the record.
+     * @param revision Published, unchanged or still current revision, if any.
+     * @param shadow Shadow mode notes, if any.
+     * @return [name], so callers can return it directly.
+     */
+    private fun record(
+        attempt: Attempt,
+        name: String,
+        detail: String,
+        revision: Long? = null,
+        shadow: String? = null
+    ): String {
+        persistence.record(attempt.serverId, attempt.scanId, attempt.policy, name, revision, detail, SYSTEM_ACTOR, shadow)
+        meters.counter("modsync.publication.outcomes", "outcome", name).increment()
+        logger.info { "Automatic publication of server ${attempt.serverId} (snapshot ${attempt.scanId}, policy ${attempt.policy}): $name${revision?.let { " r$it" }.orEmpty()} - $detail" }
+        return name
     }
 
     /**
@@ -313,10 +424,26 @@ class AutoPublicationService(
 
     /** Answers verified hashes from the knowledge base and asks the resolver only for the others. */
     private fun identify(hashes: List<String>): Map<String, Resolution> {
+        val sample = Timer.start(meters)
         val verified: Map<String, Resolution> = knowledge.verified(hashes).mapValues { Resolution.Identified(it.value) }
         val unknown = hashes.filterNot { it in verified }
-        return if (unknown.isEmpty()) verified else verified + resolver.resolve(unknown)
+        val resolved = if (unknown.isEmpty()) emptyMap() else resolver.resolve(unknown)
+        sample.stop(meters.timer("modsync.publication.resolution"))
+        countFiles("verified", verified.size)
+        resolved.values.forEach {
+            val result =
+                when (it) {
+                    is Resolution.Identified -> "identified"
+                    Resolution.NotFound -> "not_found"
+                    Resolution.TemporarilyUnavailable -> "unavailable"
+                }
+            countFiles(result, 1)
+        }
+        return verified + resolved
     }
+
+    /** Counts scanned files by how they were resolved. */
+    private fun countFiles(result: String, files: Int) = meters.counter("modsync.publication.files", "result", result).increment(files.toDouble())
 
     /**
      * Formats an HTTP-status failure for the history.
@@ -334,5 +461,11 @@ class AutoPublicationService(
         const val REVIEW_REQUIRED = "REVIEW_REQUIRED"
         const val TEMPORARILY_UNAVAILABLE = "TEMPORARILY_UNAVAILABLE"
         const val FAILED = "FAILED"
+
+        private val FIRST_RETRY = Duration.ofMinutes(5)
+        private val LONGEST_RETRY = Duration.ofHours(1)
+
+        /** Attempts after which the doubled delay has reached [LONGEST_RETRY]; older ones change nothing. */
+        private const val ATTEMPTS_TO_LONGEST_RETRY = 5
     }
 }

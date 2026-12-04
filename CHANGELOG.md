@@ -8,6 +8,8 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ### Added
 
+- Metrics on the Prometheus endpoint for publication outcomes, files by resolution result, identification time, registered user-created mods, and Modrinth requests, failures and cache use (see `docs/deployment/grafana.md`).
+- A publication that stopped at `TEMPORARILY_UNAVAILABLE` is retried automatically on the same snapshot, after 5 minutes and then twice as long each time, up to once an hour. Nothing is retried during maintenance. A retry never replaces a manifest published since the failed attempt began, a retry that records nothing also waits longer each time, and only one retry pass is queued, ending at the first server that is still unavailable.
 - Public mod knowledge base (migration V8): every publication remembers the exact files Modrinth verified and the classification they were published with. A verified file is not asked of Modrinth again, in automatic publication or manifest preview, so it also resolves during an outage. It starts empty and fills from the next publication.
 - Shadow mode for classification inheritance: under `TRUSTED_AUTO` the publication history says what a file that lacks a classification would inherit from the knowledge base, or that the recorded classifications conflict. Nothing is applied, and a failed lookup only leaves the note out.
 

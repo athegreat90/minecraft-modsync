@@ -72,6 +72,20 @@ class PublicationPersistence(private val db: JdbcTemplate) {
     }
 
     /**
+     * Lists the servers whose newest publication attempt ended with an outcome.
+     *
+     * @param outcome Outcome name.
+     * @return Server UUIDs.
+     */
+    fun serversWithNewest(outcome: String): List<String> =
+        db
+            .queryForList(
+                "SELECT h.server_id FROM publication_history h JOIN (SELECT MAX(id) AS id FROM publication_history GROUP BY server_id) n ON n.id = h.id WHERE h.outcome = ?",
+                String::class.java,
+                outcome
+            ).filterNotNull()
+
+    /**
      * Lists recent publication attempts, newest first.
      *
      * @param serverId Server UUID.
