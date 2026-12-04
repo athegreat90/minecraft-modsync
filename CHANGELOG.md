@@ -9,6 +9,7 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 ### Added
 
 - Public mod knowledge base (migration V8): every publication remembers the exact files Modrinth verified and the classification they were published with. A verified file is not asked of Modrinth again, in automatic publication or manifest preview, so it also resolves during an outage. It starts empty and fills from the next publication.
+- Shadow mode for classification inheritance: under `TRUSTED_AUTO` the publication history says what a file that lacks a classification would inherit from the knowledge base, or that the recorded classifications conflict. Nothing is applied.
 
 ### Fixed
 

@@ -188,6 +188,55 @@ class PublicationIntegrationTest {
         assertTrue(asked.isEmpty())
     }
 
+    /** With a partial hit only the other hash is asked, and both answers decide the publication. */
+    @Test fun onlyUnverifiedHashesAreAsked() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashA, 1), ModEntry("q.jar", hashB, 1))
+        knowledge.identities[hashA] = artifact("p", hashA)
+        artifact("q", hashB)
+        val trusted = listOf(artifact("p", "c".repeat(128), Classification.CLIENT_REQUIRED), artifact("q", "d".repeat(128), Classification.SERVER_ONLY))
+        known.keys.retainAll(setOf(hashB))
+        val manifests = FakeManifests(Manifest(server, 1, "1.21.1", "neoforge", null, trusted, "t", "d"))
+
+        assertEquals("PUBLISHED", evaluate(service(manifests), scan))
+        assertEquals(listOf(hashB), asked)
+        assertEquals(
+            listOf("p", "q"),
+            manifests.published
+                .single()
+                .artifacts
+                .map { it.projectId }
+        )
+    }
+
+    /** Shadow mode says what the knowledge base would inherit and changes nothing. */
+    @Test fun shadowInheritanceIsOnlyRecorded() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("one.jar", hashA, 1), ModEntry("two.jar", hashB, 1))
+        artifact("one", hashA)
+        artifact("two", hashB)
+        knowledge.projects["one"] = setOf(Classification.CLIENT_REQUIRED)
+        knowledge.projects["two"] = setOf(Classification.SERVER_ONLY, Classification.BOTH_REQUIRED)
+        val manifests = FakeManifests()
+
+        assertEquals("REVIEW_REQUIRED", evaluate(service(manifests), scan))
+
+        assertTrue(manifests.published.isEmpty())
+        assertTrue(inventory.overridesFor(server).isEmpty())
+        assertEquals(
+            "Needs review: one.jar (shadow: would inherit CLIENT_REQUIRED), two.jar (shadow: conflicting BOTH_REQUIRED, SERVER_ONLY)",
+            persistence.history(server, 1).single().detail
+        )
+    }
+
+    /** Inheritance is a TRUSTED_AUTO idea, so other policies record no shadow note. */
+    @Test fun noShadowOutsideTrustedAuto() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.REVIEW_UNKNOWN, ModEntry("one.jar", hashA, 1))
+        artifact("one", hashA)
+        knowledge.projects["one"] = setOf(Classification.CLIENT_REQUIRED)
+
+        assertEquals("REVIEW_REQUIRED", evaluate(service(FakeManifests()), scan))
+        assertEquals("Needs review: one.jar", persistence.history(server, 1).single().detail)
+    }
+
     /** MANUAL servers are never evaluated or recorded. */
     @Test fun manualPolicyDoesNothing() {
         val (server, scan) = serverWithSnapshot(PublicationPolicy.MANUAL, ModEntry("p.jar", hashA, 1))

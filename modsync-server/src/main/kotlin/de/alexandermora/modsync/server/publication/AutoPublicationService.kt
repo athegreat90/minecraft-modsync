@@ -3,6 +3,7 @@ package de.alexandermora.modsync.server.publication
 import de.alexandermora.modsync.domain.Artifact
 import de.alexandermora.modsync.domain.Classification
 import de.alexandermora.modsync.domain.Manifest
+import de.alexandermora.modsync.domain.ModEntry
 import de.alexandermora.modsync.domain.PublicationPolicy
 import de.alexandermora.modsync.modrinth.Modrinth
 import de.alexandermora.modsync.modrinth.ModrinthUnavailable
@@ -258,7 +259,8 @@ class AutoPublicationService(
             return if (decision.temporary) {
                 outcome(TEMPORARILY_UNAVAILABLE, "Modrinth was unavailable for: " + decision.files.joinToString(", ") + ". Re-evaluate later.")
             } else {
-                outcome(REVIEW_REQUIRED, "Needs review: " + decision.files.joinToString(", "))
+                val shadow = shadowNotes(policy, entries, found, decision)
+                outcome(REVIEW_REQUIRED, "Needs review: " + decision.files.joinToString(", ") { file -> file + shadow[file].orEmpty() })
             }
         }
         decision as PublicationDecision.Ready
@@ -278,6 +280,31 @@ class AutoPublicationService(
         } catch (error: IllegalArgumentException) {
             outcome(REVIEW_REQUIRED, "Invalid manifest candidate: ${error.message ?: error.javaClass.simpleName}")
         }
+    }
+
+    /**
+     * Shadow mode: what the knowledge base would inherit for identified files that lack a classification, by file name.
+     * It is only reported; no decision, approval or manifest depends on it.
+     */
+    private fun shadowNotes(
+        policy: PublicationPolicy,
+        entries: List<ModEntry>,
+        found: Map<String, Resolution>,
+        decision: PublicationDecision.ReviewRequired
+    ): Map<String, String> {
+        if (policy != PublicationPolicy.TRUSTED_AUTO) return emptyMap()
+        val unclassified =
+            entries
+                .filter { decision.reasons[it.fileName] == NO_CLASSIFICATION }
+                .mapNotNull { entry -> (found[entry.sha512] as? Resolution.Identified)?.let { entry.fileName to it.artifact.projectId } }
+        val recorded = knowledge.classifications(unclassified.map { it.second }.toSet())
+        return unclassified
+            .mapNotNull { (file, project) ->
+                recorded[project]?.let { seen ->
+                    val verdict = if (seen.size == 1) "would inherit" else "conflicting"
+                    file to " (shadow: $verdict ${seen.map { it.name }.sorted().joinToString(", ")})"
+                }
+            }.toMap()
     }
 
     /** Answers verified hashes from the knowledge base and asks the resolver only for the others. */

@@ -41,7 +41,7 @@ private const val USER_CREATED_UNCLASSIFIED = "User-created: classification requ
 private const val USER_CREATED_INCOMPATIBLE = "User-created: the declared Minecraft range does not include this server's version"
 private const val UNAVAILABLE = "Modrinth is temporarily unavailable; nothing was concluded about this file"
 private const val NOT_IDENTIFIED = "Modrinth cannot identify this file and the latest manifest does not list its exact hash"
-private const val NO_CLASSIFICATION = "No approved classification, and no trusted project to inherit one from"
+internal const val NO_CLASSIFICATION = "No approved classification, and no trusted project to inherit one from"
 
 private val CLIENT_RELEVANT = setOf(Classification.CLIENT_REQUIRED, Classification.BOTH_REQUIRED, Classification.CLIENT_OPTIONAL)
 

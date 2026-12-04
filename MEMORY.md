@@ -535,3 +535,4 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - Accepted limits: Modrinth metadata of a verified file (including dependencies) is not refreshed; a file delisted upstream stays verified; no backfill, so a server whose requirements do not change records nothing until it publishes.
 - Not stored: mod id aliases (nothing consumes them yet).
 - Local builds need Docker Desktop and stall in the Kotlin plugin statistics step (`~/.gradle/kotlin-profile`, about 78,000 files).
+- Shadow inheritance: evidence is every server's published classification for a project; one distinct value means `would inherit`, several mean `conflicting`. Enabling it is a later decision, after reading real history. Review of part 1 (`review-b54aa28bb63a96b7`) approved; accepted residual risk: no revocation for a delisted file.
