@@ -10,6 +10,7 @@ import de.alexandermora.modsync.protocol.SnapshotBatch
 import de.alexandermora.modsync.protocol.wire
 import de.alexandermora.modsync.server.common.AuditEventRepository
 import de.alexandermora.modsync.server.common.AuditService
+import de.alexandermora.modsync.server.common.MaintenanceMode
 import de.alexandermora.modsync.server.inventory.ClassificationOverrideRepository
 import de.alexandermora.modsync.server.inventory.InventoryEntryRepository
 import de.alexandermora.modsync.server.inventory.InventoryService
@@ -37,6 +38,7 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.mariadb.MariaDBContainer
 import java.sql.Timestamp
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
@@ -158,11 +160,11 @@ class PublicationIntegrationTest {
     private fun evaluate(service: AutoPublicationService, scan: String): String? = tx.execute { service.evaluate(scan) }
 
     /** Creates the service under test with the supplied manifests. */
-    private fun service(manifests: FakeManifests) =
+    private fun service(manifests: FakeManifests, maintenance: Boolean = false) =
         AutoPublicationService(inventory, manifests, { hashes ->
             asked.addAll(hashes)
             hashes.associateWith { hash -> known[hash]?.let(Resolution::Identified) ?: if (outage) Resolution.TemporarilyUnavailable else Resolution.NotFound }
-        }, persistence, { _, _ -> emptyMap() }, knowledge)
+        }, persistence, { _, _ -> emptyMap() }, knowledge, MaintenanceMode(maintenance))
 
     /** An outage is recorded as its own outcome and publishes nothing. */
     @Test fun outageIsRecordedAsTemporary() {
@@ -258,6 +260,78 @@ class PublicationIntegrationTest {
 
         assertEquals("REVIEW_REQUIRED", evaluate(service(FakeManifests()), scan))
         assertEquals("Needs review: one.jar", persistence.history(server, 1).single().detail)
+    }
+
+    /** Creates a TRUSTED_AUTO server with an accepted one-file snapshot and an empty history across all servers. */
+    private fun acceptedServer(): Pair<String, String> {
+        db.update("DELETE FROM publication_history")
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashA, 1))
+        db.update("UPDATE minecraft_servers SET snapshot_id = ? WHERE id = ?", scan, server)
+        return server to scan
+    }
+
+    /** Runs the retry pass as if [minutes] had passed, and returns the server's outcomes, newest first. */
+    private fun retryAfter(service: AutoPublicationService, server: String, minutes: Long): List<String> {
+        tx.execute { service.retryOutages(Instant.now().plus(Duration.ofMinutes(minutes))) }
+        return persistence.history(server, 20).map { it.outcome }
+    }
+
+    /** An outage is retried on the accepted snapshot once its delay has passed, without a new scan. */
+    @Test fun outageIsRetriedWhenDue() {
+        val (server, scan) = acceptedServer()
+        val manifests = FakeManifests(Manifest(server, 1, "1.21.1", "neoforge", null, listOf(artifact("p", hashB, Classification.CLIENT_REQUIRED)), "t", "d"))
+        known.clear()
+        outage = true
+        val service = service(manifests)
+        evaluate(service, scan)
+
+        assertEquals(listOf("TEMPORARILY_UNAVAILABLE"), retryAfter(service, server, 4))
+
+        outage = false
+        artifact("p", hashA)
+        assertEquals(listOf("PUBLISHED", "TEMPORARILY_UNAVAILABLE"), retryAfter(service, server, 6))
+        assertEquals(listOf("PUBLISHED", "TEMPORARILY_UNAVAILABLE"), retryAfter(service, server, 600))
+    }
+
+    /** Each further outage doubles the delay. */
+    @Test fun repeatedOutagesBackOff() {
+        val (server, scan) = acceptedServer()
+        outage = true
+        val service = service(FakeManifests())
+        evaluate(service, scan)
+
+        assertEquals(2, retryAfter(service, server, 6).size)
+        assertEquals(2, retryAfter(service, server, 9).size)
+        assertEquals(3, retryAfter(service, server, 11).size)
+    }
+
+    /** The delay never grows past an hour, and there is no giving up. */
+    @Test fun retryDelayIsCappedAtAnHour() {
+        val (server, scan) = acceptedServer()
+        outage = true
+        repeat(8) { persistence.record(server, scan, PublicationPolicy.TRUSTED_AUTO, "TEMPORARILY_UNAVAILABLE", null, "x", "system") }
+        val service = service(FakeManifests())
+
+        assertEquals(8, retryAfter(service, server, 59).size)
+        assertEquals(9, retryAfter(service, server, 61).size)
+    }
+
+    /** Only a server whose newest attempt hit an outage is retried. */
+    @Test fun otherOutcomesAreNotRetried() {
+        val (server, scan) = acceptedServer()
+        persistence.record(server, scan, PublicationPolicy.TRUSTED_AUTO, "TEMPORARILY_UNAVAILABLE", null, "x", "system")
+        persistence.record(server, scan, PublicationPolicy.TRUSTED_AUTO, "REVIEW_REQUIRED", null, "y", "system")
+
+        assertEquals(2, retryAfter(service(FakeManifests()), server, 600).size)
+        assertTrue(asked.isEmpty())
+    }
+
+    /** Maintenance mode rejects state changes, so nothing is retried. */
+    @Test fun nothingIsRetriedDuringMaintenance() {
+        val (server, scan) = acceptedServer()
+        persistence.record(server, scan, PublicationPolicy.TRUSTED_AUTO, "TEMPORARILY_UNAVAILABLE", null, "x", "system")
+
+        assertEquals(1, retryAfter(service(FakeManifests(), maintenance = true), server, 600).size)
     }
 
     /** MANUAL servers are never evaluated or recorded. */

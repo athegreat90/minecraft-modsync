@@ -9,6 +9,7 @@ import de.alexandermora.modsync.modrinth.Modrinth
 import de.alexandermora.modsync.modrinth.ModrinthUnavailable
 import de.alexandermora.modsync.protocol.OverrideRequest
 import de.alexandermora.modsync.protocol.PublishRequest
+import de.alexandermora.modsync.server.common.MaintenanceMode
 import de.alexandermora.modsync.server.inventory.InventoryService
 import de.alexandermora.modsync.server.knowledge.PublicModKnowledge
 import de.alexandermora.modsync.server.manifest.ManifestService
@@ -16,9 +17,12 @@ import de.alexandermora.modsync.server.usercreated.UserCreatedLookup
 import io.github.oshai.kotlinlogging.KotlinLogging
 import jakarta.annotation.PreDestroy
 import org.springframework.http.HttpStatusCode
+import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
 import org.springframework.web.server.ResponseStatusException
+import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -174,6 +178,8 @@ class ManifestServiceGateway(private val manifests: ManifestService) : ManifestG
  * @property resolver Hash-based artifact identification.
  * @property persistence Publication policy and history storage.
  * @property userCreated Registry of personally developed mods, consulted before any external identification.
+ * @property knowledge Files Modrinth already verified.
+ * @property maintenance Maintenance switch; nothing is retried while it is on.
  */
 @Service
 class AutoPublicationService(
@@ -182,7 +188,8 @@ class AutoPublicationService(
     private val resolver: ArtifactResolver,
     private val persistence: PublicationPersistence,
     private val userCreated: UserCreatedLookup,
-    private val knowledge: PublicModKnowledge
+    private val knowledge: PublicModKnowledge,
+    private val maintenance: MaintenanceMode
 ) {
     private val logger = KotlinLogging.logger {}
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "auto-publication").apply { isDaemon = true } }
@@ -196,6 +203,34 @@ class AutoPublicationService(
         executor.execute {
             runCatching { evaluate(scanId) }
                 .onFailure { logger.warn(it) { "automatic publication failed unexpectedly" } }
+        }
+    }
+
+    /** Queues a retry pass once a minute, on the publication thread so that it never races another publication. */
+    @Scheduled(fixedDelay = 60000)
+    fun scheduleOutageRetry() {
+        executor.execute {
+            runCatching { retryOutages(Instant.now()) }
+                .onFailure { logger.warn(it) { "retrying unavailable publications failed" } }
+        }
+    }
+
+    /**
+     * Evaluates again every server whose newest attempt hit an outage and has waited long enough. The delay starts at
+     * five minutes, doubles with each further outage and stops growing at an hour; the history keeps it across restarts.
+     *
+     * @param now Time the delays are measured against.
+     */
+    fun retryOutages(now: Instant) {
+        if (maintenance.active) return
+        persistence.serversWithNewest(TEMPORARILY_UNAVAILABLE).forEach { serverId ->
+            val attempts = persistence.history(serverId, ATTEMPTS_TO_LONGEST_RETRY).takeWhile { it.outcome == TEMPORARILY_UNAVAILABLE }
+            val newest = attempts.firstOrNull() ?: return@forEach
+            val delay = minOf(FIRST_RETRY.multipliedBy(1L shl (attempts.size - 1)), LONGEST_RETRY)
+            if (now.isBefore(Instant.parse(newest.createdAt).plus(delay))) return@forEach
+            logger.info { "Retrying automatic publication of server $serverId after ${attempts.size} unavailable attempts" }
+            runCatching { evaluate(inventory.acceptedSnapshot(serverId)) }
+                .onFailure { logger.warn(it) { "retry of server $serverId failed" } }
         }
     }
 
@@ -257,7 +292,7 @@ class AutoPublicationService(
         if (decision is PublicationDecision.ReviewRequired) {
             decision.reasons.forEach { (file, reason) -> logger.warn { "Needs review: $file - $reason" } }
             return if (decision.temporary) {
-                outcome(TEMPORARILY_UNAVAILABLE, "Modrinth was unavailable for: " + decision.files.joinToString(", ") + ". Re-evaluate later.")
+                outcome(TEMPORARILY_UNAVAILABLE, "Modrinth was unavailable for: " + decision.files.joinToString(", ") + ". It is retried automatically.")
             } else {
                 val shadow = shadowNotes(policy, entries, found, decision)
                 outcome(REVIEW_REQUIRED, "Needs review: " + decision.files.joinToString(", "), shadow = shadow)
@@ -334,5 +369,11 @@ class AutoPublicationService(
         const val REVIEW_REQUIRED = "REVIEW_REQUIRED"
         const val TEMPORARILY_UNAVAILABLE = "TEMPORARILY_UNAVAILABLE"
         const val FAILED = "FAILED"
+
+        private val FIRST_RETRY = Duration.ofMinutes(5)
+        private val LONGEST_RETRY = Duration.ofHours(1)
+
+        /** Attempts after which the doubled delay has reached [LONGEST_RETRY]; older ones change nothing. */
+        private const val ATTEMPTS_TO_LONGEST_RETRY = 5
     }
 }
