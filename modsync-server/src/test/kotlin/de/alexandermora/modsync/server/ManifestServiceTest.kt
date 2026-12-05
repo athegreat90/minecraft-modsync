@@ -4,6 +4,7 @@ import de.alexandermora.modsync.domain.Artifact
 import de.alexandermora.modsync.domain.Classification
 import de.alexandermora.modsync.domain.ModEntry
 import de.alexandermora.modsync.modrinth.Modrinth
+import de.alexandermora.modsync.modrinth.ModrinthUnavailable
 import de.alexandermora.modsync.protocol.PublishRequest
 import de.alexandermora.modsync.protocol.SyncReport
 import de.alexandermora.modsync.server.common.AuditService
@@ -85,6 +86,47 @@ class ManifestServiceTest {
 
         assertEquals(listOf("p", "q"), candidate.artifacts.map { it.projectId })
         Mockito.verify(modrinth).artifacts(listOf(new))
+    }
+
+    /** A preview that cannot ask Modrinth is a temporary failure; one Modrinth does not know is refused. */
+    @Test
+    fun previewTellsAnOutageFromAnUnknownFile() {
+        val hash = "a".repeat(128)
+        val request = previewable(hash)
+        Mockito.`when`(modrinth.artifacts(listOf(hash))).thenThrow(ModrinthUnavailable("down")).thenReturn(emptyMap())
+
+        val outage = assertFailsWith<ResponseStatusException> { service.preview(serverId, request) }
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, outage.statusCode)
+        val unknown = assertFailsWith<ResponseStatusException> { service.preview(serverId, request) }
+        assertEquals(HttpStatus.CONFLICT, unknown.statusCode)
+    }
+
+    /** A registration or approval made after the preview refuses the publication. */
+    @Test
+    fun publicationAfterAPolicyChangeIsRefused() {
+        val hash = "a".repeat(128)
+        val request = previewable(hash)
+        knowledge.identities[hash] = request.artifacts.single()
+        val server = inventory.server(serverId)
+        Mockito.`when`(servers.lockById(serverId)).thenReturn(server)
+        val candidate = service.preview(serverId, request)
+        server.policyRevision += 1
+
+        val refused = assertFailsWith<ResponseStatusException> { service.publish("admin", candidate, request.scanId) }
+
+        assertEquals(HttpStatus.CONFLICT, refused.statusCode)
+        assertEquals(emptyList(), knowledge.recorded)
+    }
+
+    /** Prepares a server with one scanned, approved, downloadable file and returns the request that previews it. */
+    private fun previewable(hash: String): PublishRequest {
+        val scan = "22222222-2222-2222-2222-222222222222"
+        val artifact = Artifact("p", "v1", "p.jar", hash, 1, "https://cdn.modrinth.com/data/p/p.jar", setOf("1.21.1"), setOf("neoforge"), Classification.BOTH_REQUIRED)
+        Mockito.`when`(inventory.server(serverId)).thenReturn(MinecraftServer(id = serverId, minecraftVersion = "1.21.1", loader = "neoforge", snapshotId = scan))
+        Mockito.`when`(inventory.committedSnapshot(scan)).thenReturn(InventorySnapshot(id = scan, serverId = serverId, digest = "d".repeat(128)))
+        Mockito.`when`(inventory.entries(scan)).thenReturn(listOf(ModEntry("p.jar", hash, 1)))
+        Mockito.`when`(inventory.overridesFor(serverId)).thenReturn(mapOf(hash to ClassificationOverride(serverId, hash, "BOTH_REQUIRED", "Checked")))
+        return PublishRequest(scan, listOf(artifact))
     }
 
     /** Only known result statuses are accepted. */
