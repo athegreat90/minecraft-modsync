@@ -539,7 +539,7 @@ Mods you wrote yourself are usually unknown to Modrinth and keep automatic publi
 - Under **Trusted auto** the registration's classification publishes it. Without a classification the file shows "User-Created: classification required".
 - Under **Review unknown** each exact file still needs approval: use **Classify** on the server page.
 - "User-Created: compatibility conflict" means the jar declares a Minecraft range that does not include the server's version.
-- **Classify** alone does not publish a file Modrinth does not know, even as `Server only`: automatic publication also has to identify it. Register it as above, or publish a manifest by hand once ([3.4](#34-publish-workflow-after-the-agent-has-scanned)); automatic publication then carries that exact file over. Prefer the manual publication for a jar you did not write, because a registration trusts any file with the same mod ids.
+- **Classify** alone does not publish a file Modrinth does not know, even as `Server only`: automatic publication also has to identify it. Register it as above, or publish a manifest by hand once ([3.4](#34-publish-workflow-after-the-agent-has-scanned)); automatic publication then carries that exact file over. The **Classify** form reminds you of this. Prefer the manual publication for a jar you did not write, because a registration trusts any file with the same mod ids.
 - **My mods** lists every registration: search, sort, edit, disable, enable or remove. Editing approves no file.
 
 Clients are not sent your jar: a client-required mod of your own still has to be installed there by hand. Any jar claiming the same mod ids on a covered server inherits the registration.

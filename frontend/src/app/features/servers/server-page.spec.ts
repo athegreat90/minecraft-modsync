@@ -259,3 +259,34 @@ describe('ServerPageView temporary failure', () => {
     expect(await openWith([attempt(2, 'PUBLISHED'), attempt(1, 'TEMPORARILY_UNAVAILABLE')])).not.toContain('Temporary failure');
   });
 });
+
+describe('ServerPageView classify hint', () => {
+  async function formText(extra: Record<string, unknown>): Promise<string> {
+    const fixture = await open([{ ...entry(1, null), modIds: ['sethome'], modrinthVerified: false, userCreated: null, ...extra } as ReturnType<typeof entry>]);
+    button(fixture, 'Classify').click();
+    await settle(fixture);
+    return root(fixture).querySelector('#classify-form')?.textContent ?? '';
+  }
+
+  it('warns that classifying alone does not publish a file Modrinth does not know', async () => {
+    const text = await formText({});
+
+    expect(text).toContain('Classifying alone does not publish a file Modrinth does not know');
+    expect(text).toContain('Mark as mine');
+  });
+
+  it('suggests only manual publication when the jar declares no mod id', async () => {
+    const text = await formText({ modIds: [] });
+
+    expect(text).toContain('publish a manifest by hand');
+    expect(text).not.toContain('Mark as mine');
+  });
+
+  it('says nothing for a file Modrinth already verified', async () => {
+    expect(await formText({ modrinthVerified: true })).not.toContain('Classifying alone');
+  });
+
+  it('says nothing for a registered user-created file', async () => {
+    expect(await formText({ userCreated: { registrationId: 1, global: false, status: 'CLASSIFICATION_REQUIRED' } })).not.toContain('Classifying alone');
+  });
+});
