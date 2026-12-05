@@ -6,6 +6,7 @@ import com.anthropic.core.JsonValue
 import com.anthropic.errors.AnthropicException
 import com.anthropic.models.beta.AnthropicBeta
 import com.anthropic.models.beta.messages.BetaJsonOutputFormat
+import com.anthropic.models.beta.messages.BetaMessage
 import com.anthropic.models.beta.messages.BetaOutputConfig
 import com.anthropic.models.beta.messages.BetaStopReason
 import com.anthropic.models.beta.messages.MessageCreateParams
@@ -83,7 +84,7 @@ class ClaudeAdvisor(
                 .apiKey(it)
                 .baseUrl(baseUrl)
                 .timeout(Duration.ofSeconds(60))
-                .maxRetries(1)
+                .maxRetries(0)
                 .build()
         }
     private val answers = HashMap<String, Advice>()
@@ -104,41 +105,43 @@ class ClaudeAdvisor(
      */
     fun advise(entry: ModEntry, candidates: List<Candidate>, beforeSending: () -> Unit): Advice {
         val api = checkNotNull(client)
-        val key = entry.sha512 + candidates.joinToString(",", ":") { it.slug }
+        val key = entry.sha512 + candidates.map { it.slug }.sorted().joinToString(",", ":")
         synchronized(answers) {
             answers[key]?.let { return it }
             reserve()
         }
         beforeSending()
-        val response =
+        val advice =
             try {
-                api.beta().messages().create(request(entry, candidates))
+                read(api.beta().messages().create(request(entry, candidates)), candidates)
             } catch (error: AnthropicException) {
                 log.warn { "Claude advisor request failed: ${error.javaClass.simpleName}" }
                 throw UiProblem(HttpStatus.BAD_GATEWAY, "ADVISOR_FAILED", "Claude could not be asked; check the API key, model and account")
-            }
-        val none = Advice(null, "Claude gave no usable answer")
-        if (response.stopReason().orElse(null) != BetaStopReason.END_TURN) return none
-        val text = response.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
-        val advice =
-            try {
-                val answer = wire.parseToJsonElement(text).jsonObject
-                val slug = answer["slug"]?.jsonPrimitive?.contentOrNull
-                val reason =
-                    answer["reason"]
-                        ?.jsonPrimitive
-                        ?.contentOrNull
-                        .orEmpty()
-                        .take(REASON_LIMIT)
-                if (slug == null || candidates.any { it.slug == slug }) Advice(slug, reason) else Advice(null, "Claude named no listed candidate")
-            } catch (_: IllegalArgumentException) {
-                return none
-            }
+            } ?: return Advice(null, "Claude gave no usable answer")
         synchronized(answers) {
             if (answers.size >= REMEMBERED) answers.clear()
             answers[key] = advice
         }
         return advice
+    }
+
+    /** The advice in a reply, or null when it holds none worth remembering. */
+    private fun read(response: BetaMessage, candidates: List<Candidate>): Advice? {
+        if (response.stopReason().orElse(null) != BetaStopReason.END_TURN) return null
+        val text = response.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
+        return try {
+            val answer = wire.parseToJsonElement(text).jsonObject
+            val slug = answer["slug"]?.jsonPrimitive?.contentOrNull
+            val reason =
+                answer["reason"]
+                    ?.jsonPrimitive
+                    ?.contentOrNull
+                    .orEmpty()
+                    .take(REASON_LIMIT)
+            if (slug == null || candidates.any { it.slug == slug }) Advice(slug, reason) else Advice(null, "Claude named no listed candidate")
+        } catch (_: IllegalArgumentException) {
+            null
+        }
     }
 
     override fun close() {
