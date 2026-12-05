@@ -43,6 +43,8 @@ export interface EntryRow {
   readonly modIds: readonly string[];
   readonly modVersion: string | null;
   readonly userCreated: UserCreatedState | null;
+  readonly modrinthVerified: boolean;
+  readonly autoResolved: boolean;
 }
 
 export interface ManifestRow {
