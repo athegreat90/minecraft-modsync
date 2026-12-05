@@ -23,7 +23,14 @@
           <button class="btn btn-outline-secondary" type="button" [disabled]="s.busy" (click)="ask()">Ask Claude</button>
           <p class="text-body-secondary mt-1 mb-0">Sends the file name, mod ids and jar metadata to Anthropic. Requests are billed.</p>
           @if (s.advice; as advice) {
-            <p class="mt-2 mb-0" role="status">@if (advice.slug === null) { Claude picked none. } {{ advice.reason }}</p>
+            <p class="mt-2 mb-0 text-break" role="status">
+              @if (advice.slug === null) {
+                Claude picked none.
+              } @else if (!lists(found, advice.slug)) {
+                Claude's pick: <a [href]="'https://modrinth.com/mod/' + advice.slug" target="_blank" rel="noopener noreferrer">{{ advice.slug }}</a> (not in the list above).
+              }
+              {{ advice.reason }}
+            </p>
           }
         }
       }

@@ -58,7 +58,11 @@ private object Upstream {
                         """{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","stop_sequence":null,"content":[{"type":"text","text":$text}],"usage":{"input_tokens":1,"output_tokens":1}}"""
                     } else {
                         searches += URLDecoder.decode(exchange.requestURI.rawQuery.orEmpty(), Charsets.UTF_8)
-                        """{"hits":[{"slug":"other","title":"Other","description":"Not it"},{"slug":"mine","title":"Mine","description":"It"},{"slug":"../bad","title":"Bad","description":""}]}"""
+                        if ("query=odd" in exchange.requestURI.rawQuery.orEmpty()) {
+                            """{"hits":[{"slug":"../bad","title":"Bad","description":""}]}"""
+                        } else {
+                            """{"hits":[{"slug":"other","title":"Other","description":"Not it"},{"slug":"mine","title":"Mine","description":"It"},{"slug":"../bad","title":"Bad","description":""}]}"""
+                        }
                     }.toByteArray()
                 exchange.responseHeaders.add("Content-Type", "application/json")
                 exchange.sendResponseHeaders(if (unavailable) 503 else 200, answer.size.toLong())
@@ -205,13 +209,15 @@ class SuggestionIntegrationTest {
     @Test fun keepsTheResultsOfTheSearchesThatWorked() {
         val partly = jar('8').copy(modIds = listOf("down", "mine"))
         val wholly = jar('9').copy(modIds = listOf("down-too"))
-        val server = server(partly, wholly)
+        val unusable = jar('1').copy(modIds = listOf("down", "odd"))
+        val server = server(partly, wholly, unusable)
         val found = admin.call("GET", path(server, partly))
         assertEquals(200, found.statusCode(), found.body())
         assertEquals(listOf("mine", "other"), wire.decodeFromString<Suggestions>(found.body()).candidates.map { it.slug })
         val failed = admin.call("GET", path(server, wholly))
         assertEquals(503, failed.statusCode(), failed.body())
         assertTrue("MODRINTH_UNAVAILABLE" in failed.body(), failed.body())
+        assertEquals(503, admin.call("GET", path(server, unusable)).statusCode(), "no usable hit is not 'no such project'")
     }
 
     @Test fun refusesAdviceDuringMaintenance() {

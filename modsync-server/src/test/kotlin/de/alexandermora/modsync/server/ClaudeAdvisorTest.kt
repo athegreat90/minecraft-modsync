@@ -31,7 +31,7 @@ class ClaudeAdvisorTest {
 
     private fun candidate(slug: String) = Candidate(slug, slug, "", "https://modrinth.com/mod/$slug", false)
 
-    private fun withClaude(status: Int, body: String, hold: () -> Unit = {}, test: (ClaudeAdvisor, AtomicInteger) -> Unit) {
+    private fun withClaude(status: Int, body: String, hold: () -> Unit = {}, limit: Int = 5, test: (ClaudeAdvisor, AtomicInteger) -> Unit) {
         val hits = AtomicInteger()
         val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
         server.createContext("/") { exchange ->
@@ -45,7 +45,7 @@ class ClaudeAdvisorTest {
         }
         server.start()
         try {
-            ClaudeAdvisor("fixture-only-key", "claude-opus-5-5", 5, "http://127.0.0.1:${server.address.port}").use { test(it, hits) }
+            ClaudeAdvisor("fixture-only-key", "claude-opus-5-5", limit, "http://127.0.0.1:${server.address.port}").use { test(it, hits) }
         } finally {
             server.stop(0)
         }
@@ -77,7 +77,7 @@ class ClaudeAdvisorTest {
         }
 
     /** Starts a second ask while the first is still waiting for Claude, and returns both outcomes. */
-    private fun overlapping(status: Int, body: String, test: (List<Result<Advice>>, Int) -> Unit) {
+    private fun overlapping(status: Int, body: String, limit: Int = 5, test: (List<Result<Advice>>, Int) -> Unit) {
         val arrived = CountDownLatch(1)
         val release = CountDownLatch(1)
         val hold = {
@@ -85,7 +85,7 @@ class ClaudeAdvisorTest {
             release.await(30, TimeUnit.SECONDS)
             Unit
         }
-        withClaude(status, body, hold) { advisor, hits ->
+        withClaude(status, body, hold, limit) { advisor, hits ->
             val outcomes = arrayOfNulls<Result<Advice>>(2)
 
             fun ask(slot: Int) = thread { outcomes[slot] = runCatching { advisor.advise(entry, listOf(candidate("mine"))) {} } }
@@ -104,6 +104,27 @@ class ClaudeAdvisorTest {
         overlapping(200, ANSWER) { outcomes, hits ->
             assertEquals(listOf(Advice("mine", "r"), Advice("mine", "r")), outcomes.map { it.getOrThrow() })
             assertEquals(1, hits)
+        }
+
+    @Test fun `a shared ask is charged once`() =
+        overlapping(200, ANSWER, limit = 1) { outcomes, hits ->
+            assertEquals(listOf("mine", "mine"), outcomes.map { it.getOrThrow().slug })
+            assertEquals(1, hits)
+        }
+
+    @Test fun `a failed request is not remembered and each retry is counted`() =
+        withClaude(500, """{"type":"error","error":{"type":"api_error","message":"down"}}""", limit = 2) { advisor, hits ->
+            val codes = List(3) { assertFailsWith<UiProblem> { advisor.advise(entry, listOf(candidate("mine"))) {} }.code }
+            assertEquals(listOf("ADVISOR_FAILED", "ADVISOR_FAILED", "ADVISOR_LIMIT"), codes)
+            assertEquals(2, hits.get())
+        }
+
+    @Test fun `a failed audit sends nothing and does not block the next ask`() =
+        withClaude(200, ANSWER) { advisor, hits ->
+            assertFailsWith<IllegalStateException> { advisor.advise(entry, listOf(candidate("mine"))) { error("audit down") } }
+            assertEquals(0, hits.get())
+            assertEquals("mine", advisor.advise(entry, listOf(candidate("mine"))) {}.slug)
+            assertEquals(1, hits.get())
         }
 
     @Test fun `overlapping asks share one failure`() =

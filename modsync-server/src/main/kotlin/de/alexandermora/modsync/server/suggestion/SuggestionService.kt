@@ -109,13 +109,18 @@ class SuggestionService(
                     null
                 }
             }
-        val hits = searches.filterNotNull().flatten()
+        val wanted = ids.map(::comparable).toSet()
+        val candidates =
+            searches
+                .filterNotNull()
+                .flatten()
+                .mapNotNull { candidate(it, wanted) }
+                .distinctBy { it.slug }
+                .sortedByDescending { it.matchesModId }
         // An empty list must not read as "no such project" when a search never answered.
-        if (hits.isEmpty() && null in searches) {
+        if (candidates.isEmpty() && null in searches) {
             throw UiProblem(HttpStatus.SERVICE_UNAVAILABLE, "MODRINTH_UNAVAILABLE", "Modrinth is temporarily unavailable; try again later")
         }
-        val wanted = ids.map(::comparable).toSet()
-        val candidates = hits.mapNotNull { candidate(it, wanted) }.distinctBy { it.slug }.sortedByDescending { it.matchesModId }
         return entry to candidates.take(CANDIDATES)
     }
 

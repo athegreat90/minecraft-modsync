@@ -548,7 +548,7 @@ Clients are not sent your jar: a client-required mod of your own still has to be
 
 In the **Classify** form of a file that is neither Modrinth verified nor user-created, **Find on Modrinth** lists up to five projects found by its mod id (or file name) for the server's loader and Minecraft version. If some of those searches fail, the results of the others are shown. They are hints: nothing is approved or published.
 
-**Ask Claude** appears when the advisor is configured. It compares those projects with the file and picks one or none. It is billed to your Anthropic API key and sends the file name, mod ids and jar metadata to Anthropic. To enable it:
+**Ask Claude** appears when the advisor is configured. It compares those projects with the file and picks one or none; asking searches again, so a pick missing from the shown list is named with its own link. It is billed to your Anthropic API key and sends the file name, mod ids and jar metadata to Anthropic. To enable it:
 
 1. Create an API key in the [Claude Console](https://platform.claude.com/) (a separate account from claude.ai) and set a spend limit there.
 2. Save it as `anthropic_api_key` in the secrets directory, readable like the other secret files.

@@ -34,6 +34,11 @@ export class SuggestionsPanel {
     this.request(this.api.suggestions(this.serverId(), this.sha512()), { found: null, advice: null }, (found) => ({ found }));
   }
 
+  /** Asking searches again, so the pick can be a project the shown list lacks. */
+  protected lists(found: Suggestions, slug: string): boolean {
+    return found.candidates.some((c) => c.slug === slug);
+  }
+
   protected ask(): void {
     this.request(this.api.advise(this.serverId(), this.sha512()), { advice: null }, (advice) => ({ advice }));
   }

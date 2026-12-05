@@ -326,6 +326,16 @@ describe('ServerPageView Modrinth suggestions', () => {
     expect(form(fixture)).toContain('Same mod id');
   });
 
+  it('names a pick that is not in the listed projects', async () => {
+    const fixture = await search(true);
+    button(fixture, 'Ask Claude').click();
+    http.expectOne(`${url}/advice`).flush({ slug: 'newer', reason: 'Closer match' });
+    await settle(fixture);
+
+    expect(form(fixture)).toContain("Claude's pick: newer");
+    expect(root(fixture).querySelector('#classify-form a[href="https://modrinth.com/mod/newer"]')).not.toBeNull();
+  });
+
   it('offers no Claude button when the advisor is off', async () => {
     const fixture = await search(false);
 
