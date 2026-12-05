@@ -290,3 +290,80 @@ describe('ServerPageView classify hint', () => {
     expect(await formText({ userCreated: { registrationId: 1, global: false, status: 'CLASSIFICATION_REQUIRED' } })).not.toContain('Classifying alone');
   });
 });
+
+describe('ServerPageView Modrinth suggestions', () => {
+  const unknown = (index: number) => ({ ...entry(index, null), modIds: ['mine'], modrinthVerified: false, userCreated: null }) as ReturnType<typeof entry>;
+  const candidate = { slug: 'mine', title: 'Mine', description: 'A mod', url: 'https://modrinth.com/mod/mine', matchesModId: true };
+  const url = '/ui/api/servers/s1/entries/sha1/suggestions';
+
+  async function search(advisorEnabled: boolean): Promise<ComponentFixture<ServerPageView>> {
+    const fixture = await open([unknown(1), unknown(2)]);
+    button(fixture, 'Classify').click();
+    await settle(fixture);
+    button(fixture, 'Find on Modrinth').click();
+    http.expectOne(url).flush({ candidates: [candidate], advisorEnabled });
+    await settle(fixture);
+    return fixture;
+  }
+
+  const form = (fixture: ComponentFixture<unknown>) => root(fixture).querySelector('#classify-form')?.textContent ?? '';
+
+  it('lists likely projects and asks Claude only when told to', async () => {
+    const fixture = await search(true);
+
+    expect(form(fixture)).toContain('Matches mod id');
+    expect(form(fixture)).toContain('do not identify or publish');
+    expect(root(fixture).querySelector('#classify-form a[href="https://modrinth.com/mod/mine"]')).not.toBeNull();
+    http.expectNone(`${url}/advice`);
+
+    button(fixture, 'Ask Claude').click();
+    const request = http.expectOne(`${url}/advice`);
+    expect(request.request.method).toBe('POST');
+    request.flush({ slug: 'mine', reason: 'Same mod id' });
+    await settle(fixture);
+
+    expect(form(fixture)).toContain("Claude's pick");
+    expect(form(fixture)).toContain('Same mod id');
+  });
+
+  it('names a pick that is not in the listed projects', async () => {
+    const fixture = await search(true);
+    button(fixture, 'Ask Claude').click();
+    http.expectOne(`${url}/advice`).flush({ slug: 'newer', reason: 'Closer match' });
+    await settle(fixture);
+
+    expect(form(fixture)).toContain("Claude's pick: newer");
+    expect(root(fixture).querySelector('#classify-form a[href="https://modrinth.com/mod/newer"]')).not.toBeNull();
+  });
+
+  it('offers no Claude button when the advisor is off', async () => {
+    const fixture = await search(false);
+
+    expect(form(fixture)).not.toContain('Ask Claude');
+  });
+
+  it('shows why a request was refused', async () => {
+    const fixture = await search(true);
+    button(fixture, 'Ask Claude').click();
+    http.expectOne(`${url}/advice`).flush({ code: 'ADVISOR_LIMIT', message: 'The daily limit is used up' }, { status: 429, statusText: 'Too Many Requests' });
+    await settle(fixture);
+
+    expect(form(fixture)).toContain('The daily limit is used up');
+  });
+
+  it('forgets the results when another file is classified', async () => {
+    const fixture = await search(false);
+    Array.from(root(fixture).querySelectorAll<HTMLButtonElement>('button[data-sha="sha2"]'))[0].click();
+    await settle(fixture);
+
+    expect(form(fixture)).not.toContain('Matches mod id');
+  });
+
+  it('offers no search for a file Modrinth already verified', async () => {
+    const fixture = await open([{ ...unknown(1), modrinthVerified: true } as ReturnType<typeof entry>]);
+    button(fixture, 'Classify').click();
+    await settle(fixture);
+
+    expect(form(fixture)).not.toContain('Find on Modrinth');
+  });
+});

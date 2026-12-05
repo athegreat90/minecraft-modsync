@@ -57,6 +57,11 @@ modsync:
   bootstrap-user: ${MODSYNC_BOOTSTRAP_USER:admin}
   bootstrap-password-file: ${MODSYNC_BOOTSTRAP_PASSWORD_FILE:}
   maintenance: ${MODSYNC_MAINTENANCE:false}
+  ai:
+    # The Claude advisor stays off until a key is given; see docs/USAGE.md.
+    api-key: ${MODSYNC_ANTHROPIC_API_KEY:}
+    model: ${MODSYNC_AI_MODEL:claude-haiku-5-5}
+    daily-limit: ${MODSYNC_AI_DAILY_LIMIT:50}
   # Single sign-on is active only for providers whose client id is set; with none set the application behaves as before.
   sso:
     google:

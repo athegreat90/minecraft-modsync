@@ -14,6 +14,7 @@ import {
 } from '../../core/api/models';
 import { LabelPipe, TimestampPipe } from '../../shared/format/format';
 import { MarkPanel } from '../user-created/mark-panel';
+import { SuggestionsPanel } from './suggestions';
 
 /** Rows per page in the mods table. */
 const MODS_PAGE_SIZE = 25;
@@ -23,7 +24,7 @@ const BULK_LIMIT = 100;
 /** One server: publication policy, history, client coverage, scanned mods with classification and the latest manifest. */
 @Component({
   selector: 'ms-server-page',
-  imports: [ReactiveFormsModule, RouterLink, TimestampPipe, LabelPipe, MarkPanel],
+  imports: [ReactiveFormsModule, RouterLink, TimestampPipe, LabelPipe, MarkPanel, SuggestionsPanel],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './server-page.html',
 })

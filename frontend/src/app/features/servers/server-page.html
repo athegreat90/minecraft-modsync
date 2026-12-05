@@ -113,6 +113,7 @@
               @if (canMark(entry)) { use <strong>Mark as mine</strong> if you wrote it, or publish a manifest by hand. }
               @else { publish a manifest by hand. }
             </p>
+            <ms-suggestions [serverId]="id()" [sha512]="entry.sha512" />
           }
           <div class="row g-3 mb-3">
             <div class="col-12 col-md-6 col-xl-4">

@@ -544,6 +544,23 @@ Mods you wrote yourself are usually unknown to Modrinth and keep automatic publi
 
 Clients are not sent your jar: a client-required mod of your own still has to be installed there by hand. Any jar claiming the same mod ids on a covered server inherits the registration.
 
+### Hints for unknown mods
+
+In the **Classify** form of a file that is neither Modrinth verified nor user-created, **Find on Modrinth** lists up to five projects found by its mod id (or file name) for the server's loader and Minecraft version. If some of those searches fail, the results of the others are shown. They are hints: nothing is approved or published.
+
+**Ask Claude** appears when the advisor is configured. It compares those projects with the file and picks one or none; asking searches again, so a pick missing from the shown list is named with its own link. It is billed to your Anthropic API key and sends the file name, mod ids and jar metadata to Anthropic. To enable it:
+
+1. Create an API key in the [Claude Console](https://platform.claude.com/) (a separate account from claude.ai) and set a spend limit there.
+2. Save it as `anthropic_api_key` in the secrets directory, readable like the other secret files.
+3. In `docker/server`: `docker compose -f compose.yaml -f compose.ai.yaml up -d` (keep any other override, such as `compose.sso.yaml`, in the same command).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MODSYNC_AI_MODEL` | `claude-haiku-5-5` | Claude model id; use a current model, for example `claude-opus-5-5` for a more capable and much costlier one, which also gets Anthropic's refusal fallbacks |
+| `MODSYNC_AI_DAILY_LIMIT` | `50` | Requests per UTC day; reset by a restart |
+
+One answer per file and candidate set is remembered until the server restarts, and simultaneous clicks share one request. A refused, cut-off or unreadable reply is still billed and is not remembered; the server log says why (`Claude gave no usable answer: ...`). To turn the advisor off, recreate the container without `compose.ai.yaml`. Without Docker, set `MODSYNC_ANTHROPIC_API_KEY` for the server process.
+
 ### Managing users
 
 Open **Users** in the dashboard header (`/ui/users`).

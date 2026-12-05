@@ -47,6 +47,26 @@ export interface EntryRow {
   readonly autoResolved: boolean;
 }
 
+/** A Modrinth project that may be an unidentified file. */
+export interface Candidate {
+  readonly slug: string;
+  readonly title: string;
+  readonly description: string;
+  readonly url: string;
+  readonly matchesModId: boolean;
+}
+
+export interface Suggestions {
+  readonly candidates: readonly Candidate[];
+  readonly advisorEnabled: boolean;
+}
+
+/** Claude's pick among the candidates, or none. */
+export interface Advice {
+  readonly slug: string | null;
+  readonly reason: string;
+}
+
 export interface ManifestRow {
   readonly fileName: string;
   readonly projectId: string;

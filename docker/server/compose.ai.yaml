@@ -1,0 +1,15 @@
+# Optional override that enables the Claude advisor for unidentified mods. Use it together with the base file:
+#   docker compose -f compose.yaml -f compose.ai.yaml up -d
+#
+# The API key is read from ${MODSYNC_SECRETS_DIR}/anthropic_api_key, exactly like the database password.
+# An empty file keeps the advisor off. Each advisor request is billed to that key.
+name: modsync-server
+services:
+  modsync-server:
+    environment:
+      MODSYNC_ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
+      MODSYNC_AI_MODEL: ${MODSYNC_AI_MODEL:-claude-haiku-5-5}
+      MODSYNC_AI_DAILY_LIMIT: ${MODSYNC_AI_DAILY_LIMIT:-50}
+    secrets: [anthropic_api_key]
+secrets:
+  anthropic_api_key: {file: "${MODSYNC_SECRETS_DIR:?Set an absolute secrets directory}/anthropic_api_key"}

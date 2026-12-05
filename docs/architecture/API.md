@@ -57,6 +57,8 @@ Used only by the Angular administration interface; it is **not** part of the cli
 | PUT `/ui/api/servers/{id}/publication-policy` | `{"policy"}` |
 | PUT `/ui/api/servers/{id}/classification` | `{"sha512","classification","reason"}` |
 | POST `/ui/api/servers/{id}/reevaluate` | Re-run automatic publication |
+| GET `/ui/api/servers/{id}/entries/{sha512}/suggestions` | Likely Modrinth projects of one file: `{"candidates":[{"slug","title","description","url","matchesModId"}],"advisorEnabled"}`. `404` unknown file, `409` verified or user-created, `503` a Modrinth search failed and the others found nothing |
+| POST `/ui/api/servers/{id}/entries/{sha512}/suggestions/advice` | Ask the Claude advisor: `{"slug"\|null,"reason"}`. Also `409` advisor off or maintenance, `429` daily limit, `502` Claude request failed. Approves and publishes nothing |
 | GET `/ui/api/user-created-mods?q&server&enabled&page&sort` | Search the user-created mods registry (50 per page); `sort` is `name` (default) or `updated`. Refusals of registry routes answer `{"code","message"}` |
 | GET `/ui/api/user-created-mods/summary` | `{"total","enabled"}` |
 | POST `/ui/api/user-created-mods/bulk` | Register up to 100 files: `{"serverId","files":[{"sha512","displayName"}],"global"?,"classification"?}`; returns `{"registered","failures":[{"sha512","reason"}]}` |

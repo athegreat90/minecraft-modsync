@@ -12,6 +12,7 @@ import kotlin.test.*
 class ModrinthTest {
     private lateinit var server: HttpServer
     private val requests = CopyOnWriteArrayList<Triple<String, String?, String>>()
+    private val queries = CopyOnWriteArrayList<String>()
 
     @BeforeTest
     fun startServer() {
@@ -19,7 +20,18 @@ class ModrinthTest {
         server.createContext("/") { exchange ->
             val body = exchange.requestBody.readAllBytes().toString(Charsets.UTF_8)
             requests += Triple(exchange.requestMethod + " " + exchange.requestURI.path, exchange.requestHeaders.getFirst("User-Agent"), body)
-            val answer = (if (exchange.requestURI.path.endsWith("version_files")) "{}" else """{"id":"abc"}""").toByteArray()
+            exchange.requestURI.rawQuery?.let { queries += it }
+            val path = exchange.requestURI.path
+            val answer =
+                (
+                    if (path.endsWith("version_files")) {
+                        "{}"
+                    } else if (path.endsWith("search")) {
+                        """{"hits":[]}"""
+                    } else {
+                        """{"id":"abc"}"""
+                    }
+                ).toByteArray()
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(200, answer.size.toLong())
             exchange.responseBody.use { it.write(answer) }
@@ -32,13 +44,20 @@ class ModrinthTest {
 
     private fun client() = Modrinth(URI("http://127.0.0.1:${server.address.port}/"))
 
+    /** A search asks only for mods of the server's loader and Minecraft version. */
+    @Test fun `search filters by project type loader and version`() {
+        assertTrue(client().search("my mod", "1.21.1", "neoforge", 5).isEmpty())
+        val query = java.net.URLDecoder.decode(queries.single(), Charsets.UTF_8)
+        assertEquals("""query=my mod&limit=5&facets=[["project_type:mod"],["categories:neoforge"],["versions:1.21.1"]]""", query)
+    }
+
     /** Every API call identifies this component and version, for GETs and POSTs alike. */
     @Test fun `requests carry the component user agent`() {
         val modrinth = client()
         assertEquals("abc", modrinth.version("abc")["id"]?.jsonPrimitive?.content)
         assertTrue(modrinth.identify(listOf("a".repeat(128))).isEmpty())
         assertEquals(listOf("GET /version/abc", "POST /version_files"), requests.map { it.first })
-        assertTrue(requests.all { it.second == "Minecraft-ModSync/0.9.0 (self-hosted mod inventory)" })
+        assertTrue(requests.all { it.second == "Minecraft-ModSync/0.10.0 (self-hosted mod inventory)" })
         assertTrue(requests.last().third.contains("sha512"))
     }
 

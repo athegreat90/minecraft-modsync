@@ -2,17 +2,19 @@ import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http'
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import {
+  Advice,
+  BulkRegister,
+  BulkResult,
   Classification,
   IdentitiesView,
   LinkStart,
   Problem,
   ProvidersView,
   PublicationPolicy,
+  RegisterUserCreated,
   ServerPage,
   ServerRow,
-  BulkRegister,
-  BulkResult,
-  RegisterUserCreated,
+  Suggestions,
   UpdateUserCreated,
   UserCreatedFilter,
   UserCreatedMod,
@@ -60,6 +62,16 @@ export class AdminApi {
       classification,
       reason,
     });
+  }
+
+  /** Searches Modrinth for likely projects of an unidentified file. */
+  suggestions(id: string, sha512: string): Observable<Suggestions> {
+    return this.http.get<Suggestions>(`${BASE}/servers/${encodeURIComponent(id)}/entries/${encodeURIComponent(sha512)}/suggestions`);
+  }
+
+  /** Asks Claude to compare them; sends file details to Anthropic and is billed. */
+  advise(id: string, sha512: string): Observable<Advice> {
+    return this.http.post<Advice>(`${BASE}/servers/${encodeURIComponent(id)}/entries/${encodeURIComponent(sha512)}/suggestions/advice`, {});
   }
 
   /** Requests re-evaluation of automatic publication. */
