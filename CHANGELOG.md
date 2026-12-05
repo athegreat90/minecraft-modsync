@@ -6,18 +6,20 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-05
+
+Upgrading from 0.9.0 runs no database migration (the schema stays at 8). The Claude advisor stays off until an API key is configured.
+
 ### Added
 
+- Version 0.10.0.
 - **Find on Modrinth** in the **Classify** form of a file that is neither Modrinth verified nor user-created: lists up to five likely projects for the server's loader and Minecraft version. They are hints and never identify or publish the file.
 - Optional Claude advisor (off without an API key): **Ask Claude** compares those projects with the file and picks one or none. It sends the file name, mod ids and jar metadata to Anthropic, is billed, and is limited to 50 requests a day by default (failed requests count and are not retried, overlapping asks about the same file send one request, and a refused, cut-off or unreadable reply is logged with its reason; a pick missing from the listed projects is named with its own link). New `docker/server/compose.ai.yaml`, and the official `com.anthropic:anthropic-java` dependency.
+- Documentation: backing up and restoring an external MariaDB, upgrading and rolling back a deployment, and why **Classify** alone does not publish a file Modrinth does not know.
 
 ### Changed
 
 - The **Classify** form warns, for files not yet verified or registered as user-created, that classifying alone does not publish a file Modrinth does not know, and says what to do instead.
-
-### Added
-
-- Documentation: backing up and restoring an external MariaDB, upgrading and rolling back a deployment, and why **Classify** alone does not publish a file Modrinth does not know.
 
 ## [0.9.0] - 2026-12-05
 
