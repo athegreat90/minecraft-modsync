@@ -68,7 +68,8 @@ class SuggestionService(
      * @param server Server UUID.
      * @param sha512 Hash of a file in its accepted inventory.
      * @return The candidates.
-     * @throws UiProblem 404 for an unknown file, 409 for a verified or user-created one, 503 while Modrinth is unavailable.
+     * @throws UiProblem 404 for an unknown file, 409 for a verified or user-created one, 503 when a Modrinth search failed
+     * and the others found nothing.
      */
     fun suggestions(server: String, sha512: String): Suggestions = Suggestions(find(server, sha512).second, advisor.enabled)
 
@@ -100,12 +101,19 @@ class SuggestionService(
         if (registry.describe(host, listOf(entry)).isNotEmpty()) refuse("User-created files are excluded from external lookups")
         val ids = declaredModIds(entry)
         val queries = ids.take(QUERIES).ifEmpty { listOf(entry.fileName.removeSuffix(".jar").replace(VERSION_SUFFIX, "")) }
-        val hits =
-            try {
-                queries.filter { it.isNotBlank() }.flatMap { modrinth.search(it.take(128), host.minecraftVersion, host.loader.lowercase(), CANDIDATES) }
-            } catch (_: ModrinthUnavailable) {
-                throw UiProblem(HttpStatus.SERVICE_UNAVAILABLE, "MODRINTH_UNAVAILABLE", "Modrinth is temporarily unavailable; try again later")
+        val searches =
+            queries.filter { it.isNotBlank() }.map {
+                try {
+                    modrinth.search(it.take(128), host.minecraftVersion, host.loader.lowercase(), CANDIDATES)
+                } catch (_: ModrinthUnavailable) {
+                    null
+                }
             }
+        val hits = searches.filterNotNull().flatten()
+        // An empty list must not read as "no such project" when a search never answered.
+        if (hits.isEmpty() && null in searches) {
+            throw UiProblem(HttpStatus.SERVICE_UNAVAILABLE, "MODRINTH_UNAVAILABLE", "Modrinth is temporarily unavailable; try again later")
+        }
         val wanted = ids.map(::comparable).toSet()
         val candidates = hits.mapNotNull { candidate(it, wanted) }.distinctBy { it.slug }.sortedByDescending { it.matchesModId }
         return entry to candidates.take(CANDIDATES)

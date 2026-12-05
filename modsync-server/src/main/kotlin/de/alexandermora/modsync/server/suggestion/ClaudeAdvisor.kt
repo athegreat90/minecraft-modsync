@@ -30,6 +30,8 @@ import org.springframework.stereotype.Component
 import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 
 private val log = KotlinLogging.logger {}
 
@@ -88,6 +90,9 @@ class ClaudeAdvisor(
                 .build()
         }
     private val answers = HashMap<String, Advice>()
+
+    /** Asks still waiting for Claude, so overlapping ones are billed once. Guarded by [answers]. */
+    private val pending = HashMap<String, FutureTask<Advice>>()
     private var day = LocalDate.MIN
     private var used = 0
 
@@ -95,21 +100,40 @@ class ClaudeAdvisor(
     val enabled get() = client != null
 
     /**
-     * Asks which candidate the file is. An answer is remembered per file and candidate set.
+     * Asks which candidate the file is. An answer is remembered per file and candidate set, and overlapping asks about
+     * the same one share a single request and its outcome.
      *
      * @param entry Scanned file.
      * @param candidates Projects to compare, not empty.
-     * @param beforeSending Runs once before details leave the server, never for a remembered answer.
+     * @param beforeSending Runs once before details leave the server, never for a remembered or shared answer.
      * @return The pick, or none with the reason.
      * @throws UiProblem 429 past the daily limit, 502 when the call fails.
      */
     fun advise(entry: ModEntry, candidates: List<Candidate>, beforeSending: () -> Unit): Advice {
-        val api = checkNotNull(client)
         val key = entry.sha512 + candidates.map { it.slug }.sorted().joinToString(",", ":")
-        synchronized(answers) {
-            answers[key]?.let { return it }
-            reserve()
+        val mine = FutureTask { ask(key, entry, candidates, beforeSending) }
+        val running =
+            synchronized(answers) {
+                answers[key]?.let { return it }
+                pending[key] ?: mine.also {
+                    reserve()
+                    pending[key] = it
+                }
+            }
+        if (running === mine) {
+            mine.run()
+            synchronized(answers) { pending.remove(key) }
         }
+        return try {
+            running.get()
+        } catch (error: ExecutionException) {
+            throw error.cause ?: error
+        }
+    }
+
+    /** Sends one request and remembers a usable answer. */
+    private fun ask(key: String, entry: ModEntry, candidates: List<Candidate>, beforeSending: () -> Unit): Advice {
+        val api = checkNotNull(client)
         beforeSending()
         val advice =
             try {
@@ -127,7 +151,8 @@ class ClaudeAdvisor(
 
     /** The advice in a reply, or null when it holds none worth remembering. */
     private fun read(response: BetaMessage, candidates: List<Candidate>): Advice? {
-        if (response.stopReason().orElse(null) != BetaStopReason.END_TURN) return null
+        val stop = response.stopReason().orElse(null)
+        if (stop != BetaStopReason.END_TURN) return unusable("stop reason $stop")
         val text = response.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
         return try {
             val answer = wire.parseToJsonElement(text).jsonObject
@@ -140,8 +165,14 @@ class ClaudeAdvisor(
                     .take(REASON_LIMIT)
             if (slug == null || candidates.any { it.slug == slug }) Advice(slug, reason) else Advice(null, "Claude named no listed candidate")
         } catch (_: IllegalArgumentException) {
-            null
+            unusable("unreadable text")
         }
+    }
+
+    /** Records why a billed reply gave nothing, without its content. */
+    private fun unusable(why: String): Advice? {
+        log.warn { "Claude gave no usable answer: $why" }
+        return null
     }
 
     override fun close() {

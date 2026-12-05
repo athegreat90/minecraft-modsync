@@ -50,6 +50,7 @@ private object Upstream {
         HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
             createContext("/") { exchange ->
                 val request = exchange.requestBody.readAllBytes().toString(Charsets.UTF_8)
+                val unavailable = "query=down" in exchange.requestURI.rawQuery.orEmpty()
                 val answer =
                     if (exchange.requestURI.path.endsWith("/messages")) {
                         adviceRequests += exchange.requestHeaders.getFirst("Authorization") to request
@@ -60,7 +61,7 @@ private object Upstream {
                         """{"hits":[{"slug":"other","title":"Other","description":"Not it"},{"slug":"mine","title":"Mine","description":"It"},{"slug":"../bad","title":"Bad","description":""}]}"""
                     }.toByteArray()
                 exchange.responseHeaders.add("Content-Type", "application/json")
-                exchange.sendResponseHeaders(200, answer.size.toLong())
+                exchange.sendResponseHeaders(if (unavailable) 503 else 200, answer.size.toLong())
                 exchange.responseBody.use { it.write(answer) }
             }
             start()
@@ -91,23 +92,28 @@ class SuggestionIntegrationTest {
     @BeforeAll fun start() {
         val passwordFile = state.resolve("bootstrap-password")
         Files.writeString(passwordFile, "fixture-only-bootstrap-password")
-        context =
-            SpringApplicationBuilder(ServerApplication::class.java, StubModrinth::class.java).run(
-                "--server.port=0",
-                "--server.servlet.session.cookie.secure=false",
-                "--spring.datasource.url=${database.jdbcUrl}",
-                "--spring.datasource.username=${database.username}",
-                "--spring.datasource.password=${database.password}",
-                "--modsync.bootstrap-password-file=$passwordFile",
-                "--modsync.maintenance=false",
-                "--modsync.ai.api-key=$KEY",
-                "--modsync.ai.base-url=${Upstream.url}",
-                "--modsync.ai.daily-limit=2"
-            )
+        context = boot(maintenance = false)
         db = context.getBean(JdbcTemplate::class.java)
-        admin = TestBrowser("http://127.0.0.1:${requireNotNull((context as WebServerApplicationContext).webServer).port}")
-        admin.signIn("admin", "fixture-only-bootstrap-password")
+        admin = signedIn(context)
     }
+
+    private fun boot(maintenance: Boolean) =
+        SpringApplicationBuilder(ServerApplication::class.java, StubModrinth::class.java).run(
+            "--server.port=0",
+            "--server.servlet.session.cookie.secure=false",
+            "--spring.datasource.url=${database.jdbcUrl}",
+            "--spring.datasource.username=${database.username}",
+            "--spring.datasource.password=${database.password}",
+            "--modsync.bootstrap-password-file=${state.resolve("bootstrap-password")}",
+            "--modsync.maintenance=$maintenance",
+            "--modsync.ai.api-key=$KEY",
+            "--modsync.ai.base-url=${Upstream.url}",
+            "--modsync.ai.daily-limit=2"
+        )
+
+    private fun signedIn(running: ConfigurableApplicationContext) =
+        TestBrowser("http://127.0.0.1:${requireNotNull((running as WebServerApplicationContext).webServer).port}")
+            .apply { signIn("admin", "fixture-only-bootstrap-password") }
 
     @AfterAll fun stop() {
         context.close()
@@ -187,6 +193,36 @@ class SuggestionIntegrationTest {
         assertEquals(2, Upstream.adviceRequests.size)
 
         assertEquals(before, listOf("classification_overrides", "manifest_revisions", "publication_history", "public_mod_identity").map(::count))
+    }
+
+    @Test fun searchesByFileNameWhenTheJarDeclaresNoModId() {
+        val bare = ModEntry("fancy-thing-1.2.3.jar", "7".repeat(128), 10, emptyList())
+        val found = admin.call("GET", path(server(bare), bare))
+        assertEquals(200, found.statusCode(), found.body())
+        assertTrue(Upstream.searches.any { "query=fancy-thing&" in it }, "${Upstream.searches}")
+    }
+
+    @Test fun keepsTheResultsOfTheSearchesThatWorked() {
+        val partly = jar('8').copy(modIds = listOf("down", "mine"))
+        val wholly = jar('9').copy(modIds = listOf("down-too"))
+        val server = server(partly, wholly)
+        val found = admin.call("GET", path(server, partly))
+        assertEquals(200, found.statusCode(), found.body())
+        assertEquals(listOf("mine", "other"), wire.decodeFromString<Suggestions>(found.body()).candidates.map { it.slug })
+        val failed = admin.call("GET", path(server, wholly))
+        assertEquals(503, failed.statusCode(), failed.body())
+        assertTrue("MODRINTH_UNAVAILABLE" in failed.body(), failed.body())
+    }
+
+    @Test fun refusesAdviceDuringMaintenance() {
+        val file = jar('0')
+        val server = server(file)
+        boot(maintenance = true).use { frozen ->
+            val sent = Upstream.adviceRequests.size
+            val refused = signedIn(frozen).call("POST", "${path(server, file)}/advice")
+            assertEquals(409, refused.statusCode(), refused.body())
+            assertEquals(sent, Upstream.adviceRequests.size)
+        }
     }
 
     @Test fun refusesFilesThatNeedNoSuggestion() {

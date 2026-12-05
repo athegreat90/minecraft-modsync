@@ -9,7 +9,7 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 ### Added
 
 - **Find on Modrinth** in the **Classify** form of a file that is neither Modrinth verified nor user-created: lists up to five likely projects for the server's loader and Minecraft version. They are hints and never identify or publish the file.
-- Optional Claude advisor (off without an API key): **Ask Claude** compares those projects with the file and picks one or none. It sends the file name, mod ids and jar metadata to Anthropic, is billed, and is limited to 50 requests a day by default (failed requests count and are not retried). New `docker/server/compose.ai.yaml`, and the official `com.anthropic:anthropic-java` dependency.
+- Optional Claude advisor (off without an API key): **Ask Claude** compares those projects with the file and picks one or none. It sends the file name, mod ids and jar metadata to Anthropic, is billed, and is limited to 50 requests a day by default (failed requests count and are not retried, overlapping asks about the same file send one request, and a refused, cut-off or unreadable reply is logged with its reason). New `docker/server/compose.ai.yaml`, and the official `com.anthropic:anthropic-java` dependency.
 
 ### Changed
 

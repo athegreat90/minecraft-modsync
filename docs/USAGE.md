@@ -546,7 +546,7 @@ Clients are not sent your jar: a client-required mod of your own still has to be
 
 ### Hints for unknown mods
 
-In the **Classify** form of a file that is neither Modrinth verified nor user-created, **Find on Modrinth** lists up to five projects found by its mod id (or file name) for the server's loader and Minecraft version. They are hints: nothing is approved or published.
+In the **Classify** form of a file that is neither Modrinth verified nor user-created, **Find on Modrinth** lists up to five projects found by its mod id (or file name) for the server's loader and Minecraft version. If some of those searches fail, the results of the others are shown. They are hints: nothing is approved or published.
 
 **Ask Claude** appears when the advisor is configured. It compares those projects with the file and picks one or none. It is billed to your Anthropic API key and sends the file name, mod ids and jar metadata to Anthropic. To enable it:
 
@@ -559,7 +559,7 @@ In the **Classify** form of a file that is neither Modrinth verified nor user-cr
 | `MODSYNC_AI_MODEL` | `claude-opus-5-5` | Claude model id; use a current model, for example `claude-haiku-5-5` for much lower cost |
 | `MODSYNC_AI_DAILY_LIMIT` | `50` | Requests per UTC day; reset by a restart |
 
-One answer per file and candidate set is remembered until the server restarts. To turn the advisor off, recreate the container without `compose.ai.yaml`. Without Docker, set `MODSYNC_ANTHROPIC_API_KEY` for the server process.
+One answer per file and candidate set is remembered until the server restarts, and simultaneous clicks share one request. A refused, cut-off or unreadable reply is still billed and is not remembered; the server log says why (`Claude gave no usable answer: ...`). To turn the advisor off, recreate the container without `compose.ai.yaml`. Without Docker, set `MODSYNC_ANTHROPIC_API_KEY` for the server process.
 
 ### Managing users
 

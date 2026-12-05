@@ -2,32 +2,42 @@ package de.alexandermora.modsync.server
 
 import com.sun.net.httpserver.HttpServer
 import de.alexandermora.modsync.domain.ModEntry
+import de.alexandermora.modsync.server.suggestion.Advice
 import de.alexandermora.modsync.server.suggestion.Candidate
 import de.alexandermora.modsync.server.suggestion.ClaudeAdvisor
 import de.alexandermora.modsync.server.ui.api.UiProblem
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 private const val ANSWER =
     """{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","stop_sequence":null,"content":[{"type":"text","text":"{\"slug\":\"mine\",\"reason\":\"r\"}"}],"usage":{"input_tokens":1,"output_tokens":1}}"""
 
 /** Advisor behaviour against a local stub of the Claude API. */
+@ExtendWith(OutputCaptureExtension::class)
 class ClaudeAdvisorTest {
     private val entry = ModEntry("mine.jar", "a".repeat(128), 1, listOf("mine"))
 
     private fun candidate(slug: String) = Candidate(slug, slug, "", "https://modrinth.com/mod/$slug", false)
 
-    private fun withClaude(status: Int, body: String, test: (ClaudeAdvisor, AtomicInteger) -> Unit) {
+    private fun withClaude(status: Int, body: String, hold: () -> Unit = {}, test: (ClaudeAdvisor, AtomicInteger) -> Unit) {
         val hits = AtomicInteger()
         val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
         server.createContext("/") { exchange ->
             exchange.requestBody.readAllBytes()
             hits.incrementAndGet()
+            hold()
             val bytes = body.toByteArray()
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(status, bytes.size.toLong())
@@ -64,5 +74,54 @@ class ClaudeAdvisorTest {
     @Test fun `a reply without the expected fields is a failed request`() =
         withClaude(200, """{"stop_reason":"end_turn"}""") { advisor, _ ->
             assertEquals("ADVISOR_FAILED", assertFailsWith<UiProblem> { advisor.advise(entry, listOf(candidate("mine"))) {} }.code)
+        }
+
+    /** Starts a second ask while the first is still waiting for Claude, and returns both outcomes. */
+    private fun overlapping(status: Int, body: String, test: (List<Result<Advice>>, Int) -> Unit) {
+        val arrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val hold = {
+            arrived.countDown()
+            release.await(30, TimeUnit.SECONDS)
+            Unit
+        }
+        withClaude(status, body, hold) { advisor, hits ->
+            val outcomes = arrayOfNulls<Result<Advice>>(2)
+
+            fun ask(slot: Int) = thread { outcomes[slot] = runCatching { advisor.advise(entry, listOf(candidate("mine"))) {} } }
+            val first = ask(0)
+            assertTrue(arrived.await(30, TimeUnit.SECONDS))
+            val second = ask(1)
+            second.join(1000)
+            release.countDown()
+            first.join(30_000)
+            second.join(30_000)
+            test(outcomes.map { requireNotNull(it) }, hits.get())
+        }
+    }
+
+    @Test fun `overlapping asks about one file send one request`() =
+        overlapping(200, ANSWER) { outcomes, hits ->
+            assertEquals(listOf(Advice("mine", "r"), Advice("mine", "r")), outcomes.map { it.getOrThrow() })
+            assertEquals(1, hits)
+        }
+
+    @Test fun `overlapping asks share one failure`() =
+        overlapping(500, """{"type":"error","error":{"type":"api_error","message":"down"}}""") { outcomes, hits ->
+            assertEquals(listOf("ADVISOR_FAILED", "ADVISOR_FAILED"), outcomes.map { (it.exceptionOrNull() as? UiProblem)?.code })
+            assertEquals(1, hits)
+        }
+
+    @Test fun `a refused or cut-off reply is logged with its stop reason`(output: CapturedOutput) =
+        withClaude(200, ANSWER.replace("end_turn", "refusal")) { advisor, _ ->
+            assertEquals(Advice(null, "Claude gave no usable answer"), advisor.advise(entry, listOf(candidate("mine"))) {})
+            assertTrue("no usable answer: stop reason refusal" in output.all, output.all)
+        }
+
+    @Test fun `an unreadable answer is logged without its text`(output: CapturedOutput) =
+        withClaude(200, ANSWER.replace("""{\"slug\":\"mine\",\"reason\":\"r\"}""", "private words")) { advisor, _ ->
+            assertEquals(null, advisor.advise(entry, listOf(candidate("mine"))) {}.slug)
+            assertTrue("no usable answer: unreadable text" in output.all, output.all)
+            assertFalse("private words" in output.all, output.all)
         }
 }
