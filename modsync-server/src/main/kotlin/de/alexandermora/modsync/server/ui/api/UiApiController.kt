@@ -10,6 +10,7 @@ import de.alexandermora.modsync.server.common.notFound
 import de.alexandermora.modsync.server.inventory.InventoryService
 import de.alexandermora.modsync.server.publication.AutoPublicationService
 import de.alexandermora.modsync.server.publication.PublicationPersistence
+import de.alexandermora.modsync.server.suggestion.SuggestionController
 import de.alexandermora.modsync.server.ui.DashboardService
 import de.alexandermora.modsync.server.ui.ServerPage
 import de.alexandermora.modsync.server.ui.ServerRow
@@ -288,7 +289,7 @@ class UiProblem(
 ) : RuntimeException(text)
 
 /** Answers [UiProblem] refusals raised by [UiApiController] with a [Problem] body. */
-@RestControllerAdvice(assignableTypes = [UiApiController::class])
+@RestControllerAdvice(assignableTypes = [UiApiController::class, SuggestionController::class])
 @Order(Ordered.HIGHEST_PRECEDENCE)
 class UiApiProblems {
     /**

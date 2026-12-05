@@ -559,3 +559,10 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - The 0.9.0 development pre-release (`4ac135f`) replaced 0.6.5 in production, server then agent, with images pinned by digest. A database dump and a copy of each `.env` were taken first. Schema went from 6 to 8; both containers were healthy and the server log had no errors.
 - Field finding: a file Modrinth does not know stayed in review after being classified `Server only`. Registering it as user-created with that classification published the next revision. The Classify form gives no hint of this (possible UI improvement).
 - The external-database dump and restore commands in `docs/USAGE.md` 7.1 were run once against a throwaway `mariadb:11.4.14` without TLS.
+
+## Session 2026-12-05: phase 8, hints for unknown mods (branch `feat/mod-suggestions`)
+
+- The user chose "Search + Claude". Suggestions are on demand, not stored and never publish, so there is no migration and resolution is unchanged.
+- The official `com.anthropic:anthropic-java` SDK replaces the planned `java.net.http` adapter; a `DiscoveryAdvisor` interface was not added for a single implementation. Default model `claude-opus-5-5`, effort low, 4000 output tokens, default refusal fallbacks, no tools.
+- The daily limit and the remembered answers live in memory. The current SDK sends API keys as `Authorization: Bearer`.
+- Tested against a local stub of both services only. No request was ever sent to the real Claude API, so model ids, structured output and fallbacks are unverified against it.
