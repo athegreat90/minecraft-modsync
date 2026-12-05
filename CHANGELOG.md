@@ -6,8 +6,13 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-05
+
+Upgrading from 0.8.0 runs the additive migration V8; back up the database first.
+
 ### Added
 
+- Version 0.9.0.
 - Regression tests for the upgrade of a V6 database, the 503 and 409 answers of the manifest preview, and the refusal of a publication after a policy change.
 - The server page marks files as `Modrinth verified` and approvals as `Auto-resolved`, and shows `Temporary failure` while the newest publication attempt could not reach Modrinth.
 - Metrics on the Prometheus endpoint for publication outcomes, files by resolution result, identification time, registered user-created mods, and Modrinth requests, failures and cache use (see `docs/deployment/grafana.md`).

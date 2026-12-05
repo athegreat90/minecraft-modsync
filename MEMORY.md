@@ -551,3 +551,4 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 ## Session 2026-12-05: remaining resolution badges
 
 - `Temporary failure` is shown per publication: no per-file resolution is stored. `Auto-resolved` is recognised by the approval reason prefix automatic publication writes, so a hand-typed reason starting the same way would match.
+- Version 0.9.0 (plan phases 5-7). Merging publishes a `v0.9.0-dev` pre-release; a stable release and the deployment stay separate actions. Optional AI (phase 8) is deferred.

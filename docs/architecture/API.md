@@ -53,7 +53,7 @@ Used only by the Angular administration interface; it is **not** part of the cli
 |---|---|
 | GET `/ui/api/session` | Username and role of the signed-in administrator |
 | GET `/ui/api/overview` | Servers with publication policy |
-| GET `/ui/api/servers/{id}` | One server: inventory, manifest, coverage, history |
+| GET `/ui/api/servers/{id}` | One server: inventory, manifest, coverage, history; each entry has `modrinthVerified` and `autoResolved` |
 | PUT `/ui/api/servers/{id}/publication-policy` | `{"policy"}` |
 | PUT `/ui/api/servers/{id}/classification` | `{"sha512","classification","reason"}` |
 | POST `/ui/api/servers/{id}/reevaluate` | Re-run automatic publication |
