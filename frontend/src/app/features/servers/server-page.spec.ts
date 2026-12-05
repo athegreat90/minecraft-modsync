@@ -121,6 +121,13 @@ describe('ServerPageView mods table', () => {
     expect(options).not.toContain('TRUSTED_AUTO');
   });
 
+  it('marks files Modrinth verified and approvals automatic publication recorded', async () => {
+    const fixture = await open([{ ...entry(1), modrinthVerified: true, autoResolved: true } as ReturnType<typeof entry>]);
+
+    const badges = Array.from(root(fixture).querySelectorAll('#mods-table .badge')).map((b) => b.textContent?.trim());
+    expect(badges).toEqual(['Server only', 'Modrinth verified', 'Auto-resolved']);
+  });
+
   it('shows only unreviewed mods when Needs review is ticked', async () => {
     const fixture = await open([entry(1, null), entry(2), entry(3, null)]);
 
@@ -225,5 +232,26 @@ describe('ServerPageView loading', () => {
     expect(root(fixture).querySelector('[role="status"]')?.textContent).toContain('Loading server…');
     expect(root(fixture).querySelector('.placeholder-glow')).not.toBeNull();
     http.expectOne('/ui/api/servers/s1');
+  });
+});
+
+describe('ServerPageView temporary failure', () => {
+  const attempt = (id: number, outcome: string) => ({ id, scanId: 's', policy: 'TRUSTED_AUTO', outcome, revision: null, detail: 'd', actor: 'system', createdAt: '2026-12-05T00:00:00Z' });
+
+  async function openWith(history: unknown[]): Promise<string> {
+    const fixture = TestBed.createComponent(ServerPageView);
+    fixture.componentRef.setInput('id', 's1');
+    fixture.detectChanges();
+    http.expectOne('/ui/api/servers/s1').flush({ ...pageWith([entry(1)]), history });
+    await settle(fixture);
+    return root(fixture).textContent ?? '';
+  }
+
+  it('says so when the newest attempt could not reach Modrinth', async () => {
+    expect(await openWith([attempt(2, 'TEMPORARILY_UNAVAILABLE'), attempt(1, 'PUBLISHED')])).toContain('Temporary failure');
+  });
+
+  it('says nothing once a later attempt succeeded', async () => {
+    expect(await openWith([attempt(2, 'PUBLISHED'), attempt(1, 'TEMPORARILY_UNAVAILABLE')])).not.toContain('Temporary failure');
   });
 });

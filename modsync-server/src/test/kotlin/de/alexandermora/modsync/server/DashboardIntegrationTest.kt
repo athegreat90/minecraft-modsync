@@ -152,10 +152,29 @@ class DashboardIntegrationTest {
         listOf("unreviewed-mod.jar", "client-mod.jar", "player-main", "MISSING_MODS", "\"unreviewed\":1").forEach { assertTrue(page.body().contains(it), it) }
     }
 
+    /** The server page says which files Modrinth verified and which approvals automatic publication recorded. */
+    private fun assertResolutionMarks(
+        browser: TestBrowser,
+        server: String
+    ) {
+        val hash = "c".repeat(128)
+
+        fun page() = browser.json("GET", "/ui/api/servers/$server").body()
+        db.update("DELETE FROM public_mod_identity")
+        db.update("INSERT INTO classification_overrides (server_id, sha512, classification, reason) VALUES (?,?,?,?)", server, hash, "SERVER_ONLY", "Checked by hand")
+        listOf("\"modrinthVerified\":false", "\"autoResolved\":false").forEach { assertTrue(page().contains(it), it) }
+
+        db.update("INSERT INTO public_mod_identity (sha512, server_id, project_id, version_id, classification, provenance, artifact, verified_at) VALUES (?,?,?,?,?,?,?,?)", hash, server, "proj", "ver", "SERVER_ONLY", "test", "{}", java.sql.Timestamp.from(java.time.Instant.now()))
+        db.update("UPDATE classification_overrides SET reason=? WHERE server_id=?", "Automatically inherited from trusted project proj", server)
+        listOf("\"modrinthVerified\":true", "\"autoResolved\":true").forEach { assertTrue(page().contains(it), it) }
+        db.update("DELETE FROM classification_overrides WHERE server_id=?", server)
+    }
+
     /** Approving a classification and requesting re-evaluation work through CSRF-protected calls. */
     @Test fun classifyAndReevaluate() {
         val server = seedDataServer()
         val browser = admin()
+        assertResolutionMarks(browser, server)
         val path = "/ui/api/servers/$server/classification"
         val hash = "c".repeat(128)
 

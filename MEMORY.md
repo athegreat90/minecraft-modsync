@@ -547,3 +547,7 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - Metrics: names and tags are fixed sets, no identifiers. The Modrinth module stays free of Micrometer: it exposes `stats()` and the server publishes it. Manifest preview is not counted in the publication meters (its Modrinth requests are).
 - Independent verifier blocker: a retry replaced a manifest published by hand after the outage, because manual publication writes no history row. First fixed by comparing creation times. Open advisories: about 24 history rows a day per server during a permanent outage; the cache hit ratio counts the preview of a publication; one hanging evaluation still delays new snapshots on the single publication thread.
 - Review `review-3989a071ec78433b` warnings fixed: comparing times missed a publication made while an attempt was in flight, so the outage row now stores the revision in place and a retry publishes only on top of it (outage rows written before this change carry none and are not retried once a manifest exists). Retries without a history row back off in memory; one pass is queued at a time and ends at the first server still unavailable.
+
+## Session 2026-12-05: remaining resolution badges
+
+- `Temporary failure` is shown per publication: no per-file resolution is stored. `Auto-resolved` is recognised by the approval reason prefix automatic publication writes, so a hand-typed reason starting the same way would match.

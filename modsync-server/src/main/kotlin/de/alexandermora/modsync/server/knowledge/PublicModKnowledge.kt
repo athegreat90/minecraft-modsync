@@ -14,6 +14,8 @@ import org.hibernate.Length
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Query
+import org.springframework.data.repository.query.Param
 import org.springframework.stereotype.Repository
 import org.springframework.stereotype.Service
 import java.io.Serializable
@@ -67,6 +69,12 @@ interface PublicModIdentityRepository : JpaRepository<PublicModIdentity, PublicM
     /** Records of any server for the given hashes. */
     fun findBySha512In(hashes: Collection<String>): List<PublicModIdentity>
 
+    /** Which of the hashes are recorded, without loading their metadata. */
+    @Query("select distinct i.sha512 from PublicModIdentity i where i.sha512 in :hashes")
+    fun recorded(
+        @Param("hashes") hashes: Collection<String>
+    ): List<String>
+
     /** Records of one server for the given hashes. */
     fun findByServerIdAndSha512In(
         serverId: String,
@@ -86,6 +94,14 @@ interface PublicModKnowledge {
      * @return Modrinth metadata (classification UNKNOWN, no evidence) by hash; other hashes are absent.
      */
     fun verified(hashes: List<String>): Map<String, Artifact>
+
+    /**
+     * Tells which exact files are verified, without reading their metadata.
+     *
+     * @param hashes Artifact SHA-512 digests.
+     * @return The verified ones.
+     */
+    fun verifiedHashes(hashes: List<String>): Set<String>
 
     /**
      * Collects every classification published for projects, across servers.
@@ -116,6 +132,8 @@ class StoredPublicModKnowledge(private val identities: PublicModIdentityReposito
         } else {
             identities.findBySha512In(hashes).sortedBy { it.verifiedAt }.associate { it.sha512 to wire.decodeFromString<Artifact>(it.artifact) }
         }
+
+    override fun verifiedHashes(hashes: List<String>): Set<String> = if (hashes.isEmpty()) emptySet() else identities.recorded(hashes).toSet()
 
     override fun classifications(projects: Set<String>): Map<String, Set<Classification>> =
         if (projects.isEmpty()) {

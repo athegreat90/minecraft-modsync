@@ -14,6 +14,8 @@ class FakeKnowledge : PublicModKnowledge {
 
     override fun verified(hashes: List<String>) = identities.filterKeys { it in hashes }
 
+    override fun verifiedHashes(hashes: List<String>) = verified(hashes).keys
+
     override fun classifications(projects: Set<String>): Map<String, Set<Classification>> {
         classificationsFailure?.let { throw it }
         return this.projects.filterKeys { it in projects }

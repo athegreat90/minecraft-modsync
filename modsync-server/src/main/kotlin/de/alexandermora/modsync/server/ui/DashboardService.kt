@@ -9,6 +9,8 @@ import de.alexandermora.modsync.protocol.ServerCoverage
 import de.alexandermora.modsync.protocol.ServerInfo
 import de.alexandermora.modsync.server.clientinventory.CoverageService
 import de.alexandermora.modsync.server.inventory.InventoryService
+import de.alexandermora.modsync.server.knowledge.PublicModKnowledge
+import de.alexandermora.modsync.server.publication.AUTO_RESOLVED
 import de.alexandermora.modsync.server.publication.ManifestGateway
 import de.alexandermora.modsync.server.publication.PublicationPersistence
 import de.alexandermora.modsync.server.usercreated.UserCreatedMatch
@@ -50,6 +52,8 @@ data class UserCreatedState(val registrationId: Long, val global: Boolean, val s
  * @property modIds Mod ids the file declares.
  * @property modVersion Version of its first mod, if declared.
  * @property userCreated Matching user-created registration, if any.
+ * @property modrinthVerified Whether a publication already had Modrinth verify this exact file.
+ * @property autoResolved Whether automatic publication recorded the approval from earlier evidence.
  */
 @Serializable
 data class EntryRow(
@@ -59,7 +63,9 @@ data class EntryRow(
     val classification: String?,
     val modIds: List<String>,
     val modVersion: String?,
-    val userCreated: UserCreatedState?
+    val userCreated: UserCreatedState?,
+    val modrinthVerified: Boolean,
+    val autoResolved: Boolean
 )
 
 /**
@@ -105,6 +111,7 @@ data class ServerPage(
  * @property coverage Coverage computation.
  * @property persistence Publication policy and history storage.
  * @property registry User-created mods, read without recording anything.
+ * @property knowledge Files Modrinth already verified.
  */
 @Service
 class DashboardService(
@@ -112,7 +119,8 @@ class DashboardService(
     private val manifests: ManifestGateway,
     private val coverage: CoverageService,
     private val persistence: PublicationPersistence,
-    private val registry: UserCreatedService
+    private val registry: UserCreatedService,
+    private val knowledge: PublicModKnowledge
 ) {
     /**
      * Lists all servers with their publication policies, using two queries.
@@ -145,11 +153,23 @@ class DashboardService(
         val policy = persistence.policy(id) ?: PublicationPolicy.MANUAL
         val scanned = server.snapshotId?.let { scan -> inventory.entries(scan) }.orEmpty()
         val own = registry.describe(server, scanned)
+        val verified = knowledge.verifiedHashes(scanned.map { it.sha512 })
         val entries =
             scanned.map { entry ->
-                val approval = approvals[entry.sha512]?.classification
+                val override = approvals[entry.sha512]
+                val approval = override?.classification
                 val state = own[entry.sha512]?.let { (mod, match) -> UserCreatedState(mod.id, mod.serverId == null, statusOf(policy, match, approval)) }
-                EntryRow(entry.fileName, entry.sha512, entry.sha512.take(SHORT_HASH), approval, declaredModIds(entry), entry.mods.firstOrNull()?.version, state)
+                EntryRow(
+                    entry.fileName,
+                    entry.sha512,
+                    entry.sha512.take(SHORT_HASH),
+                    approval,
+                    declaredModIds(entry),
+                    entry.mods.firstOrNull()?.version,
+                    state,
+                    entry.sha512 in verified,
+                    override?.reason?.startsWith(AUTO_RESOLVED) == true
+                )
             }
         val manifest: Manifest? = manifests.latest(id)
         return ServerPage(

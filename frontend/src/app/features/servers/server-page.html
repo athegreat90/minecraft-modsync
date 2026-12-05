@@ -37,6 +37,9 @@
               Re-evaluate now
             </button>
           </p>
+          @if (p.history[0]?.outcome === 'TEMPORARILY_UNAVAILABLE') {
+            <p><span class="badge text-bg-warning">Temporary failure</span> Modrinth was unavailable at the last attempt.</p>
+          }
           @if (p.history.length > 0) {
             <table class="table ms-table-stack align-middle mb-0">
               <thead><tr><th>When</th><th>Outcome</th><th>Revision</th><th>Detail</th><th>Actor</th></tr></thead>
@@ -166,6 +169,8 @@
                     <div class="d-flex flex-wrap gap-1">
                     @if (e.classification) { <span class="badge text-bg-success">{{ e.classification | msLabel }}</span> }
                     @else { <span class="badge text-bg-warning">Unreviewed</span> }
+                    @if (e.modrinthVerified) { <span class="badge border text-body">Modrinth verified</span> }
+                    @if (e.autoResolved) { <span class="badge border text-body">Auto-resolved</span> }
                     @if (e.userCreated; as mine) {
                       @switch (mine.status) {
                         @case ('EXCLUDED') { <span class="badge border text-body">User-Created: external review excluded</span> }
