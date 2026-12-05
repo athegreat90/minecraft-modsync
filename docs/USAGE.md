@@ -97,7 +97,7 @@ Manual equivalent (needs Docker Compose >= 2.24), with `MODSYNC_DB_URL`/`MODSYNC
 ```bash
 docker compose --env-file .env -f compose.yaml -f compose.external-db.yaml up -d --build modsync-server
 ```
-The `db_password` secret must contain the DB user's password. The bundled-DB backup scripts do not apply; use `mariadb-dump` on your DB host.
+The `db_password` secret must contain the DB user's password. The bundled-DB backup scripts do not apply; see [7.1](#71-back-up-and-restore-an-external-mariadb).
 
 ## 3. Administrator: log in and drive the API
 
@@ -365,7 +365,40 @@ modsync interactive --tui-home DIR   # JLine TUI from modsync-client-tui (or env
 scripts/backup/export.sh docker/server/compose.yaml backup.sql        # refuses to overwrite; writes backup.sql.sha256
 MODSYNC_RESTORE_CONFIRMED=fresh-database scripts/backup/import.sh docker/server/compose.yaml backup.sql
 ```
-These scripts target the bundled `mariadb` service; with an external MariaDB ([2.1](#21-use-an-existing-external-mariadb-instead-of-the-bundled-one)) back up with `mariadb-dump`. Restore only into an isolated, fresh database. Set `MODSYNC_MAINTENANCE` in `.env` and recreate the container for maintenance mode. See [HOST_MIGRATION.md](../HOST_MIGRATION.md) and [DATABASE.md](../DATABASE.md).
+These scripts target the bundled `mariadb` service; with an external MariaDB ([2.1](#21-use-an-existing-external-mariadb-instead-of-the-bundled-one)) use [7.1](#71-back-up-and-restore-an-external-mariadb). Restore only into an isolated, fresh database. Set `MODSYNC_MAINTENANCE` in `.env` and recreate the container for maintenance mode. See [HOST_MIGRATION.md](../HOST_MIGRATION.md) and [DATABASE.md](../DATABASE.md).
+
+### 7.1 Back up and restore an external MariaDB
+
+Run this from the directory that holds `secrets/`. The password is read inside a temporary container, so it appears neither on the command line nor in the output. Replace the host and user with yours.
+
+```bash
+set -o pipefail
+umask 077
+docker run --rm --user root --entrypoint sh \
+  -v "$PWD/secrets/db_password:/run/secrets/db_password:ro" \
+  -v "$PWD/secrets/db_ca:/run/secrets/db_ca:ro" \
+  mariadb:11.4.14 -c 'MYSQL_PWD="$(cat /run/secrets/db_password)" exec mariadb-dump -h db.example.org -u modsync \
+    --ssl-ca=/run/secrets/db_ca --ssl-verify-server-cert --single-transaction --quick --hex-blob --triggers modsync' \
+  | gzip > modsync-backup.sql.gz
+gzip -t modsync-backup.sql.gz && zcat modsync-backup.sql.gz | tail -1   # must print "-- Dump completed ..."
+```
+
+- Without TLS to the database, drop the `db_ca` mount and the two `--ssl` options.
+- Add `--network host` if the database name only resolves on the Docker host.
+- The dump holds account data: keep it readable by the operator only.
+
+To restore, create an empty database that the user may write, then pipe the dump into the `mariadb` client of the same image: `zcat modsync-backup.sql.gz | docker run --rm -i ... -c 'MYSQL_PWD="$(cat /run/secrets/db_password)" exec mariadb -h db.example.org -u modsync <empty-database>'`, with the same mounts and TLS options.
+
+### 7.2 Upgrade a deployment
+
+1. Read the [changelog](../CHANGELOG.md) from your version to the target, and [DATABASE.md](../DATABASE.md) for each new migration. Compare your compose files with the target's.
+2. Take the image names and digests from the release asset `release-manifest.json` (`images.server`, `images.agent`).
+3. Back up the database ([7](#7-backup-restore-maintenance) or [7.1](#71-back-up-and-restore-an-external-mariadb)) and copy each `.env`.
+4. Server: change only the image in `.env` (`MODSYNC_SERVER_IMAGE=<image>@<digest>`, or `MODSYNC_VERSION=<tag>` with the [deploy scripts](#11-deploy-scripts-one-per-phase) layout). Run `docker compose up -d --wait` with the same `-f` files the deployment already uses.
+5. Check that the container is healthy, that its log reports the expected Flyway schema version and no errors, and that you can sign in.
+6. Agent: the same with `MODSYNC_AGENT_IMAGE` (or `MODSYNC_VERSION`). Its log should show a scan.
+
+To roll back, restore the `.env` copy and recreate the container. Migrations stay applied: follow the rollback notes in [DATABASE.md](../DATABASE.md) for each one, or restore the backup into a fresh database.
 
 ## 8. Developer commands
 
@@ -506,6 +539,7 @@ Mods you wrote yourself are usually unknown to Modrinth and keep automatic publi
 - Under **Trusted auto** the registration's classification publishes it. Without a classification the file shows "User-Created: classification required".
 - Under **Review unknown** each exact file still needs approval: use **Classify** on the server page.
 - "User-Created: compatibility conflict" means the jar declares a Minecraft range that does not include the server's version.
+- **Classify** alone does not publish a file Modrinth does not know, even as `Server only`: automatic publication also has to identify it. Register it as above, or publish a manifest by hand once ([3.4](#34-publish-workflow-after-the-agent-has-scanned)); automatic publication then carries that exact file over. Prefer the manual publication for a jar you did not write, because a registration trusts any file with the same mod ids.
 - **My mods** lists every registration: search, sort, edit, disable, enable or remove. Editing approves no file.
 
 Clients are not sent your jar: a client-required mod of your own still has to be installed there by hand. Any jar claiming the same mod ids on a covered server inherits the registration.
