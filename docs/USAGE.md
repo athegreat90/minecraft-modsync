@@ -556,7 +556,7 @@ In the **Classify** form of a file that is neither Modrinth verified nor user-cr
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MODSYNC_AI_MODEL` | `claude-opus-5-5` | Claude model id; use a current model, for example `claude-haiku-5-5` for much lower cost |
+| `MODSYNC_AI_MODEL` | `claude-haiku-5-5` | Claude model id; use a current model, for example `claude-opus-5-5` for a more capable and much costlier one, which also gets Anthropic's refusal fallbacks |
 | `MODSYNC_AI_DAILY_LIMIT` | `50` | Requests per UTC day; reset by a restart |
 
 One answer per file and candidate set is remembered until the server restarts, and simultaneous clicks share one request. A refused, cut-off or unreadable reply is still billed and is not remembered; the server log says why (`Claude gave no usable answer: ...`). To turn the advisor off, recreate the container without `compose.ai.yaml`. Without Docker, set `MODSYNC_ANTHROPIC_API_KEY` for the server process.

@@ -29,13 +29,16 @@ private const val ANSWER =
 class ClaudeAdvisorTest {
     private val entry = ModEntry("mine.jar", "a".repeat(128), 1, listOf("mine"))
 
+    /** Body of the last request the stub received. */
+    @Volatile private var request = ""
+
     private fun candidate(slug: String) = Candidate(slug, slug, "", "https://modrinth.com/mod/$slug", false)
 
     private fun withClaude(status: Int, body: String, hold: () -> Unit = {}, limit: Int = 5, test: (ClaudeAdvisor, AtomicInteger) -> Unit) {
         val hits = AtomicInteger()
         val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
         server.createContext("/") { exchange ->
-            exchange.requestBody.readAllBytes()
+            request = exchange.requestBody.readAllBytes().toString(Charsets.UTF_8)
             hits.incrementAndGet()
             hold()
             val bytes = body.toByteArray()
@@ -56,6 +59,12 @@ class ClaudeAdvisorTest {
             val first = advisor.advise(entry, listOf(candidate("mine"), candidate("other"))) {}
             assertEquals(first, advisor.advise(entry, listOf(candidate("other"), candidate("mine"))) {})
             assertEquals(1, hits.get())
+        }
+
+    @Test fun `a model that accepts refusal fallbacks asks for them`() =
+        withClaude(200, ANSWER) { advisor, _ ->
+            advisor.advise(entry, listOf(candidate("mine"))) {}
+            assertTrue("\"fallbacks\"" in request, request)
         }
 
     @Test fun `a refused key is reported without echoing it`() =

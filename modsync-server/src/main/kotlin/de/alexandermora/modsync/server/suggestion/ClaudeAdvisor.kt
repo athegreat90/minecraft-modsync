@@ -75,7 +75,7 @@ data class Advice(val slug: String?, val reason: String)
 @Component
 class ClaudeAdvisor(
     @Value($$"${modsync.ai.api-key:}") apiKey: String,
-    @Value($$"${modsync.ai.model:claude-opus-5-5}") private val model: String,
+    @Value($$"${modsync.ai.model:claude-haiku-5-5}") private val model: String,
     @Value($$"${modsync.ai.daily-limit:50}") private val dailyLimit: Int,
     @Value($$"${modsync.ai.base-url:https://api.anthropic.com}") baseUrl: String
 ) : AutoCloseable {

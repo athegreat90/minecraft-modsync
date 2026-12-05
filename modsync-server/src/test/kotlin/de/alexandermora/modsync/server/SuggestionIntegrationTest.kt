@@ -55,7 +55,7 @@ private object Upstream {
                     if (exchange.requestURI.path.endsWith("/messages")) {
                         adviceRequests += exchange.requestHeaders.getFirst("Authorization") to request
                         val text = JsonPrimitive("""{"slug":"$chosen","reason":"Same mod id"}""")
-                        """{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","stop_sequence":null,"content":[{"type":"text","text":$text}],"usage":{"input_tokens":1,"output_tokens":1}}"""
+                        """{"id":"msg_1","type":"message","role":"assistant","model":"claude-haiku-5-5","stop_reason":"end_turn","stop_sequence":null,"content":[{"type":"text","text":$text}],"usage":{"input_tokens":1,"output_tokens":1}}"""
                     } else {
                         searches += URLDecoder.decode(exchange.requestURI.rawQuery.orEmpty(), Charsets.UTF_8)
                         if ("query=odd" in exchange.requestURI.rawQuery.orEmpty()) {
@@ -181,7 +181,8 @@ class SuggestionIntegrationTest {
         assertFalse(KEY in advised.body() + found.body())
         val (key, sent) = Upstream.adviceRequests.single()
         assertEquals("Bearer $KEY", key)
-        assertTrue("mine-a.jar" in sent && "authors=" in sent && "claude-opus-5-5" in sent, sent)
+        assertTrue("mine-a.jar" in sent && "authors=" in sent && "claude-haiku-5-5" in sent, sent)
+        assertFalse("\"fallbacks\"" in sent, "the default model has no server-side fallback: $sent")
         assertFalse("\"tools\"" in sent, sent)
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM audit_events WHERE action = 'suggestion-advised'", Int::class.java))
 
