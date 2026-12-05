@@ -6,6 +6,10 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+### Changed
+
+- The **Classify** form warns, for files not yet verified or registered as user-created, that classifying alone does not publish a file Modrinth does not know, and says what to do instead.
+
 ### Added
 
 - Documentation: backing up and restoring an external MariaDB, upgrading and rolling back a deployment, and why **Classify** alone does not publish a file Modrinth does not know.
