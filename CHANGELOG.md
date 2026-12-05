@@ -6,6 +6,10 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+### Added
+
+- Documentation: backing up and restoring an external MariaDB, upgrading and rolling back a deployment, and why **Classify** alone does not publish a file Modrinth does not know.
+
 ## [0.9.0] - 2026-12-05
 
 Upgrading from 0.8.0 runs the additive migration V8; back up the database first.

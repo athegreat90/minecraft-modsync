@@ -553,3 +553,9 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - `Temporary failure` is shown per publication: no per-file resolution is stored. `Auto-resolved` is recognised by the approval reason prefix automatic publication writes, so a hand-typed reason starting the same way would match.
 - Version 0.9.0 (plan phases 5-7). Merging publishes a `v0.9.0-dev` pre-release; a stable release and the deployment stay separate actions. Optional AI (phase 8) is deferred.
 - Manual publication writes no history row, so `Temporary failure` is shown only while the failed attempt's revision is still the manifest revision (review `review-32467b34e650f4ed`).
+
+## Session 2026-12-05: 0.9.0 deployed; upgrade guide (branch `docs/upgrade-and-backup`)
+
+- The 0.9.0 development pre-release (`4ac135f`) replaced 0.6.5 in production, server then agent, with images pinned by digest. A database dump and a copy of each `.env` were taken first. Schema went from 6 to 8; both containers were healthy and the server log had no errors.
+- Field finding: a file Modrinth does not know stayed in review after being classified `Server only`. Registering it as user-created with that classification published the next revision. The Classify form gives no hint of this (possible UI improvement).
+- The external-database dump and restore commands in `docs/USAGE.md` 7.1 were run once against a throwaway `mariadb:11.4.14` without TLS.
