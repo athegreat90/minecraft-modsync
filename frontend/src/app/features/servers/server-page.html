@@ -37,7 +37,7 @@
               Re-evaluate now
             </button>
           </p>
-          @if (p.history[0]?.outcome === 'TEMPORARILY_UNAVAILABLE') {
+          @if (p.history[0]?.outcome === 'TEMPORARILY_UNAVAILABLE' && p.history[0].revision === p.manifestRevision) {
             <p><span class="badge text-bg-warning">Temporary failure</span> Modrinth was unavailable at the last attempt.</p>
           }
           @if (p.history.length > 0) {

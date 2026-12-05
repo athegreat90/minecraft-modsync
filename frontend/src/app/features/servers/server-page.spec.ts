@@ -236,7 +236,7 @@ describe('ServerPageView loading', () => {
 });
 
 describe('ServerPageView temporary failure', () => {
-  const attempt = (id: number, outcome: string) => ({ id, scanId: 's', policy: 'TRUSTED_AUTO', outcome, revision: null, detail: 'd', actor: 'system', createdAt: '2026-12-05T00:00:00Z' });
+  const attempt = (id: number, outcome: string, revision = 2) => ({ id, scanId: 's', policy: 'TRUSTED_AUTO', outcome, revision, detail: 'd', actor: 'system', createdAt: '2026-12-05T00:00:00Z' });
 
   async function openWith(history: unknown[]): Promise<string> {
     const fixture = TestBed.createComponent(ServerPageView);
@@ -249,6 +249,10 @@ describe('ServerPageView temporary failure', () => {
 
   it('says so when the newest attempt could not reach Modrinth', async () => {
     expect(await openWith([attempt(2, 'TEMPORARILY_UNAVAILABLE'), attempt(1, 'PUBLISHED')])).toContain('Temporary failure');
+  });
+
+  it('says nothing once a manifest was published after the failed attempt', async () => {
+    expect(await openWith([attempt(1, 'TEMPORARILY_UNAVAILABLE', 1)])).not.toContain('Temporary failure');
   });
 
   it('says nothing once a later attempt succeeded', async () => {

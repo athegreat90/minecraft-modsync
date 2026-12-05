@@ -168,6 +168,7 @@ class DashboardIntegrationTest {
         db.update("UPDATE classification_overrides SET reason=? WHERE server_id=?", "Automatically inherited from trusted project proj", server)
         listOf("\"modrinthVerified\":true", "\"autoResolved\":true").forEach { assertTrue(page().contains(it), it) }
         db.update("DELETE FROM classification_overrides WHERE server_id=?", server)
+        db.update("DELETE FROM public_mod_identity WHERE server_id=?", server)
     }
 
     /** Approving a classification and requesting re-evaluation work through CSRF-protected calls. */

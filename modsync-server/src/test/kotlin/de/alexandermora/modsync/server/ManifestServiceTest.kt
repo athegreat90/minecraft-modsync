@@ -115,7 +115,11 @@ class ManifestServiceTest {
         val refused = assertFailsWith<ResponseStatusException> { service.publish("admin", candidate, request.scanId) }
 
         assertEquals(HttpStatus.CONFLICT, refused.statusCode)
+        assertEquals("Classification policy changed; preview again", refused.reason)
         assertEquals(emptyList(), knowledge.recorded)
+        server.policyRevision -= 1
+        service.publish("admin", candidate, request.scanId)
+        assertEquals(listOf(candidate), knowledge.recorded)
     }
 
     /** Prepares a server with one scanned, approved, downloadable file and returns the request that previews it. */
