@@ -623,3 +623,9 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - Found while bumping: the 0.10.2 `sed` had rewritten `qified` in `frontend/package-lock.json` to 0.10.2 (restored to 0.10.1), and the `User-Agent` strings had stayed at 0.10.1. Bump only lines 3 and 9 of the lockfile and check the diff with `git diff frontend/package-lock.json`.
 - Version 0.10.3, no migration. Merging publishes a `v0.10.3-dev` pre-release; the deployment follows the 0.10.2 procedure (server only, three compose files).
 - Still open: the agent stays at 0.9.0; Ask Claude has never reached the real Anthropic API (key, billing and model access unverified); no stable release.
+
+### 0.10.3 release and deployment (2026-12-06)
+
+- PR #72 (`5f8f592`) merged after a green `validate`, `integration` and `frontend`; the first Sonar run failed with an HTTP 500 from SonarQube's `new_code_periods/show` (the endpoint answered 200 minutes later), the retry passed the gate. Release `v0.10.3-dev.20261206150122.5f8f592...` published; server digest `sha256:74bb7b27...39f4`.
+- Deployed the server only on 192.168.68.79 with the 0.10.2 procedure: `.env` copied to `.env.bak-deploy-0103`, only `MODSYNC_SERVER_IMAGE` changed (tag plus digest), recreated with the three compose files. Healthy, 0 errors and 0 warnings in the log, public login 200, the Anthropic key mounted, `MODSYNC_AI_MODEL=claude-haiku-5-5`, daily limit 50.
+- Not verified: the 404 path against the real Modrinth (only the stub of `SuggestionIntegrationTest`). The agent stays on `v0.9.0-dev.20261205120114.4ac135f...`; the review's advisory (log when the exact lookup falls back) is not implemented.
