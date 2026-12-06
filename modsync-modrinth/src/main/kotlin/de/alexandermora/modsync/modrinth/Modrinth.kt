@@ -108,7 +108,7 @@ class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) 
         val wait = resumeAt.get() - System.currentTimeMillis()
         if (wait > 0) Thread.sleep(wait)
         val builder = HttpRequest.newBuilder(endpoint.resolve(path)).timeout(Duration.ofSeconds(30))
-            .header("User-Agent", "Minecraft-ModSync/0.10.1 (self-hosted mod inventory)")
+            .header("User-Agent", "Minecraft-ModSync/0.10.3 (self-hosted mod inventory)")
         if (body != null) builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body))
         slots.acquire()
         try {

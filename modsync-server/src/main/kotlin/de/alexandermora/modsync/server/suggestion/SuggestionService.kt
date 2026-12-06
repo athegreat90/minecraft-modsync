@@ -140,7 +140,7 @@ class SuggestionService(
         return entry to candidates.take(CANDIDATES)
     }
 
-    /** The project Modrinth says this exact file belongs to, or null when it does not know the file or cannot answer. */
+    /** The project Modrinth says this exact file belongs to, or null when it does not know the file, cannot answer or refuses the project. */
     private fun exactFile(sha512: String): Candidate? =
         try {
             modrinth
@@ -150,6 +150,9 @@ class SuggestionService(
                 ?.contentOrNull
                 ?.let { candidate(modrinth.project(it), emptySet(), exact = true) }
         } catch (_: ModrinthUnavailable) {
+            null
+        } catch (_: IllegalStateException) {
+            // Modrinth answered a non-retryable status (404 for a project it just identified): the search can still help.
             null
         }
 
