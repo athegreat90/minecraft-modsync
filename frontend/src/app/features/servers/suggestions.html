@@ -7,19 +7,24 @@
       @if (found.candidates.length === 0) {
         <p class="mt-2 mb-0" role="status">Modrinth returned no likely project.</p>
       } @else {
-        <p class="text-body-secondary mt-2">These are hints. They do not identify or publish the file.</p>
+        @if (found.candidates[0].exactFile) {
+          <p class="text-body-secondary mt-2">Modrinth knows this exact file. Classify and approve it; the next publication can publish it.</p>
+        } @else {
+          <p class="text-body-secondary mt-2">These are hints. They do not identify or publish the file.</p>
+        }
         <ul class="list-unstyled">
           @for (c of found.candidates; track c.slug) {
             <li class="mb-2 text-break">
               <a [href]="c.url" target="_blank" rel="noopener noreferrer">{{ c.title || c.slug }}</a>
               <code class="ms-1">{{ c.slug }}</code>
+              @if (c.exactFile) { <span class="badge text-bg-success ms-1">Exact file on Modrinth</span> }
               @if (c.matchesModId) { <span class="badge border text-body ms-1">Matches mod id</span> }
               @if (s.advice?.slug === c.slug) { <span class="badge text-bg-success ms-1">Claude's pick</span> }
               <div class="text-body-secondary">{{ c.description }}</div>
             </li>
           }
         </ul>
-        @if (found.advisorEnabled) {
+        @if (found.advisorEnabled && !found.candidates[0].exactFile) {
           <button class="btn btn-outline-secondary" type="button" [disabled]="s.busy" (click)="ask()">Ask Claude</button>
           <p class="text-body-secondary mt-1 mb-0">Sends the file name, mod ids and jar metadata to Anthropic. Requests are billed.</p>
           @if (s.advice; as advice) {

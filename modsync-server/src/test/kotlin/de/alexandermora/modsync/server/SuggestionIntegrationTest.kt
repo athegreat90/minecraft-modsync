@@ -38,6 +38,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private const val KEY = "fixture-only-advisor-key"
+private val EXACT = "3".repeat(128)
 
 /** One local HTTP server standing in for both Modrinth and the Claude API. */
 private object Upstream {
@@ -51,17 +52,30 @@ private object Upstream {
             createContext("/") { exchange ->
                 val request = exchange.requestBody.readAllBytes().toString(Charsets.UTF_8)
                 val unavailable = "query=down" in exchange.requestURI.rawQuery.orEmpty()
+                val path = exchange.requestURI.path
                 val answer =
-                    if (exchange.requestURI.path.endsWith("/messages")) {
-                        adviceRequests += exchange.requestHeaders.getFirst("Authorization") to request
-                        val text = JsonPrimitive("""{"slug":"$chosen","reason":"Same mod id"}""")
-                        """{"id":"msg_1","type":"message","role":"assistant","model":"claude-haiku-5-5","stop_reason":"end_turn","stop_sequence":null,"content":[{"type":"text","text":$text}],"usage":{"input_tokens":1,"output_tokens":1}}"""
-                    } else {
-                        searches += URLDecoder.decode(exchange.requestURI.rawQuery.orEmpty(), Charsets.UTF_8)
-                        if ("query=odd" in exchange.requestURI.rawQuery.orEmpty()) {
-                            """{"hits":[{"slug":"../bad","title":"Bad","description":""}]}"""
-                        } else {
-                            """{"hits":[{"slug":"other","title":"Other","description":"Not it"},{"slug":"mine","title":"Mine","description":"It"},{"slug":"../bad","title":"Bad","description":""}]}"""
+                    when {
+                        path.endsWith("/messages") -> {
+                            adviceRequests += exchange.requestHeaders.getFirst("Authorization") to request
+                            val text = JsonPrimitive("""{"slug":"$chosen","reason":"Same mod id"}""")
+                            """{"id":"msg_1","type":"message","role":"assistant","model":"claude-haiku-5-5","stop_reason":"end_turn","stop_sequence":null,"content":[{"type":"text","text":$text}],"usage":{"input_tokens":1,"output_tokens":1}}"""
+                        }
+
+                        path.endsWith("/version_files") && EXACT in request -> {
+                            """{"$EXACT":{"id":"ver1","project_id":"proj1"}}"""
+                        }
+
+                        path.endsWith("/project/proj1") -> {
+                            """{"slug":"exact-project","title":"Exact project","description":"The very file"}"""
+                        }
+
+                        else -> {
+                            searches += URLDecoder.decode(exchange.requestURI.rawQuery.orEmpty(), Charsets.UTF_8)
+                            if ("query=odd" in exchange.requestURI.rawQuery.orEmpty()) {
+                                """{"hits":[{"slug":"../bad","title":"Bad","description":""}]}"""
+                            } else {
+                                """{"hits":[{"slug":"other","title":"Other","description":"Not it"},{"slug":"mine","title":"Mine","description":"It"},{"slug":"../bad","title":"Bad","description":""}]}"""
+                            }
                         }
                     }.toByteArray()
                 exchange.responseHeaders.add("Content-Type", "application/json")
@@ -170,6 +184,7 @@ class SuggestionIntegrationTest {
         val suggestions = wire.decodeFromString<Suggestions>(found.body())
         assertEquals(listOf("mine", "other"), suggestions.candidates.map { it.slug })
         assertEquals(listOf(true, false), suggestions.candidates.map { it.matchesModId })
+        assertEquals(listOf(false, false), suggestions.candidates.map { it.exactFile })
         assertEquals("https://modrinth.com/mod/mine", suggestions.candidates.first().url)
         assertTrue(suggestions.advisorEnabled)
         assertTrue(Upstream.searches.any { "query=mine" in it && "versions:1.21.1" in it && "categories:neoforge" in it && "project_type:mod" in it }, "${Upstream.searches}")
@@ -205,6 +220,35 @@ class SuggestionIntegrationTest {
         val found = admin.call("GET", path(server(bare), bare))
         assertEquals(200, found.statusCode(), found.body())
         assertTrue(Upstream.searches.any { "query=fancy-thing&" in it }, "${Upstream.searches}")
+    }
+
+    @Test fun searchesByFileNameWhenTheModIdsFindNothing() {
+        val local = jar('4').copy(modIds = listOf("odd"))
+        val found = admin.call("GET", path(server(local), local))
+        assertEquals(200, found.statusCode(), found.body())
+        assertEquals(listOf("other", "mine"), wire.decodeFromString<Suggestions>(found.body()).candidates.map { it.slug })
+    }
+
+    @Test fun namesTheProjectOfAFileModrinthKnowsWithoutSearchingOrAskingClaude() {
+        val known = jar('3')
+        val server = server(known)
+        val searched = Upstream.searches.size
+        val asked = Upstream.adviceRequests.size
+        val advisedBefore = count("audit_events WHERE action = 'suggestion-advised'")
+
+        val found = admin.call("GET", path(server, known))
+        assertEquals(200, found.statusCode(), found.body())
+        val candidates = wire.decodeFromString<Suggestions>(found.body()).candidates
+        assertEquals(listOf("exact-project"), candidates.map { it.slug })
+        assertEquals(listOf(true), candidates.map { it.exactFile })
+        assertEquals("https://modrinth.com/mod/exact-project", candidates.single().url)
+        assertEquals(searched, Upstream.searches.size, "an exact match needs no search")
+
+        val advised = admin.call("POST", "${path(server, known)}/advice")
+        assertEquals(200, advised.statusCode(), advised.body())
+        assertEquals("exact-project", wire.decodeFromString<Advice>(advised.body()).slug)
+        assertEquals(asked, Upstream.adviceRequests.size, "nothing to guess, nothing billed")
+        assertEquals(advisedBefore, count("audit_events WHERE action = 'suggestion-advised'"))
     }
 
     @Test fun keepsTheResultsOfTheSearchesThatWorked() {

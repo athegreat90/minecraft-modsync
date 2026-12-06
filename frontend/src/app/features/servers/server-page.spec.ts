@@ -293,7 +293,7 @@ describe('ServerPageView classify hint', () => {
 
 describe('ServerPageView Modrinth suggestions', () => {
   const unknown = (index: number) => ({ ...entry(index, null), modIds: ['mine'], modrinthVerified: false, userCreated: null }) as ReturnType<typeof entry>;
-  const candidate = { slug: 'mine', title: 'Mine', description: 'A mod', url: 'https://modrinth.com/mod/mine', matchesModId: true };
+  const candidate = { slug: 'mine', title: 'Mine', description: 'A mod', url: 'https://modrinth.com/mod/mine', matchesModId: true, exactFile: false };
   const url = '/ui/api/servers/s1/entries/sha1/suggestions';
 
   async function search(advisorEnabled: boolean): Promise<ComponentFixture<ServerPageView>> {
@@ -334,6 +334,20 @@ describe('ServerPageView Modrinth suggestions', () => {
 
     expect(form(fixture)).toContain("Claude's pick: newer");
     expect(root(fixture).querySelector('#classify-form a[href="https://modrinth.com/mod/newer"]')).not.toBeNull();
+  });
+
+  it('says when Modrinth knows the exact file and offers no Claude', async () => {
+    const fixture = await open([unknown(1), unknown(2)]);
+    button(fixture, 'Classify').click();
+    await settle(fixture);
+    button(fixture, 'Find on Modrinth').click();
+    http.expectOne(url).flush({ candidates: [{ ...candidate, matchesModId: false, exactFile: true }], advisorEnabled: true });
+    await settle(fixture);
+
+    expect(form(fixture)).toContain('Exact file on Modrinth');
+    expect(form(fixture)).toContain('Modrinth knows this exact file');
+    expect(form(fixture)).not.toContain('These are hints');
+    expect(form(fixture)).not.toContain('Ask Claude');
   });
 
   it('offers no Claude button when the advisor is off', async () => {

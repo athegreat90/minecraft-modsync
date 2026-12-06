@@ -6,6 +6,18 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-06
+
+Upgrading from 0.10.0 runs no database migration (the schema stays at 8).
+
+### Fixed
+
+- **Find on Modrinth** said "no likely project" for a file Modrinth knows when the jar's only mod id is not a name Modrinth searches by (KotlinLangForge declares `klf`). It now asks Modrinth for the exact file first and, when Modrinth knows it, shows that project as **Exact file on Modrinth** with a note to classify and approve it; **Ask Claude** is not offered then, and asking through the API answers without calling Claude. When the mod ids find nothing, it also searches by the file name.
+
+### Changed
+
+- Version 0.10.1.
+
 ## [0.10.0] - 2026-12-05
 
 Upgrading from 0.9.0 runs no database migration (the schema stays at 8). The Claude advisor stays off until an API key is configured.
