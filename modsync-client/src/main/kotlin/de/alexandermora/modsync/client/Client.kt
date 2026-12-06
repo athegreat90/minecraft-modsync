@@ -295,7 +295,8 @@ class Client: Runnable {
         @Option(names=["--profile"]) profile: String?, @Option(names=["--out"], required=true) output: Path, @Option(names=["--include-optional"]) includeOptional: Boolean,
         @Option(names=["--approve-removal"], description=["Unmanaged older duplicate mod file that may be moved to a recoverable backup (repeatable)"]) approveRemoval: Array<String>?) {
         val api=root.api(); val manifest=wire.decodeFromString<Manifest>(api.request("/api/v1/servers/${uuid(server)}/manifest"))
-        val personal=if (profile == null) emptyList() else wire.decodeFromString<List<PersonalProfile>>(api.request("/api/v1/personal")).firstOrNull { it.id == uuid(profile) }?.artifacts ?: error("Profile not found; list yours with modsync personal list")
+        val personal=if (profile == null) emptyList() else (wire.decodeFromString<List<PersonalProfile>>(api.request("/api/v1/personal")).firstOrNull { it.id == uuid(profile) }
+            ?: error("Profile not found; list yours with modsync personal list")).artifacts
         val installer=Installer(root.instance(instance)); installer.validateTarget(manifest); val plan=installer.locked { Resolver().plan(manifest, personal, Scanner().scan(installer.mods), installer.state().hashes, includeOptional, approveRemoval.orEmpty().onEach { require(safeFileName(it)) { "Invalid file name for --approve-removal" } }.toSet()) }
         secureWrite(output, wire.encodeToString(plan)); secureWrite(root.stateDir.resolve("manifest-${uuid(server)}.json"), wire.encodeToString(manifest)); secureWrite(root.stateDir.resolve("manifest-${uuid(server)}.cached-at"), Instant.now().toString())
         plan.operations.forEach { println("${it.kind} ${it.fileName}: ${it.reason}") }; if (plan.blocked) error("Plan is blocked; resolve conflicts or manual actions")
