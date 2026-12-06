@@ -226,7 +226,7 @@ class Installer(
  *
  * Refuses to overwrite files modified after the interrupted apply.
  */
-    fun rollback() = locked { rollbackLocked() }
+    fun rollback() = locked { check(Files.exists(journalPath, NOFOLLOW_LINKS)) { "No installation to roll back" }; rollbackLocked() }
     /**
      * Restores the pre-apply state from the journal; the caller must hold the instance lock.
      *

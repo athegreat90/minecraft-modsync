@@ -156,7 +156,7 @@ class InstallerFailureTest {
         journal("not-a-uuid")
         assertFailsWith<IllegalArgumentException> { installer.rollback() }
         Files.delete(root.resolve(".modsync/journal.json"))
-        assertFailsWith<java.nio.file.NoSuchFileException> { installer.rollback() }
+        assertFailsWith<IllegalStateException> { installer.rollback() }
     }
 
     /** Verification reports missing or changed managed files. */

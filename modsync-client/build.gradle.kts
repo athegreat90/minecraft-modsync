@@ -7,6 +7,12 @@ dependencies {
     runtimeOnly("org.slf4j:slf4j-simple:2.0.20")
     implementation(project(":modsync-resolver"))
 }
+// The release version reaches the JVM and native binary as a resource; it is not Protocol.COMPONENT_VERSION.
+tasks.processResources {
+    val releaseVersion = project.version.toString()
+    inputs.property("releaseVersion", releaseVersion)
+    doLast { destinationDir.resolve("modsync-version.properties").writeText("version=$releaseVersion\n") }
+}
 application { mainClass.set("de.alexandermora.modsync.client.ClientKt") }
 graalvmNative {
     binaries {

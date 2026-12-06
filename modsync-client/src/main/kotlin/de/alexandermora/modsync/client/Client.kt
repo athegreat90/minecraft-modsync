@@ -37,11 +37,20 @@ internal const val TUI_MAIN_CLASS="de.alexandermora.modsync.client.tui.Interacti
 internal fun interactiveCommand(java: String, library: Path): List<String> =
     listOf(java,"--enable-native-access=ALL-UNNAMED","-cp",library.toString()+File.separator+"*",TUI_MAIN_CLASS)
 
+private const val MISMATCH = "The identity does not match what the server reports; verify the control-plane UUID out of band (ask the server operator) and retry"
 private val logger = run {
     System.setProperty("kotlin-logging.logStartupMessage", "false") // keep CLI stderr free of the library banner
     KotlinLogging.logger {}
 }
 
+/** Prints the release version that the build wrote into `modsync-version.properties`; unrelated to the protocol component version. */
+class VersionProvider : CommandLine.IVersionProvider {
+    /** @return One line with the release version, or `unknown` when the resource is missing. */
+    override fun getVersion(): Array<String> {
+        val version = VersionProvider::class.java.getResourceAsStream("/modsync-version.properties")?.use { java.util.Properties().apply { load(it) }.getProperty("version") }
+        return arrayOf("modsync ${version ?: "unknown"}")
+    }
+}
 /**
  * Persistent client configuration stored in the state directory with owner-only permissions.
  *
@@ -58,7 +67,7 @@ private val logger = run {
  * Installations are planned deterministically, verified online right before apply, and applied
  * atomically with backups by [Installer]. JARs are never executed and symlinks are refused.
  */
-@Command(name="modsync", mixinStandardHelpOptions=true, description=["Minecraft ModSync lightweight client"])
+@Command(name="modsync", mixinStandardHelpOptions=true, versionProvider=VersionProvider::class, description=["Minecraft ModSync lightweight client"])
 class Client: Runnable {
     /** Directory holding configuration, cached manifests, automatic synchronization settings and credentials. */
     @Option(names=["--state-dir"], defaultValue= $$"${env:MODSYNC_STATE_DIR:-${sys:user.home}/.modsync}", scope=ScopeType.INHERIT) lateinit var stateDir: Path
@@ -114,11 +123,11 @@ class Client: Runnable {
     @Command(name="setup") fun setup(@Option(names=["--server-url"], required=true) endpoint: String, @Option(names=["--trust-server-id"]) trust: String?) {
         val caps=Api(endpoint).capabilities(); val old=if (Files.exists(configFile)) config() else null
         if (caps.controlPlaneId != old?.controlPlaneId) {
-            if (trust != null) require(uuid(trust) == caps.controlPlaneId)
+            if (trust != null) require(uuid(trust) == caps.controlPlaneId) { MISMATCH }
             else {
                 println("Control-plane identity: ${caps.controlPlaneId}")
                 val console=System.console() ?: error("Use --trust-server-id after independently verifying this identity")
-                require(console.readLine("Trust this control plane? Type its UUID: ") == caps.controlPlaneId)
+                require(console.readLine("Trust this control plane? Type its UUID: ") == caps.controlPlaneId) { MISMATCH }
             }
         }
         save(ClientConfig(endpoint.trimEnd('/'), caps.controlPlaneId, old?.deviceId ?: UUID.randomUUID().toString(), old?.takeIf { it.controlPlaneId == caps.controlPlaneId }?.credentials, old?.instances ?: emptyMap()))
@@ -171,7 +180,7 @@ class Client: Runnable {
  * @param value New endpoint.
  * @param trust Control-plane UUID verified out of band.
  */
-    @Command(name="set") fun set(@Parameters(index="0") key: String, @Parameters(index="1") value: String, @Option(names=["--trust-server-id"]) trust: String?) { require(key == "server-url"); root.setup(value, trust) }
+    @Command(name="set") fun set(@Parameters(index="0") key: String, @Parameters(index="1") value: String, @Option(names=["--trust-server-id"]) trust: String?) { require(key == "server-url") { "Unsupported setting '$key'; the only supported key is server-url" }; root.setup(value, trust) }
 }
 /**
  * Picocli group `connection` for online connectivity checks.
@@ -212,7 +221,9 @@ class Client: Runnable {
         @Option(names=["--minecraft-version"],required=true) minecraft: String,
         @Option(names=["--loader"],required=true) loader: String,
         @Option(names=["--loader-version"]) loaderVersion: String?) {
-        require(name.matches(Regex("[A-Za-z0-9_-]{1,80}")) && Files.isDirectory(path) && !Files.isSymbolicLink(path))
+        require(name.matches(Regex("[A-Za-z0-9_-]{1,80}"))) { "Invalid instance name; use 1 to 80 characters from A-Za-z0-9_-" }
+        require(!Files.isSymbolicLink(path)) { "The game directory is a symbolic link; register the real directory instead" }
+        require(Files.isDirectory(path)) { "The game directory is missing or not a directory: $path" }
         Installer(path).configureTarget(InstanceTarget(minecraft,loader,loaderVersion))
         val c=root.config(); root.save(c.copy(instances=c.instances + (name to path.toRealPath().toString()))); println("Instance registered with explicitly selected game/loader versions")
     }
@@ -284,7 +295,8 @@ class Client: Runnable {
         @Option(names=["--profile"]) profile: String?, @Option(names=["--out"], required=true) output: Path, @Option(names=["--include-optional"]) includeOptional: Boolean,
         @Option(names=["--approve-removal"], description=["Unmanaged older duplicate mod file that may be moved to a recoverable backup (repeatable)"]) approveRemoval: Array<String>?) {
         val api=root.api(); val manifest=wire.decodeFromString<Manifest>(api.request("/api/v1/servers/${uuid(server)}/manifest"))
-        val personal=if (profile == null) emptyList() else wire.decodeFromString<List<PersonalProfile>>(api.request("/api/v1/personal")).first { it.id == uuid(profile) }.artifacts
+        val personal=if (profile == null) emptyList() else (wire.decodeFromString<List<PersonalProfile>>(api.request("/api/v1/personal")).firstOrNull { it.id == uuid(profile) }
+            ?: error("Profile not found; list yours with modsync personal list")).artifacts
         val installer=Installer(root.instance(instance)); installer.validateTarget(manifest); val plan=installer.locked { Resolver().plan(manifest, personal, Scanner().scan(installer.mods), installer.state().hashes, includeOptional, approveRemoval.orEmpty().onEach { require(safeFileName(it)) { "Invalid file name for --approve-removal" } }.toSet()) }
         secureWrite(output, wire.encodeToString(plan)); secureWrite(root.stateDir.resolve("manifest-${uuid(server)}.json"), wire.encodeToString(manifest)); secureWrite(root.stateDir.resolve("manifest-${uuid(server)}.cached-at"), Instant.now().toString())
         plan.operations.forEach { println("${it.kind} ${it.fileName}: ${it.reason}") }; if (plan.blocked) error("Plan is blocked; resolve conflicts or manual actions")
@@ -299,7 +311,7 @@ class Client: Runnable {
  * @param dry Print the operations without touching the instance.
  */
     @Command(name="apply") fun apply(@Option(names=["--instance"], required=true) instance: String, @Option(names=["--plan"], required=true) file: Path, @Option(names=["--dry-run"]) dry: Boolean) {
-        val plan=wire.decodeFromString<SyncPlan>(Files.readString(file)); require(!plan.blocked)
+        val plan=wire.decodeFromString<SyncPlan>(Files.readString(file)); require(!plan.blocked) { "Plan is blocked; resolve its conflicts or manual actions and run sync plan again" }
         val api=root.api(); val current=wire.decodeFromString<Manifest>(api.request("/api/v1/servers/${uuid(plan.manifest.serverId)}/manifest"))
         require(current == plan.manifest) { "Published manifest changed; generate a new plan" }
         val profiles=wire.decodeFromString<List<PersonalProfile>>(api.request("/api/v1/personal"))
@@ -337,7 +349,9 @@ class Client: Runnable {
  * @param server Server UUID.
  */
     @Command(name="cached") fun cached(@Option(names=["--server"], required=true) server: String) {
-        uuid(server); val at=Instant.parse(Files.readString(root.stateDir.resolve("manifest-$server.cached-at"))); println("Cached at $at; age ${java.time.Duration.between(at,Instant.now()).seconds}s; current server state is unknown")
+        uuid(server); val stamp=root.stateDir.resolve("manifest-$server.cached-at")
+        check(Files.exists(stamp) && Files.exists(root.stateDir.resolve("manifest-$server.json"))) { "Nothing is cached for server $server; run modsync sync plan first" }
+        val at=Instant.parse(Files.readString(stamp)); println("Cached at $at; age ${java.time.Duration.between(at,Instant.now()).seconds}s; current server state is unknown")
         println(Files.readString(root.stateDir.resolve("manifest-$server.json")))
     }
 }
@@ -407,6 +421,7 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
      */
     @Command(name="run") fun run(@Option(names=["--instance"]) instance: String?, @Option(names=["--once"]) once: Boolean,
         @Option(names=["--interval-minutes"], defaultValue="15") intervalMinutes: Int) {
+        require(intervalMinutes in 1..1440) { "--interval-minutes must be between 1 and 1440" }
         var failures=0
         while (true) {
             val failed=runPass(instance)
@@ -423,6 +438,7 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
      */
     private fun runPass(only: String?): Boolean {
         val targets=store.load().filterKeys { only == null || it == only }
+        if (only == null && targets.isEmpty()) println("No instance has automatic synchronization enabled")
         require(only == null || targets.isNotEmpty()) { "Automatic synchronization is not enabled for $only" }
         var failed=false
         targets.forEach { (name, settings) ->

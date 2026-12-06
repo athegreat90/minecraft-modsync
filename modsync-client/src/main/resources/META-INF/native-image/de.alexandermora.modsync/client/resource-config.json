@@ -1,0 +1,7 @@
+{
+  "resources": {
+    "includes": [
+      { "pattern": "\Qmodsync-version.properties\E" }
+    ]
+  }
+}
