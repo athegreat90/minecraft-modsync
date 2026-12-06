@@ -117,6 +117,15 @@ interface PublicModKnowledge {
      * @param manifest The published manifest.
      */
     fun record(manifest: Manifest)
+
+    /**
+     * Remembers artifacts a preview validated for a server, whether or not a new manifest is published for them, so a
+     * server-only update is not forgotten. Manual artifacts and UNKNOWN classifications are never recorded.
+     *
+     * @param serverId Server UUID.
+     * @param artifacts Validated artifacts with their classification.
+     */
+    fun recordVerified(serverId: String, artifacts: List<Artifact>)
 }
 
 /**
@@ -142,13 +151,17 @@ class StoredPublicModKnowledge(private val identities: PublicModIdentityReposito
             identities.findByProjectIdIn(projects).groupBy({ it.projectId }, { Classification.valueOf(it.classification) }).mapValues { it.value.toSet() }
         }
 
-    override fun record(manifest: Manifest) {
-        val downloadable = manifest.artifacts.filter { it.url != null }
+    override fun record(manifest: Manifest) = store(manifest.serverId, manifest.artifacts)
+
+    override fun recordVerified(serverId: String, artifacts: List<Artifact>) = store(serverId, artifacts.filter { it.classification != Classification.UNKNOWN })
+
+    private fun store(serverId: String, artifacts: List<Artifact>) {
+        val downloadable = artifacts.filter { it.url != null }
         if (downloadable.isEmpty()) return
-        val existing = identities.findByServerIdAndSha512In(manifest.serverId, downloadable.map { it.sha512 }).associateBy { it.sha512 }
+        val existing = identities.findByServerIdAndSha512In(serverId, downloadable.map { it.sha512 }).associateBy { it.sha512 }
         identities.saveAllAndFlush(
             downloadable.map { artifact ->
-                (existing[artifact.sha512] ?: PublicModIdentity(artifact.sha512, manifest.serverId)).also {
+                (existing[artifact.sha512] ?: PublicModIdentity(artifact.sha512, serverId)).also {
                     it.projectId = artifact.projectId
                     it.versionId = artifact.versionId
                     it.classification = artifact.classification.name

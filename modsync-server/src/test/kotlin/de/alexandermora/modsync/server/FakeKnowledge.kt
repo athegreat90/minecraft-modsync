@@ -10,6 +10,7 @@ class FakeKnowledge : PublicModKnowledge {
     val identities = mutableMapOf<String, Artifact>()
     val projects = mutableMapOf<String, Set<Classification>>()
     val recorded = mutableListOf<Manifest>()
+    val verifiedRecords = mutableListOf<Pair<String, List<Artifact>>>()
     var classificationsFailure: RuntimeException? = null
 
     override fun verified(hashes: List<String>) = identities.filterKeys { it in hashes }
@@ -23,5 +24,9 @@ class FakeKnowledge : PublicModKnowledge {
 
     override fun record(manifest: Manifest) {
         recorded += manifest
+    }
+
+    override fun recordVerified(serverId: String, artifacts: List<Artifact>) {
+        verifiedRecords += serverId to artifacts
     }
 }

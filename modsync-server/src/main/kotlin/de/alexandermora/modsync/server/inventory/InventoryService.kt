@@ -150,23 +150,72 @@ class InventoryService(
      * Approves (or replaces) the classification of an artifact hash on a server with a mandatory reason.
      *
      * Bumps the server's policy revision so previews built before the change can no longer be published.
-     * UNKNOWN is not a valid approval.
+     * UNKNOWN is not a valid approval. The server row is locked, so this never interleaves with
+     * [approveAutomatically] and a decision made here is never overwritten by an automatic one.
      *
      * @param actor Administrator recorded in the audit log.
      * @param serverId Server UUID.
      * @param request Artifact SHA-512, classification and reason (1-1000 characters).
+     * @param source Who decided, one of the `SOURCE_` values of [ClassificationOverride].
      */
-    @Transactional fun classify(actor: String, serverId: String, request: OverrideRequest) {
+    @Transactional fun classify(actor: String, serverId: String, request: OverrideRequest, source: String = ClassificationOverride.SOURCE_ADMIN) {
         require(validHash(request.sha512) && request.reason.length in 1..1000 && request.classification != Classification.UNKNOWN)
-        val server = servers.findById(uuid(serverId)).orElse(null) ?: notFound()
+        val server = servers.lockById(uuid(serverId)) ?: notFound()
         val key = ClassificationOverrideId(serverId, request.sha512)
         val override = overrides.findById(key).orElse(null) ?: ClassificationOverride(serverId, request.sha512)
         override.classification = request.classification.name
         override.reason = request.reason
+        override.source = source
         overrides.saveAndFlush(override)
         server.policyRevision += 1
         servers.saveAndFlush(server)
         audit.record(actor, "classification-approved", serverId)
+    }
+
+    /**
+     * Records the approvals automatic publication derived, all in one transaction with one policy revision bump.
+     *
+     * A hash that already has an approval keeps it unless [replace] is set, so an administrator's decision taken
+     * after the evaluation read the approvals is never overwritten. The approvals are dropped when the evaluated
+     * snapshot is no longer the server's accepted one, because they were derived from outdated inventory.
+     *
+     * @param actor Actor recorded in the audit log.
+     * @param serverId Server UUID.
+     * @param scanId Snapshot the approvals were derived from.
+     * @param requests Approvals to record; UNKNOWN is never recorded.
+     * @param source Who decided, one of the `SOURCE_` values of [ClassificationOverride].
+     * @param replace True when an existing approval of the same hash is replaced.
+     * @return How many approvals were written.
+     */
+    @Transactional fun approveAutomatically(
+        actor: String,
+        serverId: String,
+        scanId: String,
+        requests: List<OverrideRequest>,
+        source: String,
+        replace: Boolean
+    ): Int {
+        if (requests.isEmpty()) return 0
+        require(requests.all { validHash(it.sha512) && it.reason.length in 1..1000 && it.classification != Classification.UNKNOWN })
+        val server = servers.lockById(uuid(serverId)) ?: notFound()
+        if (server.snapshotId != scanId) return 0
+        val existing = overrides.findByServerId(serverId).associateBy { it.sha512 }
+        val written =
+            requests.mapNotNull { request ->
+                val current = existing[request.sha512]
+                if (current != null && !replace) return@mapNotNull null
+                (current ?: ClassificationOverride(serverId, request.sha512)).also {
+                    it.classification = request.classification.name
+                    it.reason = request.reason
+                    it.source = source
+                }
+            }
+        if (written.isEmpty()) return 0
+        overrides.saveAllAndFlush(written)
+        server.policyRevision += 1
+        servers.saveAndFlush(server)
+        audit.record(actor, "classification-auto-approved", serverId)
+        return written.size
     }
 
     /**

@@ -53,7 +53,7 @@ class UserCreatedDecisionTest {
         assertEquals("local-${"a".repeat(12)}", artifact.versionId)
         assertNull(artifact.url)
         assertEquals(Classification.BOTH_REQUIRED, artifact.classification)
-        assertEquals(listOf(Approval(hash, Classification.BOTH_REQUIRED, "User-created registration #5")), ready.approvals)
+        assertEquals(listOf(Approval(hash, Classification.BOTH_REQUIRED, "User-created registration #5", replaces = true)), ready.approvals)
     }
 
     @Test fun anExistingApprovalIsUsedWhenTheRegistrationHasNoClassification() {

@@ -22,6 +22,14 @@ Restoration validation must check Flyway history, control-plane UUID, user login
 
 Keep major-version upgrades separate from relocation. Roll back by stopping destination writers before restoring routing to the original database/application pair. If destination writes occurred, reconcile or restore those changes first; never let two unfenced control planes accept writes independently.
 
+## Project classification (V9)
+
+`project_classification` keeps, per server and provider project id, what the server decided about the whole project: `classification` (never `UNKNOWN`), `origin` (`ADMIN` when an administrator approved a file of the project, `MANIFEST` when it was inherited from a published manifest), a short `detail` and the time. Under `TRUSTED_AUTO` a new file of a project with a row inherits its classification, whatever the file name or hash and whether or not a manifest still lists the project. Only an `ADMIN` decision replaces an `ADMIN` row; inferred decisions only fill projects nobody decided.
+
+The same migration adds `classification_overrides.source` (`ADMIN`, `AUTO` for approvals automatic publication recorded, `USER_CREATED` for user-created registrations; every earlier row is classified from its reason text and nothing is deleted or rewritten) and backfills `project_classification` from approved files whose project a server already published (`public_mod_identity`). Projects known only from the latest manifest are added by the next evaluation.
+
+The migration only adds. To roll back, back up the database, deploy the previous server image, then drop `project_classification` and `classification_overrides.source` and delete the version 9 row from `flyway_schema_history`; hash approvals and manifests are unaffected, and a version 9 database also runs on the previous server image.
+
 ## Public mod knowledge base (V8)
 
 `public_mod_identity` keeps, per server and exact SHA-512, each Modrinth-verified artifact that server published: project id, version id, classification, provenance, publication time and the Modrinth metadata (JSON, without classification). Manual and user-created artifacts are never recorded. It is not backfilled from earlier manifests.
