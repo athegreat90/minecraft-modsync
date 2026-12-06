@@ -39,6 +39,8 @@ import kotlin.test.assertTrue
 
 private const val KEY = "fixture-only-advisor-key"
 private val EXACT = "3".repeat(128)
+private val GONE = "5".repeat(128)
+private val FLAKY = "6".repeat(128)
 
 /** One local HTTP server standing in for both Modrinth and the Claude API. */
 private object Upstream {
@@ -53,6 +55,7 @@ private object Upstream {
                 val request = exchange.requestBody.readAllBytes().toString(Charsets.UTF_8)
                 val unavailable = "query=down" in exchange.requestURI.rawQuery.orEmpty()
                 val path = exchange.requestURI.path
+                var status = if (unavailable) 503 else 200
                 val answer =
                     when {
                         path.endsWith("/messages") -> {
@@ -65,8 +68,21 @@ private object Upstream {
                             """{"$EXACT":{"id":"ver1","project_id":"proj1"}}"""
                         }
 
+                        path.endsWith("/version_files") && GONE in request -> {
+                            """{"$GONE":{"id":"ver2","project_id":"gone"}}"""
+                        }
+
+                        path.endsWith("/version_files") && FLAKY in request -> {
+                            """{"$FLAKY":{"id":"ver3","project_id":"flaky"}}"""
+                        }
+
                         path.endsWith("/project/proj1") -> {
                             """{"slug":"exact-project","title":"Exact project","description":"The very file"}"""
+                        }
+
+                        path.endsWith("/project/gone") || path.endsWith("/project/flaky") -> {
+                            status = if (path.endsWith("/gone")) 404 else 503
+                            """{"error":"not_found"}"""
                         }
 
                         else -> {
@@ -79,7 +95,7 @@ private object Upstream {
                         }
                     }.toByteArray()
                 exchange.responseHeaders.add("Content-Type", "application/json")
-                exchange.sendResponseHeaders(if (unavailable) 503 else 200, answer.size.toLong())
+                exchange.sendResponseHeaders(status, answer.size.toLong())
                 exchange.responseBody.use { it.write(answer) }
             }
             start()
@@ -249,6 +265,20 @@ class SuggestionIntegrationTest {
         assertEquals("exact-project", wire.decodeFromString<Advice>(advised.body()).slug)
         assertEquals(asked, Upstream.adviceRequests.size, "nothing to guess, nothing billed")
         assertEquals(advisedBefore, count("audit_events WHERE action = 'suggestion-advised'"))
+    }
+
+    @Test fun searchesInsteadWhenTheIdentifiedProjectCannotBeRead() {
+        // The project of an identified file answers 404, or keeps failing: neither may turn into a 500.
+        val gone = jar('5')
+        val flaky = jar('6')
+        val server = server(gone, flaky)
+        for (file in listOf(gone, flaky)) {
+            val found = admin.call("GET", path(server, file))
+            assertEquals(200, found.statusCode(), found.body())
+            val candidates = wire.decodeFromString<Suggestions>(found.body()).candidates
+            assertEquals(listOf("mine", "other"), candidates.map { it.slug })
+            assertEquals(listOf(false, false), candidates.map { it.exactFile })
+        }
     }
 
     @Test fun keepsTheResultsOfTheSearchesThatWorked() {

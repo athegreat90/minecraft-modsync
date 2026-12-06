@@ -6,6 +6,16 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-06
+
+Upgrading from 0.10.2 runs no database migration (the schema stays at 8).
+
+### Fixed
+
+- **Find on Modrinth** no longer fails with a 500 when Modrinth identifies the exact file but then answers an error status (such as 404) for its project. The lookup of the exact file is skipped and the search by mod id and file name runs as usual. A project that keeps failing with a 5xx already fell back to the search; both cases now have a test.
+- `frontend/package-lock.json` listed `qified` as 0.10.2 (its `resolved` URL says 0.10.1) because the 0.10.2 version bump also rewrote that line. It is 0.10.1 again.
+- The `User-Agent` sent to Modrinth by the server and by the client installer names the release version again (it still said 0.10.1 in 0.10.2).
+
 ## [0.10.2] - 2026-12-06
 
 Upgrading from 0.10.1 runs no database migration (the schema stays at 8). Client-only changes; the server and agent behave as before.
