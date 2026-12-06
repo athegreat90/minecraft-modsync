@@ -54,6 +54,7 @@ export interface Candidate {
   readonly description: string;
   readonly url: string;
   readonly matchesModId: boolean;
+  readonly exactFile: boolean;
 }
 
 export interface Suggestions {

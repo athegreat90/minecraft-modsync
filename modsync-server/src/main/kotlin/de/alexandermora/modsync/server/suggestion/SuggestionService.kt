@@ -30,9 +30,10 @@ private val VERSION_SUFFIX = Regex("[-_+ ](v?\\d|mc\\d).*", RegexOption.IGNORE_C
  * @property description Project summary, shortened.
  * @property url Project page on Modrinth.
  * @property matchesModId Whether the slug equals a mod id the file declares.
+ * @property exactFile Whether Modrinth identified this exact file as a file of the project.
  */
 @Serializable
-data class Candidate(val slug: String, val title: String, val description: String, val url: String, val matchesModId: Boolean)
+data class Candidate(val slug: String, val title: String, val description: String, val url: String, val matchesModId: Boolean, val exactFile: Boolean = false)
 
 /**
  * Hints for one file.
@@ -79,13 +80,14 @@ class SuggestionService(
      * @param actor Administrator asking.
      * @param server Server UUID.
      * @param sha512 Hash of a file in its accepted inventory.
-     * @return Claude's pick among the candidates, or none.
+     * @return Claude's pick among the candidates, or none; without asking Claude when Modrinth knows the exact file.
      * @throws UiProblem as [suggestions], plus 409 when the advisor is off, 429 past the daily limit and 502 when the call fails.
      */
     fun advise(actor: String, server: String, sha512: String): Advice {
         if (!advisor.enabled) throw UiProblem(HttpStatus.CONFLICT, "ADVISOR_DISABLED", "The Claude advisor is not configured")
         val (entry, candidates) = find(server, sha512)
         if (candidates.isEmpty()) return Advice(null, "Modrinth returned no candidate to compare")
+        candidates.singleOrNull { it.exactFile }?.let { return Advice(it.slug, "Modrinth knows this exact file") }
         return advisor.advise(entry, candidates) { audit.record(actor, "suggestion-advised", "sha512:$sha512") }
     }
 
@@ -99,24 +101,38 @@ class SuggestionService(
                 ?: throw UiProblem(HttpStatus.NOT_FOUND, "NOT_FOUND", "The file is not in the accepted inventory")
         if (sha512 in knowledge.verifiedHashes(listOf(sha512))) refuse("Modrinth already verified this exact file")
         if (registry.describe(host, listOf(entry)).isNotEmpty()) refuse("User-created files are excluded from external lookups")
+        exactFile(sha512)?.let { return entry to listOf(it) }
         val ids = declaredModIds(entry)
-        val queries = ids.take(QUERIES).ifEmpty { listOf(entry.fileName.removeSuffix(".jar").replace(VERSION_SUFFIX, "")) }
-        val searches =
-            queries.filter { it.isNotBlank() }.map {
-                try {
-                    modrinth.search(it.take(128), host.minecraftVersion, host.loader.lowercase(), CANDIDATES)
-                } catch (_: ModrinthUnavailable) {
-                    null
-                }
+        val name = entry.fileName.removeSuffix(".jar").replace(VERSION_SUFFIX, "")
+
+        fun search(query: String) =
+            try {
+                modrinth.search(query.take(128), host.minecraftVersion, host.loader.lowercase(), CANDIDATES)
+            } catch (_: ModrinthUnavailable) {
+                null
             }
         val wanted = ids.map(::comparable).toSet()
-        val candidates =
+
+        fun hints(searches: List<List<JsonObject>?>) =
             searches
                 .filterNotNull()
                 .flatten()
                 .mapNotNull { candidate(it, wanted) }
                 .distinctBy { it.slug }
                 .sortedByDescending { it.matchesModId }
+        var searches =
+            ids
+                .take(QUERIES)
+                .ifEmpty { listOf(name) }
+                .filter { it.isNotBlank() }
+                .map(::search)
+        var candidates = hints(searches)
+        // A mod id is not always a name Modrinth knows (klf for KotlinLangForge): the file name is the other clue.
+        val nameIsAnotherClue = ids.isNotEmpty() && name.isNotBlank()
+        if (candidates.isEmpty() && nameIsAnotherClue && null !in searches) {
+            searches = listOf(search(name))
+            candidates = hints(searches)
+        }
         // An empty list must not read as "no such project" when a search never answered.
         if (candidates.isEmpty() && null in searches) {
             throw UiProblem(HttpStatus.SERVICE_UNAVAILABLE, "MODRINTH_UNAVAILABLE", "Modrinth is temporarily unavailable; try again later")
@@ -124,10 +140,23 @@ class SuggestionService(
         return entry to candidates.take(CANDIDATES)
     }
 
-    private fun candidate(hit: JsonObject, wanted: Set<String>): Candidate? {
+    /** The project Modrinth says this exact file belongs to, or null when it does not know the file or cannot answer. */
+    private fun exactFile(sha512: String): Candidate? =
+        try {
+            modrinth
+                .identify(listOf(sha512))[sha512]
+                ?.get("project_id")
+                ?.jsonPrimitive
+                ?.contentOrNull
+                ?.let { candidate(modrinth.project(it), emptySet(), exact = true) }
+        } catch (_: ModrinthUnavailable) {
+            null
+        }
+
+    private fun candidate(hit: JsonObject, wanted: Set<String>, exact: Boolean = false): Candidate? {
         fun text(key: String) = hit[key]?.jsonPrimitive?.contentOrNull.orEmpty()
         val slug = text("slug").takeIf(SLUG::matches) ?: return null
-        return Candidate(slug, text("title").take(TEXT_LIMIT), text("description").take(TEXT_LIMIT), "https://modrinth.com/mod/$slug", comparable(slug) in wanted)
+        return Candidate(slug, text("title").take(TEXT_LIMIT), text("description").take(TEXT_LIMIT), "https://modrinth.com/mod/$slug", comparable(slug) in wanted, exact)
     }
 
     private fun comparable(name: String) = name.lowercase().replace("-", "").replace("_", "")
