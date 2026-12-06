@@ -6,6 +6,8 @@ import de.alexandermora.modsync.domain.Evidence
 import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.domain.ModEntry
 import de.alexandermora.modsync.domain.PublicationPolicy
+import de.alexandermora.modsync.server.knowledge.ProjectOrigin
+import de.alexandermora.modsync.server.knowledge.RememberedProject
 import de.alexandermora.modsync.server.usercreated.UserCreatedMatch
 
 /**
@@ -26,8 +28,9 @@ sealed interface PublicationDecision {
      *
      * @property artifacts Publish-request artifacts in scan order.
      * @property approvals New approvals to record before previewing.
+     * @property projects Project classifications this evaluation inferred from the provider or from clients.
      */
-    data class Ready(val artifacts: List<Artifact>, val approvals: List<Approval>) : PublicationDecision
+    data class Ready(val artifacts: List<Artifact>, val approvals: List<Approval>, val projects: List<RememberedProject> = emptyList()) : PublicationDecision
 
     /**
      * Some artifacts cannot be classified trustworthily; an administrator must review them.
@@ -37,12 +40,14 @@ sealed interface PublicationDecision {
      * @property temporary True when at least one file could not be judged because the external lookup did not answer,
      *   so the evaluation is retried even though other files also need review.
      * @property approvals Approvals for the files that were classified; they are recorded although others need review.
+     * @property projects Project classifications this evaluation inferred from the provider or from clients.
      */
     data class ReviewRequired(
         val files: List<String>,
         val reasons: Map<String, String> = emptyMap(),
         val temporary: Boolean = false,
-        val approvals: List<Approval> = emptyList()
+        val approvals: List<Approval> = emptyList(),
+        val projects: List<RememberedProject> = emptyList()
     ) : PublicationDecision
 }
 
@@ -59,7 +64,7 @@ internal const val NO_CLASSIFICATION = "No approved classification, and no trust
 private val CLIENT_RELEVANT = setOf(Classification.CLIENT_REQUIRED, Classification.BOTH_REQUIRED, Classification.CLIENT_OPTIONAL)
 
 /** What one scanned file contributes: an artifact with an optional approval to record, or why it needs review. */
-private data class Verdict(val artifact: Artifact? = null, val approval: Approval? = null, val problem: String? = null)
+private data class Verdict(val artifact: Artifact? = null, val approval: Approval? = null, val problem: String? = null, val project: RememberedProject? = null)
 
 /** Judges a file matching a user-created registration; it is never identified externally. */
 private fun userCreatedVerdict(policy: PublicationPolicy, sha512: String, own: UserCreatedMatch, approved: Classification?): Verdict {
@@ -83,6 +88,36 @@ private fun userCreatedVerdict(policy: PublicationPolicy, sha512: String, own: U
     }
 }
 
+/**
+ * What can classify a file nobody decided about.
+ *
+ * @property environments What the provider declares per project; only projects that were asked for are present.
+ * @property observed Hashes installed, unmanaged, by enough compatible clients to count as required.
+ */
+data class InferenceInputs(val environments: Map<String, EnvironmentResolution> = emptyMap(), val observed: Set<String> = emptySet())
+
+/**
+ * Classifies an identified file nobody decided about, from the provider's declaration first and only then from what
+ * clients installed. A provider that cannot be asked keeps the file waiting, because a weaker guess must not stand
+ * in for an answer that is only late.
+ */
+private fun inferredVerdict(identified: Artifact, inference: InferenceInputs): Verdict {
+    val declared = inference.environments[identified.projectId]
+    if (declared == EnvironmentResolution.Unavailable) return Verdict(problem = UNAVAILABLE)
+    val environment = (declared as? EnvironmentResolution.Declared)?.environment
+    val inferred =
+        environment?.classification()?.let {
+            Triple(it, ProjectOrigin.PROVIDER, "Modrinth declares client_side=${environment.client.name.lowercase()}, server_side=${environment.server.name.lowercase()}")
+        } ?: Triple(Classification.BOTH_REQUIRED, ProjectOrigin.OBSERVED, "installed on the server and on enough clients").takeIf { identified.sha512 in inference.observed }
+    val (classification, origin, why) = inferred ?: return Verdict(problem = NO_CLASSIFICATION)
+    val kind = if (origin == ProjectOrigin.PROVIDER) "provider-environment" else "client-observation"
+    return Verdict(
+        identified.copy(classification = classification, evidence = listOf(Evidence(kind, why))),
+        Approval(identified.sha512, classification, "${AUTO_RESOLVED}from $why"),
+        project = RememberedProject(identified.projectId, classification, origin, why)
+    )
+}
+
 /** Judges every other file: identified by hash, or carried over from the latest published manifest. */
 private fun publicVerdict(
     policy: PublicationPolicy,
@@ -90,7 +125,8 @@ private fun publicVerdict(
     approved: Classification?,
     trustedProjects: Map<String, Classification>,
     resolve: (String) -> Resolution,
-    published: Map<String, Artifact>
+    published: Map<String, Artifact>,
+    inference: InferenceInputs
 ): Verdict {
     val resolution = resolve(sha512)
     val identified = (resolution as? Resolution.Identified)?.artifact
@@ -100,6 +136,7 @@ private fun publicVerdict(
     val classification = existing ?: inherited ?: carried?.classification?.takeIf { policy == PublicationPolicy.TRUSTED_AUTO }
     val base = identified ?: carried
     if (base == null && resolution == Resolution.TemporarilyUnavailable) return Verdict(problem = UNAVAILABLE)
+    if (classification == null && identified != null && policy == PublicationPolicy.TRUSTED_AUTO) return inferredVerdict(identified, inference)
     if (base == null || classification == null) return Verdict(problem = if (base == null) NOT_IDENTIFIED else NO_CLASSIFICATION)
     val reason = AUTO_RESOLVED + if (inherited != null) "inherited from trusted project ${base.projectId}" else "carried over from the latest published manifest"
     return Verdict(
@@ -133,6 +170,9 @@ private fun publicVerdict(
  * @param resolve What the external lookup established about a hash.
  * @param published Manual artifacts (no download URL) of the latest published manifest by exact hash.
  * @param userCreated Files matching a user-created registration, by exact hash.
+ * @param inference Provider declarations and client observations. Under [PublicationPolicy.TRUSTED_AUTO] an identified
+ *   file nobody decided about is classified from the provider's declaration, else from [InferenceInputs.observed]; the
+ *   result is an approval and a remembered project, never stronger than an administrator's decision.
  * Files that can be classified are never held back by files that cannot: [PublicationDecision.ReviewRequired] carries
  * their approvals too. Nothing is published until every file is judged.
  *
@@ -145,11 +185,13 @@ fun decidePublication(
     trustedProjects: Map<String, Classification>,
     resolve: (String) -> Resolution,
     published: Map<String, Artifact> = emptyMap(),
-    userCreated: Map<String, UserCreatedMatch> = emptyMap()
+    userCreated: Map<String, UserCreatedMatch> = emptyMap(),
+    inference: InferenceInputs = InferenceInputs()
 ): PublicationDecision {
     if (policy == PublicationPolicy.MANUAL) return PublicationDecision.ReviewRequired(entries.map { it.fileName })
     val artifacts = mutableListOf<Artifact>()
     val approvals = mutableListOf<Approval>()
+    val inferred = mutableListOf<RememberedProject>()
     val review = linkedMapOf<String, String>()
     entries.forEach { entry ->
         val own = userCreated[entry.sha512]
@@ -157,14 +199,15 @@ fun decidePublication(
             if (own != null) {
                 userCreatedVerdict(policy, entry.sha512, own, approved[entry.sha512])
             } else {
-                publicVerdict(policy, entry.sha512, approved[entry.sha512], trustedProjects, resolve, published)
+                publicVerdict(policy, entry.sha512, approved[entry.sha512], trustedProjects, resolve, published, inference)
             }
         verdict.artifact?.let(artifacts::add)
         verdict.approval?.let(approvals::add)
+        verdict.project?.let(inferred::add)
         verdict.problem?.let { review[entry.fileName] = it }
     }
-    if (review.isEmpty()) return PublicationDecision.Ready(artifacts, approvals)
-    return PublicationDecision.ReviewRequired(review.keys.toList(), review, review.values.any { it == UNAVAILABLE }, approvals)
+    if (review.isEmpty()) return PublicationDecision.Ready(artifacts, approvals, inferred)
+    return PublicationDecision.ReviewRequired(review.keys.toList(), review, review.values.any { it == UNAVAILABLE }, approvals, inferred)
 }
 
 /**

@@ -4,8 +4,13 @@ import de.alexandermora.modsync.domain.Artifact
 import de.alexandermora.modsync.domain.Classification
 import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.domain.ModEntry
+import de.alexandermora.modsync.domain.ProviderEnvironment
 import de.alexandermora.modsync.domain.PublicationPolicy
+import de.alexandermora.modsync.domain.SideSupport
+import de.alexandermora.modsync.server.knowledge.ProjectOrigin
 import de.alexandermora.modsync.server.publication.Approval
+import de.alexandermora.modsync.server.publication.EnvironmentResolution
+import de.alexandermora.modsync.server.publication.InferenceInputs
 import de.alexandermora.modsync.server.publication.PublicationDecision
 import de.alexandermora.modsync.server.publication.Resolution
 import de.alexandermora.modsync.server.publication.decidePublication
@@ -151,5 +156,71 @@ class PublicationDecisionTest {
         val serverOnly = artifact("s", hashB).copy(classification = Classification.SERVER_ONLY)
         assertEquals(effectiveClientRequirements(manifest(client)), effectiveClientRequirements(manifest(client, serverOnly, createdAt = "2027-01-01T00:00:00Z")))
         assertNotEquals(effectiveClientRequirements(manifest(client)), effectiveClientRequirements(manifest(client.copy(sha512 = hashB))))
+    }
+
+    private fun declared(client: SideSupport, server: SideSupport) = EnvironmentResolution.Declared(ProviderEnvironment(client, server))
+
+    private fun decideInferred(inference: InferenceInputs, policy: PublicationPolicy = PublicationPolicy.TRUSTED_AUTO, approved: Map<String, Classification> = emptyMap(), trusted: Map<String, Classification> = emptyMap()) =
+        decidePublication(policy, listOf(entry("p", hashA)), approved, trusted, resolver(artifact("p", hashA)), inference = inference)
+
+    /** The provider's declaration classifies a file nobody decided about, and the project is remembered by that origin. */
+    @Test fun providerDeclarationClassifiesAnUndecidedFile() {
+        val ready = assertIs<PublicationDecision.Ready>(decideInferred(InferenceInputs(mapOf("p" to declared(SideSupport.REQUIRED, SideSupport.UNSUPPORTED)))))
+        assertEquals(Classification.CLIENT_REQUIRED, ready.artifacts.single().classification)
+        assertEquals(
+            "provider-environment",
+            ready.artifacts
+                .single()
+                .evidence
+                .single()
+                .source
+        )
+        assertEquals("Automatically from Modrinth declares client_side=required, server_side=unsupported", ready.approvals.single().reason)
+        val remembered = ready.projects.single()
+        assertEquals("p", remembered.projectId)
+        assertEquals(ProjectOrigin.PROVIDER, remembered.origin)
+        assertEquals(Classification.CLIENT_REQUIRED, remembered.classification)
+    }
+
+    /** The provider outranks what clients installed, and the observation is only used when the provider decides nothing. */
+    @Test fun observationOnlyDecidesWhenTheProviderDoesNot() {
+        val sided = InferenceInputs(mapOf("p" to declared(SideSupport.UNSUPPORTED, SideSupport.REQUIRED)), setOf(hashA))
+        assertEquals(Classification.SERVER_ONLY, assertIs<PublicationDecision.Ready>(decideInferred(sided)).artifacts.single().classification)
+        listOf(EnvironmentResolution.Undeclared, declared(SideSupport.UNKNOWN, SideSupport.REQUIRED)).forEach { answer ->
+            val ready = assertIs<PublicationDecision.Ready>(decideInferred(InferenceInputs(mapOf("p" to answer), setOf(hashA))))
+            assertEquals(Classification.BOTH_REQUIRED, ready.artifacts.single().classification)
+            assertEquals(ProjectOrigin.OBSERVED, ready.projects.single().origin)
+        }
+    }
+
+    /** A provider that cannot answer keeps the file waiting and flags the evaluation for a retry, observation or not. */
+    @Test fun anUnavailableProviderWaitsEvenWhenClientsInstalledTheFile() {
+        val review = assertIs<PublicationDecision.ReviewRequired>(decideInferred(InferenceInputs(mapOf("p" to EnvironmentResolution.Unavailable), setOf(hashA))))
+        assertTrue(review.temporary)
+        assertTrue(review.approvals.isEmpty())
+        assertTrue(review.projects.isEmpty())
+    }
+
+    /** Nothing declared and nothing observed leaves the file for a person, as before. */
+    @Test fun noEvidenceStillNeedsReview() {
+        assertEquals(NO_EVIDENCE, assertIs<PublicationDecision.ReviewRequired>(decideInferred(InferenceInputs())).reasons["p.jar"])
+        assertEquals(NO_EVIDENCE, assertIs<PublicationDecision.ReviewRequired>(decideInferred(InferenceInputs(mapOf("p" to declared(SideSupport.UNSUPPORTED, SideSupport.UNSUPPORTED))))).reasons["p.jar"])
+    }
+
+    /** Inference never overrides an approval of the file or a decision about the project, and other policies ignore it. */
+    @Test fun inferenceNeverOutranksADecisionOrAnotherPolicy() {
+        val loud = InferenceInputs(mapOf("p" to declared(SideSupport.REQUIRED, SideSupport.REQUIRED)), setOf(hashA))
+        val byFile = assertIs<PublicationDecision.Ready>(decideInferred(loud, approved = mapOf(hashA to Classification.SERVER_ONLY)))
+        assertEquals(Classification.SERVER_ONLY, byFile.artifacts.single().classification)
+        assertTrue(byFile.projects.isEmpty())
+        val byProject = assertIs<PublicationDecision.Ready>(decideInferred(loud, trusted = mapOf("p" to Classification.CLIENT_OPTIONAL)))
+        assertEquals(Classification.CLIENT_OPTIONAL, byProject.artifacts.single().classification)
+        assertTrue(byProject.projects.isEmpty())
+        assertIs<PublicationDecision.ReviewRequired>(decideInferred(loud, PublicationPolicy.REVIEW_UNKNOWN))
+        assertIs<PublicationDecision.ReviewRequired>(decideInferred(loud, PublicationPolicy.MANUAL))
+    }
+
+    private companion object {
+        const val NO_EVIDENCE = "No approved classification, and no trusted project to inherit one from"
     }
 }

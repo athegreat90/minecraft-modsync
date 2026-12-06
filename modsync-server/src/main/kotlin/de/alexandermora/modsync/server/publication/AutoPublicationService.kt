@@ -4,6 +4,7 @@ import de.alexandermora.modsync.domain.Artifact
 import de.alexandermora.modsync.domain.Classification
 import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.domain.ModEntry
+import de.alexandermora.modsync.domain.ProviderEnvironment
 import de.alexandermora.modsync.domain.PublicationPolicy
 import de.alexandermora.modsync.modrinth.Modrinth
 import de.alexandermora.modsync.modrinth.ModrinthUnavailable
@@ -18,6 +19,7 @@ import de.alexandermora.modsync.server.knowledge.PublicModKnowledge
 import de.alexandermora.modsync.server.knowledge.RememberedProject
 import de.alexandermora.modsync.server.manifest.ManifestService
 import de.alexandermora.modsync.server.usercreated.UserCreatedLookup
+import de.alexandermora.modsync.server.usercreated.UserCreatedMatch
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Timer
@@ -50,6 +52,78 @@ sealed interface Resolution {
 
     /** The service could not answer; nothing is known about the file. */
     data object TemporarilyUnavailable : Resolution
+}
+
+/** What asking the provider where a project runs established. */
+sealed interface EnvironmentResolution {
+    /**
+     * The provider declares where the project runs.
+     *
+     * @property environment The declaration.
+     */
+    data class Declared(val environment: ProviderEnvironment) : EnvironmentResolution
+
+    /** The provider answered but declares nothing usable. */
+    data object Undeclared : EnvironmentResolution
+
+    /** The provider could not answer now; the evaluation is retried. */
+    data object Unavailable : EnvironmentResolution
+}
+
+/** Asks the provider where projects run. */
+fun interface EnvironmentLookup {
+    /**
+     * Asks for several projects.
+     *
+     * @param projectIds Provider project ids.
+     * @return A resolution for every given project.
+     */
+    fun lookup(projectIds: Collection<String>): Map<String, EnvironmentResolution>
+}
+
+/**
+ * [EnvironmentLookup] backed by Modrinth project data, which its client caches for an hour.
+ *
+ * @property modrinth Modrinth API client.
+ */
+@Component
+class ModrinthEnvironmentLookup(private val modrinth: Modrinth) : EnvironmentLookup {
+    private val logger = KotlinLogging.logger {}
+
+    /**
+     * Asks Modrinth project by project; once it cannot answer, the remaining projects are not asked and wait for the retry.
+     *
+     * @param projectIds Provider project ids.
+     * @return A resolution per project.
+     */
+    override fun lookup(projectIds: Collection<String>): Map<String, EnvironmentResolution> {
+        var outage = false
+        return projectIds.associateWith { id ->
+            if (outage) return@associateWith EnvironmentResolution.Unavailable
+            try {
+                modrinth.environment(id)?.let(EnvironmentResolution::Declared) ?: EnvironmentResolution.Undeclared
+            } catch (error: ModrinthUnavailable) {
+                logger.warn(error) { "Modrinth could not say where project $id runs" }
+                outage = true
+                EnvironmentResolution.Unavailable
+            } catch (error: IllegalStateException) {
+                logger.warn(error) { "Modrinth gave no usable declaration for project $id" }
+                EnvironmentResolution.Undeclared
+            }
+        }
+    }
+}
+
+/** What the clients of a server installed. */
+fun interface InstallationObservations {
+    /**
+     * Finds the files that enough compatible clients installed on their own.
+     *
+     * @param serverId Server UUID.
+     * @param hashes Exact hashes of files the server has and nobody classified.
+     * @return The subset of [hashes] observed on enough clients.
+     */
+    fun observed(serverId: String, hashes: Set<String>): Set<String>
 }
 
 /** Identifies artifacts by hash without trusting file names. */
@@ -188,6 +262,8 @@ class ManifestServiceGateway(private val manifests: ManifestService) : ManifestG
  * @property userCreated Registry of personally developed mods, consulted before any external identification.
  * @property knowledge Files Modrinth already verified.
  * @property projects What the server decided per project; new versions of a decided project inherit it.
+ * @property environments What the provider declares about where projects run.
+ * @property observations What the server's clients installed.
  * @property maintenance Maintenance switch; nothing is retried while it is on.
  * @property meters Counts outcomes and resolved files, and times identification.
  */
@@ -200,6 +276,8 @@ class AutoPublicationService(
     private val userCreated: UserCreatedLookup,
     private val knowledge: PublicModKnowledge,
     private val projects: ProjectClassifications,
+    private val environments: EnvironmentLookup,
+    private val observations: InstallationObservations,
     private val maintenance: MaintenanceMode,
     private val meters: MeterRegistry
 ) {
@@ -329,13 +407,55 @@ class AutoPublicationService(
         val external = entries.map { it.sha512 }.filterNot { it in own }
         countFiles("user_created", own.size)
         val found = identify(external)
-        val decision = decidePublication(policy, entries, approved, trusted, { found[it] ?: Resolution.NotFound }, published, own)
-        remember(serverId, entries, found, overrides, fromManifest, decided)
+        val inference = inferenceFor(serverId, policy, entries, approved, trusted, found, own)
+        val decision = decidePublication(policy, entries, approved, trusted, { found[it] ?: Resolution.NotFound }, published, own, inference)
+        remember(serverId, entries, found, overrides, fromManifest, decided, decision.inferred())
         return when (decision) {
             is PublicationDecision.ReviewRequired -> recordReview(attempt, entries, found, decision, latest)
             is PublicationDecision.Ready -> publishReady(attempt, decision, latest, retryOnTopOf)
         }
     }
+
+    /**
+     * Gathers what can classify the identified files nobody decided about: the provider's declaration of their project and,
+     * for the files that leaves open, what clients installed. Nothing is asked unless the policy is TRUSTED_AUTO and a file
+     * is open, so a server whose files are all decided costs no extra request.
+     */
+    private fun inferenceFor(
+        serverId: String,
+        policy: PublicationPolicy,
+        entries: List<ModEntry>,
+        approved: Map<String, Classification>,
+        trusted: Map<String, Classification>,
+        found: Map<String, Resolution>,
+        own: Map<String, UserCreatedMatch>
+    ): InferenceInputs {
+        if (policy != PublicationPolicy.TRUSTED_AUTO) return InferenceInputs()
+        val open =
+            entries
+                .filter { it.sha512 !in own && approved[it.sha512]?.takeIf { c -> c != Classification.UNKNOWN } == null }
+                .mapNotNull { (found[it.sha512] as? Resolution.Identified)?.artifact }
+                .filter { trusted[it.projectId]?.takeIf { c -> c != Classification.UNKNOWN } == null }
+        if (open.isEmpty()) return InferenceInputs()
+        val declared = environments.lookup(open.map { it.projectId }.toSet())
+        val undecided = open.filter { (declared[it.projectId] as? EnvironmentResolution.Declared)?.environment?.classification() == null }.map { it.sha512 }.toSet()
+        val observed =
+            if (undecided.isEmpty()) {
+                emptySet()
+            } else {
+                runCatching { observations.observed(serverId, undecided) }
+                    .onFailure { logger.warn(it) { "Could not read what clients of server $serverId installed" } }
+                    .getOrDefault(emptySet())
+            }
+        return InferenceInputs(declared, observed)
+    }
+
+    /** The project classifications a decision inferred. */
+    private fun PublicationDecision.inferred(): List<RememberedProject> =
+        when (this) {
+            is PublicationDecision.Ready -> projects
+            is PublicationDecision.ReviewRequired -> projects
+        }
 
     /** Records why a snapshot was not published; an outage keeps the revision in place so that a retry can tell. */
     private fun recordReview(
@@ -412,7 +532,8 @@ class AutoPublicationService(
         found: Map<String, Resolution>,
         overrides: Map<String, ClassificationOverride>,
         fromManifest: Map<String, Classification>,
-        decided: Map<String, Classification>
+        decided: Map<String, Classification>,
+        inferred: List<RememberedProject>
     ) {
         val wanted =
             entries.mapNotNull { entry ->
@@ -425,7 +546,7 @@ class AutoPublicationService(
                     else -> null
                 }
             }
-        runCatching { projects.remember(serverId, wanted) }.onFailure { logger.warn(it) { "Could not remember project classifications of server $serverId" } }
+        runCatching { projects.remember(serverId, wanted + inferred) }.onFailure { logger.warn(it) { "Could not remember project classifications of server $serverId" } }
     }
 
     /** The server and snapshot one evaluation works on. */

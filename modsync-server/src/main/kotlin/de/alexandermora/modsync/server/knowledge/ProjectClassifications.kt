@@ -65,7 +65,13 @@ enum class ProjectOrigin {
     ADMIN,
 
     /** Inherited from a published manifest, with nobody having decided it for the project itself. */
-    MANIFEST
+    MANIFEST,
+
+    /** The provider declares where the project runs. */
+    PROVIDER,
+
+    /** Enough compatible clients installed a file of the project that the server also has; the weakest evidence. */
+    OBSERVED
 }
 
 /**
