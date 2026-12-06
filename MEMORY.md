@@ -622,7 +622,7 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - Tests: `searchesInsteadWhenTheIdentifiedProjectCannotBeRead` (404 and persistent 503 of the project of an identified hash), observed red (500) before the fix; the stub in `SuggestionIntegrationTest` now sets the status per path.
 - Found while bumping: the 0.10.2 `sed` had rewritten `qified` in `frontend/package-lock.json` to 0.10.2 (restored to 0.10.1), and the `User-Agent` strings had stayed at 0.10.1. Bump only lines 3 and 9 of the lockfile and check the diff with `git diff frontend/package-lock.json`.
 - Version 0.10.3, no migration. Merging publishes a `v0.10.3-dev` pre-release; the deployment follows the 0.10.2 procedure (server only, three compose files).
-- Still open: Ask Claude has never reached the real Anthropic API (key, billing and model access unverified); no stable release.
+- Still open: the Ask Claude path through the app (prompt and response parsing) has never run against the real API, see the 2026-12-06 key check below; no stable release.
 
 ### 0.10.3 release and deployment (2026-12-06)
 
@@ -634,3 +634,8 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 
 - Agent on 192.168.68.79 (`/home/athegreat90/docker/modsync/agent`) moved from `v0.9.0-dev.20261205120114.4ac135f...` to `v0.10.3-dev.20261206150122.5f8f592...` (digest `sha256:d6caf844...73c7`): `.env` copied to `.env.bak-deploy-0103`, only `MODSYNC_AGENT_IMAGE` changed (1 line), `docker compose up -d --wait` with an automatic rollback that was not needed. Healthy; the log reports `Unchanged inventory`, so it reached the server; 0 server WARN/ERROR in the next 3 minutes.
 - Rollback: restore `.env.bak-deploy-0103` and run `docker compose up -d` in that folder.
+
+### Anthropic key check (2026-12-06)
+
+- One direct request from 192.168.68.79 with the server key (`secrets/anthropic_api_key`, read inside a subshell, never printed; response written to `/dev/shm` and removed): `POST /v1/messages`, model `claude-haiku-5-5`, `max_tokens` 16, "Reply with the single word: ok". HTTP 200, answer `ok`, 18 input and 4 output tokens. So the key, billing and model access work.
+- Not covered: the application's own prompt and response parsing. The UI offers Ask Claude only for a file with Modrinth candidates, and none was eligible that day: the files that are neither Modrinth-verified nor user-created are local 26.3 builds (`craftlocator`, `immersive_aircraft`, `immersive_machinery`, `regrowth-kotlin`), for which the Modrinth search (NeoForge, 26.3) returns no hit. The first real use will also be the first `suggestion-advised` audit row.
