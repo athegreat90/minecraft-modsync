@@ -10,6 +10,10 @@ import de.alexandermora.modsync.protocol.Capabilities
 import de.alexandermora.modsync.protocol.Credentials
 import de.alexandermora.modsync.protocol.secureWrite
 import de.alexandermora.modsync.protocol.wire
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -163,6 +167,27 @@ class CliMessagesTest {
         val (code, out) = cli("auto", "run", "--once")
         assertEquals(0, code)
         assertTrue(out.contains("No instance has automatic synchronization enabled"))
+    }
+
+    /** The native-image resource configuration is valid JSON and covers the version resource (an invalid file only breaks `nativeCompile`). */
+    @Test
+    fun nativeResourceConfigCoversVersionResource() {
+        val text = Client::class.java.getResource("/META-INF/native-image/de.alexandermora.modsync/client/resource-config.json")!!.readText()
+        val includes =
+            Json
+                .parseToJsonElement(text)
+                .jsonObject
+                .getValue("resources")
+                .jsonObject
+                .getValue("includes")
+                .jsonArray
+        val patterns =
+            includes.map {
+                it.jsonObject
+                    .getValue("pattern")
+                    .jsonPrimitive.content
+            }
+        assertTrue(patterns.any { Regex(it).matches("modsync-version.properties") }, "patterns: $patterns")
     }
 
     /** An out-of-range interval is rejected with its range before any pass runs. */
