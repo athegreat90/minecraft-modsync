@@ -606,3 +606,10 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - Open (item 11): `auto schedule --platform windows` is unchanged. It needs confirmation on Windows that registration requires an elevated shell and whether `$env:USERNAME` works where `$env:USERDOMAIN\$env:USERNAME` fails (domain-joined machines may still need the qualified name). Document the elevation requirement afterwards.
 - Reported, not implemented: `instances discover` ignores Modrinth App profiles; `sync plan` against an unknown server only says `HTTP 404`; `help` inside `interactive` is rejected.
 - Environment: Gradle on this OneDrive checkout fails with "Unable to delete directory ... build"; running with an init script that moves every `buildDirectory` outside OneDrive works. The Sonar configuration analyses only `frontend/src/app`, so Kotlin changes are not covered by it.
+
+### 0.10.2 release and deployment (2026-12-06)
+
+- PR #69 (`76be5b9`) broke the release: `resource-config.json` was written with single backslashes (`\Q...\E`), invalid JSON, and all three native jobs failed. The shell tool halves backslashes in heredocs and inline Python; write such files with the editor tool. PR #70 (`c462967`) fixed it and added a test that parses the file. PR CI does not compile the native image, so a native-only break shows up only on `main`.
+- Release `v0.10.2-dev.20261206125828.c462967...` published; server digest `sha256:dcc5be17...fdc83`.
+- Deployed the server only on 192.168.68.79 (`/home/athegreat90/docker/modsync/server`): `.env` copied to `.env.bak-deploy-0102`, only `MODSYNC_SERVER_IMAGE` changed, recreated with `-f compose.yaml -f compose.sso.yaml -f compose.ai.yaml`. Healthy; Google/GitHub sign-in variables and the Claude advisor (`MODSYNC_AI_*`, non-empty key file) are still set; no ERROR/WARN in the log. The agent stays at v0.9.0 (no agent change). Rollback: restore that `.env` copy and recreate.
+- The host `compose.yaml` is a custom variant (external MariaDB over TLS) and intentionally differs from `docker/server/compose.yaml`.
