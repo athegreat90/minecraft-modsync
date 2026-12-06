@@ -8,6 +8,7 @@ import de.alexandermora.modsync.server.common.AuditService
 import de.alexandermora.modsync.server.common.notFound
 import de.alexandermora.modsync.server.common.reject
 import de.alexandermora.modsync.server.common.requireState
+import de.alexandermora.modsync.server.inventory.ClassificationOverride
 import de.alexandermora.modsync.server.inventory.InventoryService
 import de.alexandermora.modsync.server.inventory.MinecraftServer
 import kotlinx.serialization.Serializable
@@ -288,7 +289,7 @@ class UserCreatedService(
     }
 
     private fun approve(actor: String, serverId: String, sha512: String, classification: Classification, id: Long) =
-        inventory.classify(actor, serverId, OverrideRequest(sha512, classification, "User-created registration #$id"))
+        inventory.classify(actor, serverId, OverrideRequest(sha512, classification, "User-created registration #$id"), ClassificationOverride.SOURCE_USER_CREATED)
 
     private fun changed(actor: String, action: String, mod: UserCreatedMod): RegistryChange {
         val snapshots = inventory.invalidatePolicy(mod.serverId)

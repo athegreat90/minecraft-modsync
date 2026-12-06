@@ -131,6 +131,7 @@ class ClassificationOverrideId(var serverId: String = "", var sha512: String = "
  * @property sha512 Artifact SHA-512.
  * @property classification Classification name.
  * @property reason Mandatory justification.
+ * @property source Who decided: [SOURCE_ADMIN], [SOURCE_AUTO] (automatic publication) or [SOURCE_USER_CREATED].
  */
 @Entity
 @Table(name = "classification_overrides")
@@ -139,8 +140,16 @@ class ClassificationOverride(
     @Id @JdbcTypeCode(SqlTypes.CHAR) @Column(name = "server_id", length = 36) var serverId: String = "",
     @Id @JdbcTypeCode(SqlTypes.CHAR) @Column(length = 128) var sha512: String = "",
     @Column(nullable = false, length = 30) var classification: String = "",
-    @Column(nullable = false, length = 1000) var reason: String = ""
-)
+    @Column(nullable = false, length = 1000) var reason: String = "",
+    @Column(nullable = false, length = 16) var source: String = SOURCE_ADMIN
+) {
+    /** Values of [source]. */
+    companion object {
+        const val SOURCE_ADMIN = "ADMIN"
+        const val SOURCE_AUTO = "AUTO"
+        const val SOURCE_USER_CREATED = "USER_CREATED"
+    }
+}
 
 /** Repository of [MinecraftServer] rows. */
 @Repository

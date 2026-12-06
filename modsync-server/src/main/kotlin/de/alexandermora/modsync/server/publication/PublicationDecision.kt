@@ -14,8 +14,10 @@ import de.alexandermora.modsync.server.usercreated.UserCreatedMatch
  * @property sha512 Exact artifact hash.
  * @property classification Inherited classification.
  * @property reason Human-readable provenance stored with the approval.
+ * @property replaces True when the approval deliberately replaces an existing approval of the same hash (a user-created
+ *   registration); otherwise an approval someone else recorded meanwhile is kept.
  */
-data class Approval(val sha512: String, val classification: Classification, val reason: String)
+data class Approval(val sha512: String, val classification: Classification, val reason: String, val replaces: Boolean = false)
 
 /** Outcome of evaluating a committed snapshot against a publication policy. */
 sealed interface PublicationDecision {
@@ -32,14 +34,21 @@ sealed interface PublicationDecision {
      *
      * @property files File names needing review.
      * @property reasons Why each file needs review, keyed by file name; empty when the policy is MANUAL.
-     * @property temporary True when the only problem is that the external lookup could not answer.
+     * @property temporary True when at least one file could not be judged because the external lookup did not answer,
+     *   so the evaluation is retried even though other files also need review.
+     * @property approvals Approvals for the files that were classified; they are recorded although others need review.
      */
-    data class ReviewRequired(val files: List<String>, val reasons: Map<String, String> = emptyMap(), val temporary: Boolean = false) : PublicationDecision
+    data class ReviewRequired(
+        val files: List<String>,
+        val reasons: Map<String, String> = emptyMap(),
+        val temporary: Boolean = false,
+        val approvals: List<Approval> = emptyList()
+    ) : PublicationDecision
 }
 
 private const val USER_CREATED_UNCLASSIFIED = "User-created: classification required"
 private const val USER_CREATED_INCOMPATIBLE = "User-created: the declared Minecraft range does not include this server's version"
-private const val UNAVAILABLE = "Modrinth is temporarily unavailable; nothing was concluded about this file"
+internal const val UNAVAILABLE = "Modrinth is temporarily unavailable; nothing was concluded about this file"
 private const val NOT_IDENTIFIED = "Modrinth cannot identify this file and the latest manifest does not list its exact hash"
 
 /** Starts the reason of every approval automatic publication records from earlier evidence. */
@@ -68,7 +77,7 @@ private fun userCreatedVerdict(policy: PublicationPolicy, sha512: String, own: U
         else -> {
             Verdict(
                 own.artifact.copy(classification = chosen, evidence = listOf(Evidence("user-created", "Registration #${own.registrationId}"))),
-                Approval(sha512, chosen, "User-created registration #${own.registrationId}").takeIf { chosen != approval }
+                Approval(sha512, chosen, "User-created registration #${own.registrationId}", replaces = true).takeIf { chosen != approval }
             )
         }
     }
@@ -120,10 +129,13 @@ private fun publicVerdict(
  * @param policy Server publication policy.
  * @param entries Scanned artifacts.
  * @param approved Existing approvals by exact hash.
- * @param trustedProjects Classifications of projects present in the latest published manifest.
+ * @param trustedProjects Classifications remembered per project: what the server decided, else the latest published manifest.
  * @param resolve What the external lookup established about a hash.
  * @param published Manual artifacts (no download URL) of the latest published manifest by exact hash.
  * @param userCreated Files matching a user-created registration, by exact hash.
+ * Files that can be classified are never held back by files that cannot: [PublicationDecision.ReviewRequired] carries
+ * their approvals too. Nothing is published until every file is judged.
+ *
  * @return [PublicationDecision.Ready] or [PublicationDecision.ReviewRequired].
  */
 fun decidePublication(
@@ -152,7 +164,7 @@ fun decidePublication(
         verdict.problem?.let { review[entry.fileName] = it }
     }
     if (review.isEmpty()) return PublicationDecision.Ready(artifacts, approvals)
-    return PublicationDecision.ReviewRequired(review.keys.toList(), review, review.values.all { it == UNAVAILABLE })
+    return PublicationDecision.ReviewRequired(review.keys.toList(), review, review.values.any { it == UNAVAILABLE }, approvals)
 }
 
 /**

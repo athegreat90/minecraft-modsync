@@ -5,6 +5,7 @@ import de.alexandermora.modsync.domain.Classification
 import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.domain.ModEntry
 import de.alexandermora.modsync.domain.PublicationPolicy
+import de.alexandermora.modsync.protocol.OverrideRequest
 import de.alexandermora.modsync.protocol.PublishRequest
 import de.alexandermora.modsync.protocol.SnapshotBatch
 import de.alexandermora.modsync.protocol.wire
@@ -16,6 +17,10 @@ import de.alexandermora.modsync.server.inventory.InventoryEntryRepository
 import de.alexandermora.modsync.server.inventory.InventoryService
 import de.alexandermora.modsync.server.inventory.InventorySnapshotRepository
 import de.alexandermora.modsync.server.inventory.MinecraftServerRepository
+import de.alexandermora.modsync.server.knowledge.ProjectClassificationRepository
+import de.alexandermora.modsync.server.knowledge.ProjectOrigin
+import de.alexandermora.modsync.server.knowledge.RememberedProject
+import de.alexandermora.modsync.server.knowledge.StoredProjectClassifications
 import de.alexandermora.modsync.server.publication.AutoPublicationService
 import de.alexandermora.modsync.server.publication.ManifestGateway
 import de.alexandermora.modsync.server.publication.PublicationPersistence
@@ -59,6 +64,7 @@ class PublicationIntegrationTest {
 
     private lateinit var db: JdbcTemplate
     private lateinit var persistence: PublicationPersistence
+    private lateinit var projects: StoredProjectClassifications
     private lateinit var inventory: InventoryService
     private val hashA = "a".repeat(128)
     private val hashB = "b".repeat(128)
@@ -107,6 +113,7 @@ class PublicationIntegrationTest {
         val factory = JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(emf.`object`!!))
         db = JdbcTemplate(source)
         persistence = PublicationPersistence(db)
+        projects = StoredProjectClassifications(factory.getRepository(ProjectClassificationRepository::class.java))
         inventory =
             InventoryService(
                 factory.getRepository(MinecraftServerRepository::class.java),
@@ -161,6 +168,8 @@ class PublicationIntegrationTest {
             "{}"
         )
         db.update("INSERT INTO inventory_entries (snapshot_id, batch_index, payload) VALUES (?,?,?)", scan, 0, wire.encodeToString(SnapshotBatch(0, entries.toList())))
+        // A commit makes the snapshot the server's accepted one, which automatic approvals are fenced on.
+        db.update("UPDATE minecraft_servers SET snapshot_id = ? WHERE id = ?", scan, server)
         return server to scan
     }
 
@@ -175,7 +184,7 @@ class PublicationIntegrationTest {
             asked.addAll(hashes)
             duringLookup()
             hashes.associateWith { hash -> known[hash]?.let(Resolution::Identified) ?: if (outage) Resolution.TemporarilyUnavailable else Resolution.NotFound }
-        }, persistence, { _, _ -> owned }, knowledge, MaintenanceMode(maintenance), meters)
+        }, persistence, { _, _ -> owned }, knowledge, projects, MaintenanceMode(maintenance), meters)
 
     /** An outage is recorded as its own outcome and publishes nothing. */
     @Test fun outageIsRecordedAsTemporary() {
@@ -219,6 +228,108 @@ class PublicationIntegrationTest {
                 .artifacts
                 .map { it.projectId }
         )
+    }
+
+    /** A project the server decided keeps its classification for a new file, although no published manifest lists the project. */
+    @Test fun decidedProjectIsInheritedWithoutAPublishedManifest() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p-2.0.jar", hashB, 1))
+        artifact("p", hashB)
+        tx.execute { projects.remember(server, listOf(RememberedProject("p", Classification.CLIENT_REQUIRED, ProjectOrigin.ADMIN, "test"))) }
+        val manifests = FakeManifests()
+
+        assertEquals("PUBLISHED", evaluate(service(manifests), scan))
+
+        assertEquals(
+            Classification.CLIENT_REQUIRED,
+            manifests.published
+                .single()
+                .artifacts
+                .single()
+                .classification
+        )
+        assertEquals("AUTO", inventory.overridesFor(server).getValue(hashB).source)
+    }
+
+    /** One file that needs review does not cost the approvals of the files that could be classified. */
+    @Test fun approvalsSurviveAFileThatNeedsReview() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashB, 1), ModEntry("new.jar", hashA, 1))
+        artifact("p", hashB)
+        artifact("new", hashA)
+        tx.execute { projects.remember(server, listOf(RememberedProject("p", Classification.SERVER_ONLY, ProjectOrigin.ADMIN, "test"))) }
+        val manifests = FakeManifests()
+
+        assertEquals("REVIEW_REQUIRED", evaluate(service(manifests), scan))
+
+        assertTrue(manifests.published.isEmpty())
+        assertEquals(setOf(hashB), inventory.overridesFor(server).keys)
+        assertEquals("Needs review: new.jar", persistence.history(server, 1).single().detail)
+    }
+
+    /** A provider outage is still retried when another file also needs review. */
+    @Test fun anOutageIsRetriedAlthoughAnotherFileNeedsReview() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashA, 1), ModEntry("q.jar", hashB, 1))
+        artifact("q", hashB)
+        outage = true
+
+        assertEquals(AutoPublicationService.TEMPORARILY_UNAVAILABLE, evaluate(service(FakeManifests()), scan))
+
+        assertEquals("Modrinth was unavailable for: p.jar. It is retried automatically. Needs review: q.jar", persistence.history(server, 1).single().detail)
+    }
+
+    /** A server-only update publishes nothing, yet its verified identity and project are remembered. */
+    @Test fun serverOnlyUpdateIsRememberedWithoutANewRevision() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p-2.jar", hashB, 1))
+        artifact("p", hashB)
+        val manifests = FakeManifests(Manifest(server, 1, "1.21.1", "neoforge", null, listOf(artifact("p", hashA, Classification.SERVER_ONLY)), "t", "d"))
+
+        assertEquals("SKIPPED_NO_CHANGE", evaluate(service(manifests), scan))
+
+        assertTrue(manifests.published.isEmpty())
+        assertEquals(
+            listOf(hashB),
+            knowledge.verifiedRecords
+                .single()
+                .second
+                .map { it.sha512 }
+        )
+        assertEquals(Classification.SERVER_ONLY, projects.forServer(server)["p"])
+    }
+
+    /** An administrator's approval of one file decides its whole project. */
+    @Test fun anAdministratorsApprovalDecidesTheWholeProject() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashA, 1))
+        artifact("p", hashA)
+        tx.execute { inventory.classify("admin", server, OverrideRequest(hashA, Classification.BOTH_REQUIRED, "checked")) }
+
+        assertEquals("PUBLISHED", evaluate(service(FakeManifests()), scan))
+
+        assertEquals(Classification.BOTH_REQUIRED, projects.forServer(server)["p"])
+    }
+
+    /** Automatic approvals keep an administrator's decision and are dropped when their snapshot is outdated. */
+    @Test fun automaticApprovalsNeverReplaceAnAdministratorOrOutdatedInventory() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashA, 1))
+        tx.execute { inventory.classify("admin", server, OverrideRequest(hashA, Classification.SERVER_ONLY, "mine")) }
+        val requests = listOf(OverrideRequest(hashA, Classification.BOTH_REQUIRED, "Automatically a"), OverrideRequest(hashB, Classification.BOTH_REQUIRED, "Automatically b"))
+
+        assertEquals(1, tx.execute { inventory.approveAutomatically("system", server, scan, requests, "AUTO", false) })
+        assertEquals(Classification.SERVER_ONLY.name, inventory.overridesFor(server).getValue(hashA).classification)
+        assertEquals("ADMIN", inventory.overridesFor(server).getValue(hashA).source)
+        assertEquals("AUTO", inventory.overridesFor(server).getValue(hashB).source)
+        assertEquals(0, tx.execute { inventory.approveAutomatically("system", server, UUID.randomUUID().toString(), requests, "AUTO", true) })
+        assertEquals(2, tx.execute { inventory.approveAutomatically("system", server, scan, requests, "USER_CREATED", true) })
+    }
+
+    /** An inferred decision never replaces an administrator's, and UNKNOWN is never remembered. */
+    @Test fun inferredProjectDecisionsNeverReplaceAnAdministratorsAndUnknownIsNotRemembered() {
+        val (server, _) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO)
+        tx.execute { projects.remember(server, listOf(RememberedProject("p", Classification.SERVER_ONLY, ProjectOrigin.ADMIN, "a"))) }
+
+        assertEquals(0, tx.execute { projects.remember(server, listOf(RememberedProject("p", Classification.BOTH_REQUIRED, ProjectOrigin.MANIFEST, "m"))) })
+        assertEquals(0, tx.execute { projects.remember(server, listOf(RememberedProject("q", Classification.UNKNOWN, ProjectOrigin.ADMIN, "u"))) })
+        assertEquals(Classification.SERVER_ONLY, projects.forServer(server)["p"])
+        assertEquals(1, tx.execute { projects.remember(server, listOf(RememberedProject("p", Classification.BOTH_REQUIRED, ProjectOrigin.ADMIN, "b"))) })
+        assertEquals(mapOf("p" to Classification.BOTH_REQUIRED), projects.forServer(server))
     }
 
     /** Shadow mode says what the knowledge base would inherit and changes nothing. */

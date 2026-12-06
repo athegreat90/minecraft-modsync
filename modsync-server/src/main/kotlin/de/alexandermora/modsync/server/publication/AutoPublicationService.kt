@@ -10,8 +10,12 @@ import de.alexandermora.modsync.modrinth.ModrinthUnavailable
 import de.alexandermora.modsync.protocol.OverrideRequest
 import de.alexandermora.modsync.protocol.PublishRequest
 import de.alexandermora.modsync.server.common.MaintenanceMode
+import de.alexandermora.modsync.server.inventory.ClassificationOverride
 import de.alexandermora.modsync.server.inventory.InventoryService
+import de.alexandermora.modsync.server.knowledge.ProjectClassifications
+import de.alexandermora.modsync.server.knowledge.ProjectOrigin
 import de.alexandermora.modsync.server.knowledge.PublicModKnowledge
+import de.alexandermora.modsync.server.knowledge.RememberedProject
 import de.alexandermora.modsync.server.manifest.ManifestService
 import de.alexandermora.modsync.server.usercreated.UserCreatedLookup
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -183,6 +187,7 @@ class ManifestServiceGateway(private val manifests: ManifestService) : ManifestG
  * @property persistence Publication policy and history storage.
  * @property userCreated Registry of personally developed mods, consulted before any external identification.
  * @property knowledge Files Modrinth already verified.
+ * @property projects What the server decided per project; new versions of a decided project inherit it.
  * @property maintenance Maintenance switch; nothing is retried while it is on.
  * @property meters Counts outcomes and resolved files, and times identification.
  */
@@ -194,6 +199,7 @@ class AutoPublicationService(
     private val persistence: PublicationPersistence,
     private val userCreated: UserCreatedLookup,
     private val knowledge: PublicModKnowledge,
+    private val projects: ProjectClassifications,
     private val maintenance: MaintenanceMode,
     private val meters: MeterRegistry
 ) {
@@ -301,13 +307,17 @@ class AutoPublicationService(
         if (retryOnTopOf != null && (latest?.revision ?: 0) != retryOnTopOf) return null
         val entries = inventory.entries(scanId)
         logger.info { "Evaluating snapshot $scanId of server $serverId under $policy: ${entries.size} scanned artifacts, latest manifest ${latest?.let { "r${it.revision}" } ?: "none"}" }
-        val approved = inventory.overridesFor(serverId).mapValues { Classification.valueOf(it.value.classification) }
-        val trusted =
+        val overrides = inventory.overridesFor(serverId)
+        val approved = overrides.mapValues { Classification.valueOf(it.value.classification) }
+        val fromManifest =
             latest
                 ?.artifacts
                 .orEmpty()
                 .filter { it.classification != Classification.UNKNOWN }
                 .associate { it.projectId to it.classification }
+        val decided = projects.forServer(serverId)
+        // What the server decided outlives the manifests: it wins over the latest manifest and survives a new file version.
+        val trusted = fromManifest + decided
         val published =
             latest
                 ?.artifacts
@@ -320,6 +330,7 @@ class AutoPublicationService(
         countFiles("user_created", own.size)
         val found = identify(external)
         val decision = decidePublication(policy, entries, approved, trusted, { found[it] ?: Resolution.NotFound }, published, own)
+        remember(serverId, entries, found, overrides, fromManifest, decided)
         return when (decision) {
             is PublicationDecision.ReviewRequired -> recordReview(attempt, entries, found, decision, latest)
             is PublicationDecision.Ready -> publishReady(attempt, decision, latest, retryOnTopOf)
@@ -335,8 +346,16 @@ class AutoPublicationService(
         latest: Manifest?
     ): String {
         decision.reasons.forEach { (file, reason) -> logger.warn { "Needs review: $file - $reason" } }
+        val recorded = recordApprovals(attempt, decision.approvals, "partial")
+        if (recorded > 0) logger.info { "Recorded $recorded approvals although ${decision.files.size} files could not be judged" }
         val files = decision.files.joinToString(", ")
-        if (decision.temporary) return record(attempt, TEMPORARILY_UNAVAILABLE, "Modrinth was unavailable for: $files. It is retried automatically.", latest?.revision)
+        if (decision.temporary) {
+            // A file that cannot be judged only for now keeps the retry going, whatever else still needs review.
+            val unavailable = decision.reasons.filterValues { it == UNAVAILABLE }.keys
+            val others = decision.files.filterNot { it in unavailable }
+            val detail = "Modrinth was unavailable for: ${unavailable.joinToString(", ")}. It is retried automatically." + if (others.isEmpty()) "" else " Needs review: ${others.joinToString(", ")}"
+            return record(attempt, TEMPORARILY_UNAVAILABLE, detail, latest?.revision)
+        }
         return record(attempt, REVIEW_REQUIRED, "Needs review: $files", shadow = shadowNotes(attempt.policy, entries, found, decision))
     }
 
@@ -350,10 +369,12 @@ class AutoPublicationService(
         val carried = decision.approvals.count { it.reason.contains("carried over") }
         logger.info { "Decision ready: ${decision.artifacts.size} artifacts, ${decision.approvals.size} new approvals ($carried carried over from the latest manifest)" }
         return try {
-            decision.approvals.forEach { inventory.classify(SYSTEM_ACTOR, attempt.serverId, OverrideRequest(it.sha512, it.classification, it.reason)) }
+            recordApprovals(attempt, decision.approvals, "ready")
             val candidate = manifests.preview(attempt.serverId, PublishRequest(attempt.scanId, decision.artifacts))
             // Publishing is refused if the revision moves after the preview; this covers the lookups before it.
             if (retryOnTopOf != null && candidate.revision != retryOnTopOf + 1) return null
+            // The preview validated these files: remember them even when no new manifest is needed (a server-only update).
+            knowledge.recordVerified(attempt.serverId, decision.artifacts)
             if (latest != null && effectiveClientRequirements(candidate) == effectiveClientRequirements(latest)) {
                 record(attempt, SKIPPED_NO_CHANGE, "Effective client requirements unchanged at revision ${latest.revision}", latest.revision)
             } else {
@@ -365,6 +386,46 @@ class AutoPublicationService(
         } catch (error: IllegalArgumentException) {
             record(attempt, REVIEW_REQUIRED, "Invalid manifest candidate: ${error.message ?: error.javaClass.simpleName}")
         }
+    }
+
+    /** Records the approvals of one evaluation; user-created ones replace an earlier approval, the others never do. */
+    private fun recordApprovals(
+        attempt: Attempt,
+        approvals: List<Approval>,
+        path: String
+    ): Int =
+        approvals.groupBy { it.replaces }.entries.sumOf { (replaces, group) ->
+            val source = if (replaces) ClassificationOverride.SOURCE_USER_CREATED else ClassificationOverride.SOURCE_AUTO
+            val written = inventory.approveAutomatically(SYSTEM_ACTOR, attempt.serverId, attempt.scanId, group.map { OverrideRequest(it.sha512, it.classification, it.reason) }, source, replaces)
+            meters.counter("modsync.publication.approvals", "path", path).increment(written.toDouble())
+            written
+        }
+
+    /**
+     * Remembers per project what this evaluation confirmed: an administrator's approval of a file decides its whole
+     * project, and a project known only from the latest manifest is kept once that manifest is replaced. Failing to
+     * remember never blocks publication; the next evaluation tries again.
+     */
+    private fun remember(
+        serverId: String,
+        entries: List<ModEntry>,
+        found: Map<String, Resolution>,
+        overrides: Map<String, ClassificationOverride>,
+        fromManifest: Map<String, Classification>,
+        decided: Map<String, Classification>
+    ) {
+        val wanted =
+            entries.mapNotNull { entry ->
+                val project = (found[entry.sha512] as? Resolution.Identified)?.artifact?.projectId ?: return@mapNotNull null
+                val approval = overrides[entry.sha512]?.takeIf { it.source == ClassificationOverride.SOURCE_ADMIN && it.classification != Classification.UNKNOWN.name }
+                val inherited = fromManifest[project]?.takeIf { project !in decided }
+                when {
+                    approval != null -> RememberedProject(project, Classification.valueOf(approval.classification), ProjectOrigin.ADMIN, "Approved by an administrator for ${entry.fileName}")
+                    inherited != null -> RememberedProject(project, inherited, ProjectOrigin.MANIFEST, "Inherited from the latest published manifest")
+                    else -> null
+                }
+            }
+        runCatching { projects.remember(serverId, wanted) }.onFailure { logger.warn(it) { "Could not remember project classifications of server $serverId" } }
     }
 
     /** The server and snapshot one evaluation works on. */

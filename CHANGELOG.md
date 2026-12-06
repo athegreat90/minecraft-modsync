@@ -6,6 +6,22 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-06
+
+Upgrading from 0.10.3 runs one migration (the schema goes from 8 to 9); it only adds a table and columns and backfills them from existing approvals. See `DATABASE.md` for the rollback.
+
+### Fixed
+
+- **`TRUSTED_AUTO` no longer asks for a new approval when a mod is updated.** A server now remembers its classification per project (`project_classification`), so a new version of a project it already decided inherits that decision whatever its file name or hash and whether or not a manifest still lists the project. An administrator's approval of one file decides the whole project; before, only the latest published manifest was consulted.
+- **One file that needs review no longer discards the approvals of the others.** The files that could be classified have their approvals recorded (in one transaction) even when another file stays unresolved; nothing is published until every file is judged, and the last valid manifest stays active.
+- **A provider outage is retried even when another file needs review.** Before, a snapshot with one unavailable file and one file that needed review was recorded as `REVIEW_REQUIRED` and never retried.
+- **A server-only update is remembered.** When the effective client requirements do not change (no new manifest revision), the validated files are now recorded in the knowledge base; before they were asked of Modrinth again on every evaluation.
+- Automatic approvals no longer overwrite an approval an administrator recorded while the evaluation was running, and they are dropped when the evaluated snapshot is no longer the accepted one.
+
+### Changed
+
+- Approvals now record who made them (`classification_overrides.source`: `ADMIN`, `AUTO`, `USER_CREATED`). A snapshot with a file that needs review is reported with the reason of every file as before.
+
 ## [0.10.3] - 2026-12-06
 
 Upgrading from 0.10.2 runs no database migration (the schema stays at 8).

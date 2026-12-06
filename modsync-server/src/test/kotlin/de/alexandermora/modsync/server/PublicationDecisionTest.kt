@@ -42,14 +42,35 @@ class PublicationDecisionTest {
     /** Resolver knowing the supplied artifacts. */
     private fun resolver(vararg known: Artifact): (String) -> Resolution = { hash -> known.find { it.sha512 == hash }?.let(Resolution::Identified) ?: Resolution.NotFound }
 
-    /** A temporary failure is named as such and marks the whole outcome only when nothing else is wrong. */
+    /** A temporary failure is named as such and marks the outcome even when other files also need review, so it is retried. */
     @Test fun temporaryFailureIsNotUnknown() {
         val outage: (String) -> Resolution = { Resolution.TemporarilyUnavailable }
         val only = assertIs<PublicationDecision.ReviewRequired>(decidePublication(PublicationPolicy.TRUSTED_AUTO, listOf(entry("p", hashA)), emptyMap(), emptyMap(), outage))
         assertEquals("Modrinth is temporarily unavailable; nothing was concluded about this file", only.reasons["p.jar"])
         assertTrue(only.temporary)
         val mixed: (String) -> Resolution = { if (it == hashA) Resolution.TemporarilyUnavailable else Resolution.NotFound }
-        assertFalse(assertIs<PublicationDecision.ReviewRequired>(decidePublication(PublicationPolicy.TRUSTED_AUTO, listOf(entry("p", hashA), entry("q", hashB)), emptyMap(), emptyMap(), mixed)).temporary)
+        val both = assertIs<PublicationDecision.ReviewRequired>(decidePublication(PublicationPolicy.TRUSTED_AUTO, listOf(entry("p", hashA), entry("q", hashB)), emptyMap(), emptyMap(), mixed))
+        assertTrue(both.temporary)
+        assertEquals(listOf("p.jar", "q.jar"), both.files)
+    }
+
+    /** Files that can be classified keep their approvals although another file cannot be judged. */
+    @Test fun approvalsOfClassifiableFilesSurviveAnUnresolvedFile() {
+        val review =
+            assertIs<PublicationDecision.ReviewRequired>(
+                decidePublication(
+                    PublicationPolicy.TRUSTED_AUTO,
+                    listOf(entry("p", hashA), entry("new", hashB)),
+                    emptyMap(),
+                    mapOf("p" to Classification.CLIENT_REQUIRED),
+                    resolver(artifact("p", hashA), artifact("new", hashB))
+                )
+            )
+
+        assertEquals(listOf("new.jar"), review.files)
+        assertEquals(listOf(hashA), review.approvals.map { it.sha512 })
+        assertEquals(Classification.CLIENT_REQUIRED, review.approvals.single().classification)
+        assertFalse(review.approvals.single().replaces)
     }
 
     /** The exact bytes an administrator already published by hand stay publishable during an outage. */
