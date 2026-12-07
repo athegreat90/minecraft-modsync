@@ -1,6 +1,6 @@
 name: reconcile-main-releases
 on:
-  # Releases follow the `validate` workflow (tests, Detekt, SonarQube quality gate), never the push itself.
+  # Releases follow the `validate` workflow (tests, Detekt, the security scan), never the push itself.
   workflow_run:
     workflows: [validate]
     types: [completed]
@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: {ref: main, fetch-depth: 0}
-      # Hourly and manual runs must not bypass SonarQube either: the tip of main needs a successful `validate` run.
+      # Hourly and manual runs must not bypass validation either: the tip of main needs a successful `validate` run.
       - name: Require a successful validation of the main tip
         if: github.event_name != 'workflow_run'
         env: {GH_TOKEN: '${{ github.token }}'}

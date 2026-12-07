@@ -6,6 +6,10 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+### Changed
+
+- SonarQube now analyses pull requests instead of `main`: the `sonar` job is gone from the `validate` workflow, so a release no longer waits for the quality gate, and a new `sonar-pull-request` workflow scans same-repository, non-draft, non-Dependabot pull requests in the production project through the Community Branch Plugin. The scan runs in the `sonar-trusted` environment (pull request refs only, reviewer approval required) over the ephemeral `tag:ci-sonar` Tailscale identity, waits up to 900 s for the gate, and is covered by release-isolation tests (`scripts/repository/test_workflow_policy.py`)
+
 ### Documentation
 
 - SonarQube notes now match the server: version 26.11, the gate's three conditions on new code, the Kotlin and Angular coverage, and the installed Community Branch Plugin, which has not been exercised.

@@ -1,0 +1,63 @@
+# SonarQube analysis of pull requests (the main pipeline no longer runs it). SonarQube is only reachable inside the tailnet,
+# so the job joins it as an ephemeral node tagged tag:ci-sonar (workload identity federation, no long-lived secret), whose
+# ACL allows only tcp:9000 on the SonarQube host. The job runs in the `sonar-trusted` environment: it is limited to pull
+# request refs and needs a reviewer's approval, because a same-repository pull request can edit this very file. Forks and
+# Dependabot never reach the credentials (the job is skipped), and the privileged pull request trigger is never used.
+name: sonar-pull-request
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: sonar-pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  analyze:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    environment: sonar-trusted
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'http://100.96.151.13:9000' }}
+      PR_KEY: ${{ github.event.pull_request.number }}
+      PR_BRANCH: ${{ github.head_ref }}
+      PR_BASE: ${{ github.base_ref }}
+    steps:
+      # The exact head commit with full history, so the scanner can diff against the base branch.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_SONAR_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_SONAR_AUDIENCE }}
+          tags: tag:ci-sonar
+          args: --accept-dns=false
+      - name: Verify SonarQube is reachable over Tailscale
+        run: |
+          tailscale status
+          curl --fail --silent --show-error --max-time 20 "$SONAR_HOST_URL/api/system/status"
+      - uses: actions/setup-java@v6
+        with: {distribution: temurin, java-version: '25'}
+      - uses: actions/setup-node@v6
+        with: {node-version: '24', cache: npm, cache-dependency-path: frontend/package-lock.json}
+      - uses: gradle/actions/setup-gradle@v6
+        with: {gradle-version: '9.9.3'}
+      # The Angular unit tests produce the LCOV report SonarQube reads; the paths are made relative to the repository root.
+      - run: npm ci --no-audit --no-fund && npm run test:coverage && sed -i 's#^SF:#SF:frontend/#' coverage/frontend/lcov.info
+        working-directory: frontend
+      # SonarQube only reads the JaCoCo reports and the compiled classes, so the lint, Dokka and boundary checks that `validate`
+      # already runs are not repeated here. The report takes 3 to 9 minutes to process on the server, hence the 900 s gate wait.
+      - run: >-
+          gradle --no-daemon --info -x :modsync-server:installFrontend test jacocoTestReport sonar
+          "-Dsonar.host.url=$SONAR_HOST_URL" -Dsonar.qualitygate.wait=true -Dsonar.qualitygate.timeout=900
+          "-Dsonar.pullrequest.key=$PR_KEY" "-Dsonar.pullrequest.branch=$PR_BRANCH" "-Dsonar.pullrequest.base=$PR_BASE"
