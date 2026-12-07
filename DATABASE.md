@@ -22,6 +22,10 @@ Restoration validation must check Flyway history, control-plane UUID, user login
 
 Keep major-version upgrades separate from relocation. Roll back by stopping destination writers before restoring routing to the original database/application pair. If destination writes occurred, reconcile or restore those changes first; never let two unfenced control planes accept writes independently.
 
+## Unresolved files of an evaluation (V10)
+
+`publication_history.unresolved` (nullable `TEXT`) holds, as a JSON object of file name to `NEEDS_REVIEW` or `PENDING_PROVIDER`, the files an evaluation could not judge and why. The server page reads it for the newest evaluation of the accepted snapshot to tell a file only a person can classify from one automatic publication is still settling. Rows written before the migration have none, which reads as "not known". The migration only adds a column; to roll back, back up the database, deploy the previous server image, drop the column and delete the version 10 row from `flyway_schema_history`.
+
 ## Project classification (V9)
 
 `project_classification` keeps, per server and provider project id, what the server decided about the whole project: `classification` (never `UNKNOWN`), `origin` (`ADMIN` when an administrator approved a file of the project, `MANIFEST` when it was inherited from a published manifest), a short `detail` and the time. Under `TRUSTED_AUTO` a new file of a project with a row inherits its classification, whatever the file name or hash and whether or not a manifest still lists the project. Only an `ADMIN` decision replaces an `ADMIN` row; inferred decisions only fill projects nobody decided.

@@ -96,4 +96,29 @@ class ReconciliationIntegrationTest : PublicationFixture() {
 
         assertEquals(1, persistence.history(done, 10).size)
     }
+
+    /** An evaluation records which files it left open and why, for the snapshot it judged only. */
+    @Test fun anEvaluationRecordsWhichFilesItLeftOpen() {
+        val (server, scan) = twoFilesOfOneProject()
+        assertEquals(null, persistence.unresolved(server, scan))
+
+        assertEquals("REVIEW_REQUIRED", evaluate(service(FakeManifests()), scan))
+        assertEquals(mapOf("p-1.jar" to "NEEDS_REVIEW", "p-2.jar" to "NEEDS_REVIEW"), persistence.unresolved(server, scan))
+        assertEquals(null, persistence.unresolved(server, "another-snapshot"))
+
+        approve(server, hashA)
+        assertEquals("PUBLISHED", evaluate(service(FakeManifests()), scan))
+        assertEquals(emptyMap(), persistence.unresolved(server, scan))
+    }
+
+    /** A file Modrinth could not be asked about is pending, not waiting for a person. */
+    @Test fun aProviderOutageLeavesTheFilePending() {
+        val (server, scan) = twoFilesOfOneProject()
+        outage = true
+        known.clear()
+
+        assertEquals("TEMPORARILY_UNAVAILABLE", evaluate(service(FakeManifests()), scan))
+
+        assertEquals(mapOf("p-1.jar" to "PENDING_PROVIDER", "p-2.jar" to "PENDING_PROVIDER"), persistence.unresolved(server, scan))
+    }
 }

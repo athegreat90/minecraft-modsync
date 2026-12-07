@@ -537,14 +537,15 @@ class AutoPublicationService(
         val recorded = recordApprovals(attempt, decision.approvals, "partial")
         if (recorded > 0) logger.info { "Recorded $recorded approvals although ${decision.files.size} files could not be judged" }
         val files = decision.files.joinToString(", ")
+        val open = decision.reasons.mapValues { if (it.value == UNAVAILABLE) ReviewState.PENDING_PROVIDER else ReviewState.NEEDS_REVIEW }
         if (decision.temporary) {
             // A file that cannot be judged only for now keeps the retry going, whatever else still needs review.
             val unavailable = decision.reasons.filterValues { it == UNAVAILABLE }.keys
             val others = decision.files.filterNot { it in unavailable }
             val detail = "Modrinth was unavailable for: ${unavailable.joinToString(", ")}. It is retried automatically." + if (others.isEmpty()) "" else " Needs review: ${others.joinToString(", ")}"
-            return record(attempt, TEMPORARILY_UNAVAILABLE, detail, latest?.revision)
+            return record(attempt, TEMPORARILY_UNAVAILABLE, detail, latest?.revision, unresolved = open)
         }
-        return record(attempt, REVIEW_REQUIRED, "Needs review: $files", shadow = shadowNotes(attempt.policy, entries, found, decision))
+        return record(attempt, REVIEW_REQUIRED, "Needs review: $files", shadow = shadowNotes(attempt.policy, entries, found, decision), unresolved = open)
     }
 
     /** Records the approvals, previews and publishes; null when a retry finds that someone else published meanwhile. */
@@ -635,9 +636,10 @@ class AutoPublicationService(
         name: String,
         detail: String,
         revision: Long? = null,
-        shadow: String? = null
+        shadow: String? = null,
+        unresolved: Map<String, String> = emptyMap()
     ): String {
-        persistence.record(attempt.serverId, attempt.scanId, attempt.policy, name, revision, detail, SYSTEM_ACTOR, shadow)
+        persistence.record(attempt.serverId, attempt.scanId, attempt.policy, name, revision, detail, SYSTEM_ACTOR, shadow, unresolved)
         meters.counter("modsync.publication.outcomes", "outcome", name).increment()
         logger.info { "Automatic publication of server ${attempt.serverId} (snapshot ${attempt.scanId}, policy ${attempt.policy}): $name${revision?.let { " r$it" }.orEmpty()} - $detail" }
         return name

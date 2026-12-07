@@ -93,7 +93,8 @@
     <div class="card-body">
       <h2 id="mods" class="h4">Server mods</h2>
       <p class="text-body-secondary">
-        {{ p.unreviewed }} of {{ p.entries.length }} still need review.
+        {{ p.unreviewed }} of {{ p.entries.length }} need review.
+        @if (p.pending > 0) { {{ p.pending }} waiting for automatic classification. }
         @if (userCreatedCount() > 0) { {{ userCreatedCount() }} user-created. }
       </p>
       @if (marking(); as files) {
@@ -176,7 +177,13 @@
                   <td data-label="Classification">
                     <div class="d-flex flex-wrap gap-1">
                     @if (e.classification) { <span class="badge text-bg-success">{{ e.classification | msLabel }}</span> }
-                    @else { <span class="badge text-bg-warning">Unreviewed</span> }
+                    @else {
+                      @switch (e.reviewState) {
+                        @case ('PENDING_PROVIDER') { <span class="badge border text-body">Waiting for Modrinth</span> }
+                        @case ('AWAITING_EVALUATION') { <span class="badge border text-body">Waiting for automatic classification</span> }
+                        @default { <span class="badge text-bg-warning">Unreviewed</span> }
+                      }
+                    }
                     @if (e.modrinthVerified) { <span class="badge border text-body">Modrinth verified</span> }
                     @if (e.autoResolved) { <span class="badge border text-body">Auto-resolved</span> }
                     @if (e.userCreated; as mine) {

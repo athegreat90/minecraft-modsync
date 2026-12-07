@@ -13,6 +13,7 @@ import de.alexandermora.modsync.server.knowledge.PublicModKnowledge
 import de.alexandermora.modsync.server.publication.AUTO_RESOLVED
 import de.alexandermora.modsync.server.publication.ManifestGateway
 import de.alexandermora.modsync.server.publication.PublicationPersistence
+import de.alexandermora.modsync.server.publication.ReviewState
 import de.alexandermora.modsync.server.usercreated.UserCreatedMatch
 import de.alexandermora.modsync.server.usercreated.UserCreatedService
 import de.alexandermora.modsync.server.usercreated.declaredModIds
@@ -54,6 +55,8 @@ data class UserCreatedState(val registrationId: Long, val global: Boolean, val s
  * @property userCreated Matching user-created registration, if any.
  * @property modrinthVerified Whether a publication already had Modrinth verify this exact file.
  * @property autoResolved Whether automatic publication recorded the approval from earlier evidence.
+ * @property reviewState `APPROVED`, `NEEDS_REVIEW` (a person must classify it), `PENDING_PROVIDER` (Modrinth could not
+ *   answer, retried automatically) or `AWAITING_EVALUATION` (the snapshot has not been evaluated yet).
  */
 @Serializable
 data class EntryRow(
@@ -65,7 +68,8 @@ data class EntryRow(
     val modVersion: String?,
     val userCreated: UserCreatedState?,
     val modrinthVerified: Boolean,
-    val autoResolved: Boolean
+    val autoResolved: Boolean,
+    val reviewState: String
 )
 
 /**
@@ -85,7 +89,8 @@ data class ManifestRow(val fileName: String, val projectId: String, val versionI
  * @property info Server summary.
  * @property policy Publication policy in force.
  * @property entries Scanned mods with approval state.
- * @property unreviewed Number of entries without an approved classification.
+ * @property unreviewed Number of entries only a person can classify.
+ * @property pending Number of entries without an approval that automatic publication is still to settle.
  * @property manifestRevision Latest published revision, or null.
  * @property manifest Artifacts of the latest manifest.
  * @property coverage Client coverage, or null without a manifest.
@@ -97,6 +102,7 @@ data class ServerPage(
     val policy: PublicationPolicy,
     val entries: List<EntryRow>,
     val unreviewed: Int,
+    val pending: Int,
     val manifestRevision: Long?,
     val manifest: List<ManifestRow>,
     val coverage: ServerCoverage?,
@@ -154,6 +160,7 @@ class DashboardService(
         val scanned = server.snapshotId?.let { scan -> inventory.entries(scan) }.orEmpty()
         val own = registry.describe(server, scanned)
         val verified = knowledge.verifiedHashes(scanned.map { it.sha512 })
+        val open = server.snapshotId?.takeIf { policy != PublicationPolicy.MANUAL && scanned.any { approvals[it.sha512] == null } }?.let { persistence.unresolved(id, it) }
         val entries =
             scanned.map { entry ->
                 val override = approvals[entry.sha512]
@@ -168,7 +175,8 @@ class DashboardService(
                     entry.mods.firstOrNull()?.version,
                     state,
                     entry.sha512 in verified,
-                    override?.reason?.startsWith(AUTO_RESOLVED) == true
+                    override?.reason?.startsWith(AUTO_RESOLVED) == true,
+                    reviewStateOf(approval, policy, open, entry.fileName)
                 )
             }
         val manifest: Manifest? = manifests.latest(id)
@@ -176,13 +184,23 @@ class DashboardService(
             inventory.info(server),
             policy,
             entries,
-            entries.count { it.classification == null },
+            entries.count { it.reviewState == ReviewState.NEEDS_REVIEW },
+            entries.count { it.reviewState == ReviewState.PENDING_PROVIDER || it.reviewState == ReviewState.AWAITING_EVALUATION },
             manifest?.revision,
             manifest?.artifacts.orEmpty().map { ManifestRow(it.fileName, it.projectId, it.versionId, it.classification) },
             manifest?.let { coverage.forManifest(id, it) },
             persistence.history(id, HISTORY_LIMIT)
         )
     }
+
+    // Under MANUAL nobody classifies automatically; otherwise what the newest evaluation of this snapshot left open decides,
+    // and a snapshot nobody evaluated yet is simply waiting (null).
+    private fun reviewStateOf(approval: String?, policy: PublicationPolicy, open: Map<String, String>?, file: String): String =
+        when {
+            approval != null -> ReviewState.APPROVED
+            policy == PublicationPolicy.MANUAL -> ReviewState.NEEDS_REVIEW
+            else -> open?.get(file) ?: ReviewState.AWAITING_EVALUATION
+        }
 
     // Mirrors decidePublication: REVIEW_UNKNOWN needs an approval of the exact file, other policies also accept the registration's.
     private fun statusOf(policy: PublicationPolicy, match: UserCreatedMatch, approval: String?): String {

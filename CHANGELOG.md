@@ -6,6 +6,23 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-07
+
+Upgrading from 0.12.0 runs one migration (the schema goes from 9 to 10); it only adds a nullable column. See `DATABASE.md` for the rollback.
+
+### Added
+
+- **Waiting reviews settle by themselves.** After an administrator classifies a file, the server evaluates its accepted snapshot again, so the other files of the same project no longer wait for the next snapshot; before, the approval was only used by the next evaluation. The same happens once at startup for every server whose newest attempt is waiting for review, and when a client report changes the files an instance installed itself (ModSync's own installs and unchanged reports do nothing) for a `TRUSTED_AUTO` server that is waiting for review. Requests for a server that is already queued are merged.
+- **The server page says why a file is still open.** Files only a person can classify are counted as needing review; files Modrinth could not answer for, or whose snapshot has not been evaluated yet, are shown as waiting for automatic classification instead. Each evaluation stores which files it left open and why (`publication_history.unresolved`).
+
+### Fixed
+
+- An administrator's approval of one file of a project now decides the other files of that project in the same evaluation; before, the project decision was stored at the end of the evaluation and only used by the next one.
+
+### Changed
+
+- "Needs review" on the server page counts and filters only the files a person has to classify; it no longer includes files automatic publication is still settling.
+
 ## [0.12.0] - 2026-12-06
 
 No migration. Only servers on the `TRUSTED_AUTO` policy change behaviour.

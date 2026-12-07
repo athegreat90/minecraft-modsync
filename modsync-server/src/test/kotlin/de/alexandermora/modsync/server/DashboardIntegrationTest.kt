@@ -147,9 +147,30 @@ class DashboardIntegrationTest {
     /** Inventory, manifest, coverage matrix and history are returned from persisted data, with the unapproved mods marked. */
     @Test fun serverPageReturnsPersistedData() {
         val server = seedDataServer()
-        val page = admin().json("GET", "/ui/api/servers/$server")
+        val browser = admin()
+        val page = browser.json("GET", "/ui/api/servers/$server")
         assertEquals(200, page.statusCode())
         listOf("unreviewed-mod.jar", "client-mod.jar", "player-main", "MISSING_MODS", "\"unreviewed\":1").forEach { assertTrue(page.body().contains(it), it) }
+        assertWhyAFileIsStillOpen(browser, server)
+    }
+
+    /** The page tells a file only a person can classify from one automatic publication is still settling. */
+    private fun assertWhyAFileIsStillOpen(browser: TestBrowser, server: String) {
+        val scan = db.queryForObject("SELECT snapshot_id FROM minecraft_servers WHERE id=?", String::class.java, server)
+
+        fun page() = browser.json("GET", "/ui/api/servers/$server").body()
+
+        fun evaluated(scanId: String, unresolved: String) =
+            db.update("INSERT INTO publication_history (server_id, scan_id, policy, outcome, detail, actor, created_at, unresolved) VALUES (?,?,'TRUSTED_AUTO','REVIEW_REQUIRED','x','a',NOW(6),?)", server, scanId, unresolved)
+        assertTrue(page().contains("\"reviewState\":\"NEEDS_REVIEW\"") && page().contains("\"unreviewed\":1,\"pending\":0"), "manual")
+        db.update("UPDATE minecraft_servers SET publication_policy='TRUSTED_AUTO' WHERE id=?", server)
+        assertTrue(page().contains("\"reviewState\":\"AWAITING_EVALUATION\"") && page().contains("\"unreviewed\":0,\"pending\":1"), "not evaluated")
+        evaluated(scan!!, """{"unreviewed-mod.jar":"PENDING_PROVIDER"}""")
+        assertTrue(page().contains("\"reviewState\":\"PENDING_PROVIDER\"") && page().contains("\"unreviewed\":0,\"pending\":1"), "pending")
+        evaluated(scan, """{"unreviewed-mod.jar":"NEEDS_REVIEW"}""")
+        assertTrue(page().contains("\"reviewState\":\"NEEDS_REVIEW\"") && page().contains("\"unreviewed\":1,\"pending\":0"), "needs review")
+        evaluated(UUID.randomUUID().toString(), "{}")
+        assertTrue(page().contains("\"reviewState\":\"AWAITING_EVALUATION\""), "newer snapshot not evaluated")
     }
 
     /** The server page says which files Modrinth verified and which approvals automatic publication recorded. */
