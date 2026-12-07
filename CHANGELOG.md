@@ -6,6 +6,22 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-07
+
+Frontend only: no server, API or database change, nothing to migrate.
+
+### Added
+
+- **Every action that waits for the server now shows it.** The button disables, shows a spinner and says what it is doing ("Saving…", "Evaluating…", "Searching…", "Removing…", "Creating account…", "Signing in…", and so on) on the server, user-created, users, account, sign-in and sign-out pages. Only the button that was pressed is busy: row actions and unrelated buttons stay independent and usable.
+- **A second click while a request runs sends nothing.** Rapid clicks produce one request.
+- **A request that takes longer than 30 seconds fails** with "The server took too long to answer. Try again." and the button works again; before, it could wait forever. Failed requests are not retried because the commands change data.
+- New shared pieces: `CommandState` / `CommandStates` (`core/api/command-state.ts`), the `msLoading` button directive, and Bootstrap's spinner styles. Playwright checks (`e2e/loading.spec.ts`) cover spinner, button size, one request for rapid clicks, recovery after an error and axe while pending, in Dark and AMOLED at 375 and 1440 px.
+
+### Changed
+
+- `runCommand` takes an optional `CommandState`; callers that do not pass one behave as before.
+- The users list drops the answer of an older search when a newer one is sent (it already did so on the user-created list).
+- The initial JavaScript and CSS grew from 352.57 kB to 356.77 kB (+4.2 kB). The 350 kB warning was already exceeded on `main`; the 500 kB limit is unchanged.
 ### Changed
 
 - SonarQube now analyses pull requests instead of `main`: the `sonar` job is gone from the `validate` workflow, so a release no longer waits for the quality gate, and a new `sonar-pull-request` workflow scans same-repository, non-draft, non-Dependabot pull requests in the production project through the Community Branch Plugin. The scan runs in the `sonar-trusted` environment (pull request refs only, reviewer approval required) over the ephemeral `tag:ci-sonar` Tailscale identity, waits up to 900 s for the gate, and is covered by release-isolation tests (`scripts/repository/test_workflow_policy.py`)
