@@ -128,3 +128,15 @@ details > summary h2 {
 .form-select {
   min-height: 2.75rem;
 }
+
+// Loading buttons: the idle and the pending label share one grid cell, so the button is as wide as the longer one and
+// never changes size when the spinner appears. Bootstrap's spinner already slows down under prefers-reduced-motion.
+.ms-loading-stack {
+  display: inline-grid;
+  > * {
+    grid-area: 1 / 1;
+  }
+  .ms-loading-off {
+    visibility: hidden;
+  }
+}

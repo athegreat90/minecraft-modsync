@@ -88,6 +88,7 @@ $utilities: map-merge($kept, ('min-width': (property: min-width, class: min-w, v
 @import 'bootstrap/scss/badge';
 @import 'bootstrap/scss/alert';
 @import 'bootstrap/scss/placeholders';
+@import 'bootstrap/scss/spinners';
 @import 'bootstrap/scss/transitions';
 @import 'bootstrap/scss/helpers/color-bg';
 @import 'bootstrap/scss/helpers/visually-hidden';
