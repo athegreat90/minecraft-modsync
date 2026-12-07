@@ -125,6 +125,7 @@ class UiApiController(
     ): Ack {
         maintenance.requireWritable()
         inventory.classify(actor(), uuid(id), request.copy(reason = request.reason.trim()))
+        autoPublication.requestReevaluation(uuid(id))
         return Ack
     }
 

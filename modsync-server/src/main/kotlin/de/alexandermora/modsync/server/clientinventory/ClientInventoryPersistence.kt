@@ -92,6 +92,15 @@ class ClientInventoryPersistence(private val db: JdbcTemplate) {
         )
 
     /**
+     * Reads the hashes an instance installed itself (not ModSync), the only files that count as evidence.
+     *
+     * @param instanceId Instance UUID.
+     * @return The unmanaged hashes of the stored inventory; empty when none was stored.
+     */
+    fun unmanagedHashes(instanceId: String): Set<String> =
+        db.queryForList("SELECT sha512 FROM client_instance_mods WHERE instance_id = ? AND managed = FALSE", String::class.java, instanceId).filterNotNull().toSet()
+
+    /**
      * Loads the installed mods of all instances that selected the given server in a single query.
      *
      * @param serverId Server UUID.

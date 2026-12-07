@@ -28,6 +28,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import kotlinx.serialization.encodeToString
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.BeforeEach
+import org.springframework.aop.framework.ProxyFactory
 import org.springframework.data.jpa.repository.support.JpaRepositoryFactory
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
@@ -35,6 +36,8 @@ import org.springframework.orm.jpa.JpaTransactionManager
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean
 import org.springframework.orm.jpa.SharedEntityManagerCreator
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource
+import org.springframework.transaction.interceptor.TransactionInterceptor
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.server.ResponseStatusException
 import org.testcontainers.junit.jupiter.Container
@@ -107,7 +110,7 @@ abstract class PublicationFixture {
         db = JdbcTemplate(source)
         persistence = PublicationPersistence(db)
         projects = StoredProjectClassifications(factory.getRepository(ProjectClassificationRepository::class.java))
-        inventory =
+        val target =
             InventoryService(
                 factory.getRepository(MinecraftServerRepository::class.java),
                 factory.getRepository(InventorySnapshotRepository::class.java),
@@ -115,6 +118,13 @@ abstract class PublicationFixture {
                 factory.getRepository(ClassificationOverrideRepository::class.java),
                 AuditService(factory.getRepository(AuditEventRepository::class.java))
             )
+        // The proxy Spring puts around the service in production, so its @Transactional methods work off the test thread too.
+        inventory =
+            ProxyFactory(target)
+                .apply {
+                    isProxyTargetClass = true
+                    addAdvice(TransactionInterceptor(JpaTransactionManager(emf.`object`!!), AnnotationTransactionAttributeSource()))
+                }.proxy as InventoryService
         known.clear()
         asked.clear()
         declared.clear()

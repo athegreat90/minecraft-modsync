@@ -70,7 +70,7 @@ class InventoryController(private val inventory: InventoryService, private val a
      * @return Always `true`.
      */
     @PutMapping("/admin/servers/{id}/classification") fun classify(@PathVariable id: String, @RequestBody request: OverrideRequest): Boolean =
-        acknowledged { inventory.classify(actor(), id, request) }
+        acknowledged { inventory.classify(actor(), id, request).also { autoPublication.requestReevaluation(id) } }
 
     /**
      * Starts or idempotently retries an inventory snapshot upload.

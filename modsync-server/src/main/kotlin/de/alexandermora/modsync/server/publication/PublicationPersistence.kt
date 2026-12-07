@@ -86,6 +86,15 @@ class PublicationPersistence(private val db: JdbcTemplate) {
             ).filterNotNull()
 
     /**
+     * Reads the outcome of a server's newest publication attempt.
+     *
+     * @param serverId Server UUID.
+     * @return The outcome name, or null when the server was never evaluated.
+     */
+    fun newestOutcome(serverId: String): String? =
+        db.queryForList("SELECT outcome FROM publication_history WHERE server_id = ? ORDER BY id DESC LIMIT 1", String::class.java, serverId).firstOrNull()
+
+    /**
      * Lists recent publication attempts, newest first.
      *
      * @param serverId Server UUID.
