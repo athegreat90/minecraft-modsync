@@ -1,6 +1,6 @@
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Observable, TimeoutError } from 'rxjs';
 import {
   Advice,
   BulkRegister,
@@ -200,6 +200,9 @@ export function describeError(error: unknown): string {
     if (error.status === 404) {
       return 'That item no longer exists.';
     }
+  }
+  if (error instanceof TimeoutError) {
+    return 'The server took too long to answer. Try again.';
   }
   return 'Something went wrong. Try again.';
 }

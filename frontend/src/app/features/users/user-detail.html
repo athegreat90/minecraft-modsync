@@ -21,11 +21,11 @@
             <h2 id="status" class="h4">Access</h2>
             <div class="d-flex flex-wrap gap-2">
               @if (d.user.enabled) {
-                <button id="ask-disable" class="btn btn-outline-danger" type="button" (click)="askDisable()">Disable account</button>
+                <button id="ask-disable" class="btn btn-outline-danger" type="button" msLoading msLoadingLabel="Disabling…" [msPending]="commands.for('disable').pending()" (click)="askDisable()">Disable account</button>
               } @else {
-                <button class="btn btn-primary" type="button" (click)="enable()">Enable account</button>
+                <button class="btn btn-primary" type="button" msLoading msLoadingLabel="Enabling…" [msPending]="commands.for('enable').pending()" (click)="enable()">Enable account</button>
               }
-              <button id="ask-revoke-sessions" class="btn btn-outline-secondary" type="button" (click)="askRevokeSessions()">End sessions and tokens</button>
+              <button id="ask-revoke-sessions" class="btn btn-outline-secondary" type="button" msLoading msLoadingLabel="Revoking…" [msPending]="commands.for('revoke-sessions').pending()" (click)="askRevokeSessions()">End sessions and tokens</button>
             </div>
             @if (pending(); as action) {
               <div class="alert alert-warning mt-3 mb-0" role="alert">
@@ -69,7 +69,7 @@
                 <label class="form-label" for="reset-confirmation">Confirm password</label>
                 <input class="form-control" id="reset-confirmation" type="password" formControlName="confirmation" autocomplete="new-password" />
               </div>
-              <button class="btn btn-primary" type="submit">Change password</button>
+              <button class="btn btn-primary" type="submit" msLoading msLoadingLabel="Changing password…" [msPending]="commands.for('password').pending()">Change password</button>
             </form>
           </div>
         </section>
@@ -84,7 +84,7 @@
               <input class="form-check-input" id="confirm-devices" type="checkbox" [formControl]="confirmDevices" />
               <label class="form-check-label" for="confirm-devices">I understand all devices of this account will be revoked.</label>
             </div>
-            <button class="btn btn-outline-danger" type="button" (click)="revokeDevices()">Revoke all devices</button>
+            <button class="btn btn-outline-danger" type="button" msLoading msLoadingLabel="Revoking…" [msPending]="commands.for('devices').pending()" (click)="revokeDevices()">Revoke all devices</button>
           </div>
         </section>
       </div>

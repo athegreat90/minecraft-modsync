@@ -1,13 +1,15 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { AdminApi, describeError } from '../../core/api/admin-api';
 import { UserFilter, UserPage } from '../../core/api/models';
+import { LoadingButton } from '../../shared/components/loading-button/loading-button';
 
 /** Searchable, filterable, paged list of accounts. The filter and the page live in the URL query string. */
 @Component({
   selector: 'ms-users-page',
-  imports: [ReactiveFormsModule, RouterLink],
+  imports: [ReactiveFormsModule, RouterLink, LoadingButton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './users-page.html',
 })
@@ -19,6 +21,9 @@ export class UsersPage implements OnInit {
   /** Loaded page; `null` while loading. */
   protected readonly result = signal<UserPage | null>(null);
   protected readonly error = signal('');
+  /** True while a search or page is on its way. */
+  protected readonly searching = signal(false);
+  private request?: Subscription;
   protected readonly filter = new FormGroup({
     q: new FormControl('', { nonNullable: true }),
     role: new FormControl<UserFilter['role']>('', { nonNullable: true }),
@@ -62,9 +67,18 @@ export class UsersPage implements OnInit {
       queryParams: { q: filter.q || null, role: filter.role || null, status: filter.status || null, page: page || null },
       replaceUrl: true,
     });
-    this.api.users({ ...filter, page }).subscribe({
-      next: (result) => this.result.set(result),
-      error: (failure: unknown) => this.error.set(describeError(failure)),
+    // A slower, older answer must not replace the newest one.
+    this.request?.unsubscribe();
+    this.searching.set(true);
+    this.request = this.api.users({ ...filter, page }).subscribe({
+      next: (result) => {
+        this.result.set(result);
+        this.searching.set(false);
+      },
+      error: (failure: unknown) => {
+        this.error.set(describeError(failure));
+        this.searching.set(false);
+      },
     });
   }
 }

@@ -31,6 +31,28 @@ describe('Login', () => {
   });
 });
 
+describe('Login pending state', () => {
+  it('shows Signing in… from the submit until the page is restored, and a restored page can sign in again', () => {
+    TestBed.configureTestingModule({ providers: [provideRouter([])] });
+    const fixture = TestBed.createComponent(Login);
+    fixture.detectChanges();
+    const form: HTMLFormElement = fixture.nativeElement.querySelector('form');
+    const button: HTMLButtonElement = form.querySelector('button[type="submit"]')!;
+    form.addEventListener('submit', (event) => event.preventDefault());
+
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    fixture.detectChanges();
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    expect(button.textContent).toContain('Signing in…');
+
+    window.dispatchEvent(new Event('pageshow'));
+    fixture.detectChanges();
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute('aria-busy')).toBeNull();
+  });
+});
+
 describe('Login notice roles', () => {
   it.each([
     ['error', 'alert'],

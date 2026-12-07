@@ -1,12 +1,14 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AdminApi, describeError } from '../../core/api/admin-api';
+import { CommandState } from '../../core/api/command-state';
+import { LoadingButton } from '../../shared/components/loading-button/loading-button';
 
 /** Form that creates a CLIENT account. Validation here is only a convenience; the server decides. */
 @Component({
   selector: 'ms-user-new',
-  imports: [ReactiveFormsModule, RouterLink],
+  imports: [ReactiveFormsModule, RouterLink, LoadingButton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './user-new.html',
 })
@@ -15,6 +17,8 @@ export class UserNew {
   private readonly router = inject(Router);
 
   protected readonly error = signal('');
+  /** Progress of the create request. */
+  protected readonly command = new CommandState(inject(DestroyRef));
   protected readonly form = new FormGroup({
     username: new FormControl('', {
       nonNullable: true,
@@ -32,7 +36,7 @@ export class UserNew {
     }
     const { username, password, confirmation } = this.form.getRawValue();
     this.error.set('');
-    this.api.createUser(username, password, confirmation).subscribe({
+    this.command.run(this.api.createUser(username, password, confirmation), {
       next: (done) => void this.router.navigate(['/users', done.userId]),
       error: (failure: unknown) => this.error.set(describeError(failure)),
     });

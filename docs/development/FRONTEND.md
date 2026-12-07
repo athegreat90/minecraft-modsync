@@ -20,6 +20,8 @@ frontend/e2e/                         real-browser checks (Playwright), local on
 
 Standalone components, strict TypeScript, signals, `OnPush`, lazy routes, typed reactive forms, functional interceptors and guards. The prefix is `ms`. Components hold presentation state only; the server decides every security and business question. Commands that change data (policy, classification, account actions, provider links) go through the shared `runCommand` helper in `core/api/run-command.ts`, which clears the previous messages, shows the success text and reloads, or shows a safe error message; keep new pages on it rather than copying the pattern (SonarQube flags duplicated blocks on new code).
 
+**Loading states.** Pass a `CommandState` (`core/api/command-state.ts`) as the last argument of `runCommand`, one per action or per row through `CommandStates.for(key)` (for example `remove:${sha}`); never a page-wide boolean. It ignores a second run while pending (rapid clicks send one request), times out after 30 s (`COMMAND_TIMEOUT_MS`, no retry because the commands change data), and returns to idle on success, failure, timeout and when the component is destroyed. On the button use the `msLoading` directive (`shared/components/loading-button`): `<button class="btn btn-primary" msLoading msLoadingLabel="Saving…" [msPending]="commands.for('policy').pending()">Save</button>`. It disables the native button, sets `aria-busy`, shows Bootstrap's `spinner-border` and the pending label, and reserves the pending label's width in CSS (`.ms-loading-stack::after`) so the button never changes size; the accessible name is the idle label until the action runs and the pending label while it runs. Outcomes are announced by the existing `role="status"` / `role="alert"` notices. The native `<form method="post">` buttons (Sign in, Sign out) set a signal on `(submit)` and reset it on `window:pageshow`, so a page restored from the back/forward cache is not left disabled. Silent reloads after a command show no spinner.
+
 ## Commands
 
 ```sh
@@ -27,7 +29,7 @@ cd frontend
 npm ci
 npm start               # http://localhost:4200/ui/ with a proxy to the server on :8080 (proxy.conf.json)
 npm run lint            # angular-eslint
-npm test                # Vitest through the Angular unit-test builder (117 tests)
+npm test                # Vitest through the Angular unit-test builder (166 tests)
 npm run test:coverage   # also writes coverage/frontend/lcov.info
 npm run build           # production build into frontend/dist
 npm run test:e2e        # real browser (Chromium) against frontend/dist served with the production CSP; run npm run build first

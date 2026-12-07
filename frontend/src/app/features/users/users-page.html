@@ -20,7 +20,7 @@
       <option value="disabled">Disabled</option>
     </select>
   </div>
-  <div class="col-auto"><button class="btn btn-primary" type="submit">Search</button></div>
+  <div class="col-auto"><button class="btn btn-primary" type="submit" msLoading msLoadingLabel="Searching…" [msPending]="searching()">Search</button></div>
   <div class="col-auto"><a class="btn btn-outline-secondary" routerLink="/users/new">New account</a></div>
 </form>
 @if (error()) {
