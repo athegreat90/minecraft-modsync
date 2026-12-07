@@ -1,50 +1,17 @@
 package de.alexandermora.modsync.server
 
-import de.alexandermora.modsync.domain.Artifact
 import de.alexandermora.modsync.domain.Classification
 import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.domain.ModEntry
 import de.alexandermora.modsync.domain.PublicationPolicy
 import de.alexandermora.modsync.protocol.OverrideRequest
-import de.alexandermora.modsync.protocol.PublishRequest
-import de.alexandermora.modsync.protocol.SnapshotBatch
-import de.alexandermora.modsync.protocol.wire
-import de.alexandermora.modsync.server.common.AuditEventRepository
-import de.alexandermora.modsync.server.common.AuditService
-import de.alexandermora.modsync.server.common.MaintenanceMode
-import de.alexandermora.modsync.server.inventory.ClassificationOverrideRepository
-import de.alexandermora.modsync.server.inventory.InventoryEntryRepository
-import de.alexandermora.modsync.server.inventory.InventoryService
-import de.alexandermora.modsync.server.inventory.InventorySnapshotRepository
-import de.alexandermora.modsync.server.inventory.MinecraftServerRepository
-import de.alexandermora.modsync.server.knowledge.ProjectClassificationRepository
 import de.alexandermora.modsync.server.knowledge.ProjectOrigin
 import de.alexandermora.modsync.server.knowledge.RememberedProject
-import de.alexandermora.modsync.server.knowledge.StoredProjectClassifications
 import de.alexandermora.modsync.server.publication.AutoPublicationService
-import de.alexandermora.modsync.server.publication.ManifestGateway
-import de.alexandermora.modsync.server.publication.PublicationPersistence
-import de.alexandermora.modsync.server.publication.Resolution
 import de.alexandermora.modsync.server.usercreated.UserCreatedMatch
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry
-import kotlinx.serialization.encodeToString
-import org.flywaydb.core.Flyway
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.springframework.data.jpa.repository.support.JpaRepositoryFactory
 import org.springframework.http.HttpStatus
-import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.jdbc.datasource.DriverManagerDataSource
-import org.springframework.orm.jpa.JpaTransactionManager
-import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean
-import org.springframework.orm.jpa.SharedEntityManagerCreator
-import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter
-import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.server.ResponseStatusException
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
-import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -55,137 +22,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Verifies automatic publication end to end against MariaDB with a fake manifest gateway and artifact resolver. */
-@Testcontainers
-class PublicationIntegrationTest {
-    companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
-    }
-
-    private lateinit var db: JdbcTemplate
-    private lateinit var persistence: PublicationPersistence
-    private lateinit var projects: StoredProjectClassifications
-    private lateinit var inventory: InventoryService
-    private val hashA = "a".repeat(128)
-    private val hashB = "b".repeat(128)
-    private val known = mutableMapOf<String, Artifact>()
-    private var outage = false
-    private var duringLookup: () -> Unit = {}
-    private val knowledge = FakeKnowledge()
-    private val asked = mutableListOf<String>()
-    private val owned = mutableMapOf<String, UserCreatedMatch>()
-    private val meters = SimpleMeterRegistry()
-
-    /** Gateway recording publications and optionally failing preview. */
-    private class FakeManifests(var latest: Manifest? = null, var previewFailure: ResponseStatusException? = null) : ManifestGateway {
-        val published = mutableListOf<Manifest>()
-
-        override fun latest(serverId: String) = latest
-
-        override fun preview(serverId: String, request: PublishRequest): Manifest {
-            previewFailure?.let { throw it }
-            return Manifest(serverId, (latest?.revision ?: 0) + 1, "1.21.1", "neoforge", null, request.artifacts, "2026-01-01T00:00:00Z", "d")
-        }
-
-        override fun publish(actor: String, manifest: Manifest, scanId: String): Manifest {
-            published += manifest
-            latest = manifest
-            return manifest
-        }
-    }
-
-    /** Migrates the schema and builds real persistence and inventory services. */
-    @BeforeEach fun prepare() {
-        val source = DriverManagerDataSource(database.jdbcUrl, database.username, database.password)
-        Flyway
-            .configure()
-            .dataSource(source)
-            .load()
-            .migrate()
-        val emf =
-            LocalContainerEntityManagerFactoryBean().apply {
-                dataSource = source
-                setPackagesToScan("de.alexandermora.modsync.server")
-                jpaVendorAdapter = HibernateJpaVendorAdapter()
-                setJpaPropertyMap(mapOf("hibernate.type.preferred_instant_jdbc_type" to "TIMESTAMP"))
-                afterPropertiesSet()
-            }
-        val factory = JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(emf.`object`!!))
-        db = JdbcTemplate(source)
-        persistence = PublicationPersistence(db)
-        projects = StoredProjectClassifications(factory.getRepository(ProjectClassificationRepository::class.java))
-        inventory =
-            InventoryService(
-                factory.getRepository(MinecraftServerRepository::class.java),
-                factory.getRepository(InventorySnapshotRepository::class.java),
-                factory.getRepository(InventoryEntryRepository::class.java),
-                factory.getRepository(ClassificationOverrideRepository::class.java),
-                AuditService(factory.getRepository(AuditEventRepository::class.java))
-            )
-        known.clear()
-        asked.clear()
-        owned.clear()
-        meters.clear()
-        outage = false
-        duringLookup = {}
-        tx = TransactionTemplate(JpaTransactionManager(emf.`object`!!))
-    }
-
-    /** Builds an identified artifact. */
-    private fun artifact(project: String, hash: String, classification: Classification = Classification.UNKNOWN) =
-        Artifact(
-            project,
-            "v1",
-            "$project.jar",
-            hash,
-            1,
-            "https://cdn.modrinth.com/data/$project/x.jar",
-            setOf("1.21.1"),
-            setOf("neoforge"),
-            classification
-        ).also { known[hash] = it }
-
-    /** Creates a server with a committed snapshot of [entries] and returns (serverId, scanId). */
-    private fun serverWithSnapshot(policy: PublicationPolicy, vararg entries: ModEntry): Pair<String, String> {
-        val host = UUID.randomUUID().toString()
-        val agent = UUID.randomUUID().toString()
-        val server = UUID.randomUUID().toString()
-        val scan = UUID.randomUUID().toString()
-        db.update("INSERT INTO minecraft_hosts (id, name) VALUES (?,?)", host, "h")
-        db.update("INSERT INTO scanner_agents (id, host_id, created_at) VALUES (?,?,?)", agent, host, Timestamp.from(Instant.now()))
-        db.update("INSERT INTO minecraft_servers (id, name, minecraft_version, loader, publication_policy) VALUES (?,?,?,?,?)", server, "s", "1.21.1", "neoforge", policy.name)
-        db.update(
-            "INSERT INTO inventory_snapshots (id, server_id, agent_id, generation, sequence, digest, entry_count, scanned_at, committed_at, payload) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            scan,
-            server,
-            agent,
-            0,
-            1,
-            "d".repeat(128),
-            entries.size,
-            Timestamp.from(Instant.now()),
-            Timestamp.from(Instant.now()),
-            "{}"
-        )
-        db.update("INSERT INTO inventory_entries (snapshot_id, batch_index, payload) VALUES (?,?,?)", scan, 0, wire.encodeToString(SnapshotBatch(0, entries.toList())))
-        // A commit makes the snapshot the server's accepted one, which automatic approvals are fenced on.
-        db.update("UPDATE minecraft_servers SET snapshot_id = ? WHERE id = ?", scan, server)
-        return server to scan
-    }
-
-    private lateinit var tx: TransactionTemplate
-
-    /** Evaluates inside a transaction, as the Spring proxy provides for approvals in production. */
-    private fun evaluate(service: AutoPublicationService, scan: String): String? = tx.execute { service.evaluate(scan) }
-
-    /** Creates the service under test with the supplied manifests. */
-    private fun service(manifests: FakeManifests, maintenance: Boolean = false) =
-        AutoPublicationService(inventory, manifests, { hashes ->
-            asked.addAll(hashes)
-            duringLookup()
-            hashes.associateWith { hash -> known[hash]?.let(Resolution::Identified) ?: if (outage) Resolution.TemporarilyUnavailable else Resolution.NotFound }
-        }, persistence, { _, _ -> owned }, knowledge, projects, MaintenanceMode(maintenance), meters)
-
+class PublicationIntegrationTest : PublicationFixture() {
     /** An outage is recorded as its own outcome and publishes nothing. */
     @Test fun outageIsRecordedAsTemporary() {
         val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashA, 1))

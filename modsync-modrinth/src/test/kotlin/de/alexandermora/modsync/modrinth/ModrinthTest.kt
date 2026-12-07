@@ -1,6 +1,8 @@
 package de.alexandermora.modsync.modrinth
 
 import com.sun.net.httpserver.HttpServer
+import de.alexandermora.modsync.domain.ProviderEnvironment
+import de.alexandermora.modsync.domain.SideSupport
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
 import java.net.InetAddress
@@ -28,6 +30,10 @@ class ModrinthTest {
                         "{}"
                     } else if (path.endsWith("search")) {
                         """{"hits":[]}"""
+                    } else if (path.endsWith("/sided")) {
+                        """{"id":"sided","client_side":"required","server_side":"optional"}"""
+                    } else if (path.endsWith("/odd")) {
+                        """{"id":"odd","client_side":"surprise","server_side":"unsupported"}"""
                     } else {
                         """{"id":"abc"}"""
                     }
@@ -57,7 +63,7 @@ class ModrinthTest {
         assertEquals("abc", modrinth.version("abc")["id"]?.jsonPrimitive?.content)
         assertTrue(modrinth.identify(listOf("a".repeat(128))).isEmpty())
         assertEquals(listOf("GET /version/abc", "POST /version_files"), requests.map { it.first })
-        assertTrue(requests.all { it.second == "Minecraft-ModSync/0.11.0 (self-hosted mod inventory)" })
+        assertTrue(requests.all { it.second == "Minecraft-ModSync/0.12.0 (self-hosted mod inventory)" })
         assertTrue(requests.last().third.contains("sha512"))
     }
 
@@ -67,6 +73,14 @@ class ModrinthTest {
         modrinth.project("abc")
         modrinth.project("abc")
         assertEquals(1, requests.size)
+    }
+
+    /** A project's declared sides are read, a wording this code does not know is unknown, and a project declaring none gives null. */
+    @Test fun `a project environment is read from its declared sides`() {
+        val modrinth = client()
+        assertEquals(ProviderEnvironment(SideSupport.REQUIRED, SideSupport.OPTIONAL), modrinth.environment("sided"))
+        assertEquals(ProviderEnvironment(SideSupport.UNKNOWN, SideSupport.UNSUPPORTED), modrinth.environment("odd"))
+        assertNull(modrinth.environment("abc"))
     }
 
     /** Hashes are cached one by one, so another selection of known and unknown ones asks nothing again. */

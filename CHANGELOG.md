@@ -6,6 +6,20 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-06
+
+No migration. Only servers on the `TRUSTED_AUTO` policy change behaviour.
+
+### Added
+
+- **A file nobody classified is classified from evidence under `TRUSTED_AUTO`.** First from what Modrinth declares for its project (`client_side` and `server_side`: both required is `BOTH_REQUIRED`, client required is `CLIENT_REQUIRED`, client optional is `CLIENT_OPTIONAL`, client unsupported is `SERVER_ONLY`; an unknown side or a project supporting neither side decides nothing). Otherwise, from what clients installed: a file the server has that at least two, and half, of the compatible clients (same Minecraft version and loader, inventory at most a day old) installed on their own is `BOTH_REQUIRED`. Files ModSync installed itself are ignored, and a file missing from clients never changes a classification.
+- The result is recorded as an automatic approval and remembered per project, so the next version of the mod inherits it without asking Modrinth or the clients again; an administrator's decision, or a decision already stored for the project, always wins.
+
+### Changed
+
+- A provider outage on such a file keeps the evaluation in the retry loop; a client observation never stands in for an answer that is only late.
+- No AI request is made on any of these paths, and `REVIEW_UNKNOWN` and `MANUAL` behave as before.
+
 ## [0.11.0] - 2026-12-06
 
 Upgrading from 0.10.3 runs one migration (the schema goes from 8 to 9); it only adds a table and columns and backfills them from existing approvals. See `DATABASE.md` for the rollback.

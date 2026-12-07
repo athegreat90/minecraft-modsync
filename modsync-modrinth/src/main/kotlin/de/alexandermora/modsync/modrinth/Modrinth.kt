@@ -108,7 +108,7 @@ class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) 
         val wait = resumeAt.get() - System.currentTimeMillis()
         if (wait > 0) Thread.sleep(wait)
         val builder = HttpRequest.newBuilder(endpoint.resolve(path)).timeout(Duration.ofSeconds(30))
-            .header("User-Agent", "Minecraft-ModSync/0.11.0 (self-hosted mod inventory)")
+            .header("User-Agent", "Minecraft-ModSync/0.12.0 (self-hosted mod inventory)")
         if (body != null) builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body))
         slots.acquire()
         try {
@@ -182,6 +182,19 @@ class Modrinth(private val endpoint: URI = URI("https://api.modrinth.com/v2/")) 
      * @return The project object.
      */
     fun project(id: String): JsonObject = get("project/${component(id)}").jsonObject
+    /**
+     * Reads where a project runs, as Modrinth declares it for the project (answered from the project cache).
+     *
+     * @param id Project id or slug.
+     * @return The declaration, or null when the project declares no side at all.
+     * @throws ModrinthUnavailable when Modrinth cannot be asked now.
+     */
+    fun environment(id: String): ProviderEnvironment? {
+        val project = project(id)
+        val client = project["client_side"]?.jsonPrimitive?.contentOrNull
+        val server = project["server_side"]?.jsonPrimitive?.contentOrNull
+        return if (client == null && server == null) null else ProviderEnvironment(SideSupport.parse(client), SideSupport.parse(server))
+    }
     /**
      * Lists project versions for one game version and loader.
      *
