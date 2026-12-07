@@ -1,9 +1,11 @@
-import { ChangeDetectionStrategy, Component, ElementRef, Injector, OnInit, afterNextRender, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, OnInit, afterNextRender, computed, inject, input, signal } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Observable } from 'rxjs';
 import { AdminApi, describeError } from '../../core/api/admin-api';
+import { CommandStates } from '../../core/api/command-state';
 import { runCommand } from '../../core/api/run-command';
+import { LoadingButton } from '../../shared/components/loading-button/loading-button';
 import {
   CLASSIFICATIONS,
   Classification,
@@ -24,7 +26,7 @@ const BULK_LIMIT = 100;
 /** One server: publication policy, history, client coverage, scanned mods with classification and the latest manifest. */
 @Component({
   selector: 'ms-server-page',
-  imports: [ReactiveFormsModule, RouterLink, TimestampPipe, LabelPipe, MarkPanel, SuggestionsPanel],
+  imports: [ReactiveFormsModule, RouterLink, TimestampPipe, LabelPipe, MarkPanel, SuggestionsPanel, LoadingButton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './server-page.html',
 })
@@ -32,6 +34,8 @@ export class ServerPageView implements OnInit {
   private readonly api = inject(AdminApi);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
+  /** Progress of each action and each row, so one running command never marks another button as busy. */
+  protected readonly commands = new CommandStates(inject(DestroyRef));
 
   /** Server id taken from the route (`/servers/:id`). */
   readonly id = input.required<string>();
@@ -88,12 +92,12 @@ export class ServerPageView implements OnInit {
 
   /** Saves the chosen publication policy. */
   protected savePolicy(): void {
-    this.run(this.api.setPolicy(this.id(), this.policyForm.controls.policy.value), 'Publication policy saved.');
+    this.run('policy', this.api.setPolicy(this.id(), this.policyForm.controls.policy.value), 'Publication policy saved.');
   }
 
   /** Requests re-evaluation of automatic publication. */
   protected reevaluate(): void {
-    this.run(this.api.reevaluate(this.id()), 'Re-evaluation requested.');
+    this.run('reevaluate', this.api.reevaluate(this.id()), 'Re-evaluation requested.');
   }
 
   /** Opens the classification form for one mod and brings it into view, because it sits far from long mod lists. */
@@ -144,7 +148,7 @@ export class ServerPageView implements OnInit {
   protected removeRegistration(entry: EntryRow): void {
     const registration = entry.userCreated;
     if (registration) {
-      this.run(this.api.removeUserCreated(registration.registrationId), 'Registration removed.', () => this.removing.set(null));
+      this.run('remove:' + entry.sha512, this.api.removeUserCreated(registration.registrationId), 'Registration removed.', () => this.removing.set(null));
     }
   }
 
@@ -177,7 +181,7 @@ export class ServerPageView implements OnInit {
       return;
     }
     const { classification, reason } = this.classifyForm.getRawValue();
-    this.run(this.api.classify(this.id(), entry.sha512, classification, reason.trim()), 'Classification saved.', () =>
+    this.run('classify', this.api.classify(this.id(), entry.sha512, classification, reason.trim()), 'Classification saved.', () =>
       this.closeClassify(),
     );
   }
@@ -204,10 +208,16 @@ export class ServerPageView implements OnInit {
     });
   }
 
-  private run(command: Observable<unknown>, success: string, done: () => void = () => undefined): void {
-    runCommand(command, { error: this.error, notice: this.notice }, success, () => {
-      done();
-      this.load();
-    });
+  private run(key: string, command: Observable<unknown>, success: string, done: () => void = () => undefined): void {
+    runCommand(
+      command,
+      { error: this.error, notice: this.notice },
+      success,
+      () => {
+        done();
+        this.load();
+      },
+      this.commands.for(key),
+    );
   }
 }

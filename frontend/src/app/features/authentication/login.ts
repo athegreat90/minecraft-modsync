@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@ang
 import { ActivatedRoute } from '@angular/router';
 import { AdminApi } from '../../core/api/admin-api';
 import { readXsrfToken } from '../../core/auth/csrf';
+import { LoadingButton } from '../../shared/components/loading-button/loading-button';
 import { ThemeSwitcher } from '../../shared/components/theme-switcher/theme-switcher';
 
 /** Display names of the sign-in providers the server may offer. */
@@ -21,7 +22,7 @@ interface Notice {
  */
 @Component({
   selector: 'ms-login',
-  imports: [ThemeSwitcher],
+  imports: [ThemeSwitcher, LoadingButton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './login.html',
 })
@@ -30,6 +31,8 @@ export class Login implements OnInit {
   private readonly api = inject(AdminApi);
 
   /** Value for the hidden `_csrf` form field. */
+  /** True from the Sign in click until the browser leaves the page (reset when the page is restored from the back/forward cache). */
+  protected readonly submitting = signal(false);
   protected readonly csrf = signal(readXsrfToken(document.cookie));
   /** Message derived from the `error`, `logout`, `expired`, `denied`, `csrf` and `sso` markers the server sets. */
   protected readonly notice = signal<Notice | null>(this.describe());

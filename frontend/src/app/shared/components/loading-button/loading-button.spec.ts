@@ -36,13 +36,14 @@ describe('LoadingButton', () => {
     expect(button.textContent).toContain('Saving…');
   });
 
-  it('keeps both labels in the layout so the size cannot change', () => {
+  it('keeps the idle label as the name and reserves the pending one only through CSS', () => {
     const { fixture, button, host } = setup();
-    expect(button.textContent).toContain('Save');
-    expect(button.textContent).toContain('Saving…');
+    expect(button.textContent?.trim()).toBe('Save');
+    expect(button.querySelector('.ms-loading-stack')?.getAttribute('data-pending')).toBe('Saving…');
+    expect(button.querySelector('.spinner-border')).toBeNull();
     host.pending.set(true);
     fixture.detectChanges();
-    expect(button.textContent).toContain('Save');
+    expect(button.querySelector('.ms-loading-off')?.textContent).toContain('Save');
   });
 
   it('stays disabled for the caller own reason', () => {

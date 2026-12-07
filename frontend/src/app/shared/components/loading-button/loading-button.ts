@@ -4,18 +4,20 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
  * Turns a native `<button>` into a loading button: `<button msLoading [msLoadingLabel]="'Saving…'" [msPending]="state.pending()">`.
  *
  * The button keeps native `disabled` semantics (it is disabled while pending, and `[disabled]` still works), shows a Bootstrap
- * spinner and the pending label, and sets `aria-busy`. The idle and pending labels share one grid cell, so the size never changes.
+ * spinner and the pending label, and sets `aria-busy`. The pending label is only drawn (invisibly, by CSS) to reserve its width, so the size never changes and the accessible name stays the idle label until the action runs.
  */
 @Component({
+  // An attribute selector on a native <button> keeps its classes, type and disabled semantics, which an element wrapper would not.
+  // eslint-disable-next-line @angular-eslint/component-selector
   selector: 'button[msLoading]',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[disabled]': 'disabled() || msPending()', '[attr.aria-busy]': 'msPending() ? "true" : null' },
   template: `
-    <span class="ms-loading-stack">
+    <span class="ms-loading-stack" [attr.data-pending]="msLoadingLabel()">
       <span [class.ms-loading-off]="msPending()"><ng-content /></span>
-      <span [class.ms-loading-off]="!msPending()">
-        <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>{{ msLoadingLabel() }}
-      </span>
+      @if (msPending()) {
+        <span><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>{{ msLoadingLabel() }}</span>
+      }
     </span>
   `,
 })

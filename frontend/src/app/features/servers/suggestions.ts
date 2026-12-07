@@ -1,11 +1,16 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
-import { Observable } from 'rxjs';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Observable, timeout } from 'rxjs';
 import { AdminApi, describeError } from '../../core/api/admin-api';
+import { COMMAND_TIMEOUT_MS } from '../../core/api/command-state';
 import { Advice, Suggestions } from '../../core/api/models';
+import { LoadingButton } from '../../shared/components/loading-button/loading-button';
 
 interface Lookup {
   readonly sha512: string;
   readonly busy: boolean;
+  /** Which button started the running request. */
+  readonly kind: 'search' | 'ask';
   readonly error: string;
   readonly found: Suggestions | null;
   readonly advice: Advice | null;
@@ -14,11 +19,13 @@ interface Lookup {
 /** Likely Modrinth projects of one unidentified file, and Claude's pick among them on request. Hints only. */
 @Component({
   selector: 'ms-suggestions',
+  imports: [LoadingButton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './suggestions.html',
 })
 export class SuggestionsPanel {
   private readonly api = inject(AdminApi);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly serverId = input.required<string>();
   readonly sha512 = input.required<string>();
@@ -31,7 +38,7 @@ export class SuggestionsPanel {
   });
 
   protected search(): void {
-    this.request(this.api.suggestions(this.serverId(), this.sha512()), { found: null, advice: null }, (found) => ({ found }));
+    this.request('search', this.api.suggestions(this.serverId(), this.sha512()), { found: null, advice: null }, (found) => ({ found }));
   }
 
   /** Asking searches again, so the pick can be a project the shown list lacks. */
@@ -40,20 +47,20 @@ export class SuggestionsPanel {
   }
 
   protected ask(): void {
-    this.request(this.api.advise(this.serverId(), this.sha512()), { advice: null }, (advice) => ({ advice }));
+    this.request('ask', this.api.advise(this.serverId(), this.sha512()), { advice: null }, (advice) => ({ advice }));
   }
 
-  private request<T>(call: Observable<T>, reset: Partial<Lookup>, result: (value: T) => Partial<Lookup>): void {
+  private request<T>(kind: Lookup['kind'], call: Observable<T>, reset: Partial<Lookup>, result: (value: T) => Partial<Lookup>): void {
     const sha512 = this.sha512();
-    const previous = this.state() ?? { sha512, busy: false, error: '', found: null, advice: null };
-    this.lookup.set({ ...previous, ...reset, busy: true, error: '' });
+    const previous = this.state() ?? { sha512, busy: false, kind, error: '', found: null, advice: null };
+    this.lookup.set({ ...previous, ...reset, busy: true, kind, error: '' });
     const finish = (change: Partial<Lookup>) => {
       const current = this.lookup();
       if (current?.sha512 === sha512) {
         this.lookup.set({ ...current, ...change, busy: false });
       }
     };
-    call.subscribe({
+    call.pipe(timeout(COMMAND_TIMEOUT_MS), takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (value) => finish(result(value)),
       error: (failure: unknown) => finish({ error: describeError(failure) }),
     });

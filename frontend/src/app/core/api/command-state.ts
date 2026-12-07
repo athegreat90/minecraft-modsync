@@ -8,8 +8,8 @@ export const COMMAND_TIMEOUT_MS = 30_000;
 export type CommandStatus = 'idle' | 'pending' | 'success' | 'error';
 
 /** Callbacks for the two outcomes of a command. */
-export interface CommandOutcome {
-  readonly next: () => void;
+export interface CommandOutcome<T = unknown> {
+  readonly next: (value: T) => void;
   readonly error: (failure: unknown) => void;
 }
 
@@ -31,7 +31,7 @@ export class CommandState {
   }
 
   /** Starts the command unless one is already running; returns false when the call was ignored. */
-  run(command: Observable<unknown>, outcome: CommandOutcome): boolean {
+  run<T>(command: Observable<T>, outcome: CommandOutcome<T>): boolean {
     if (this.pending()) {
       return false;
     }
@@ -42,9 +42,9 @@ export class CommandState {
         finalize(() => this.pending() && this.status.set('idle')),
       )
       .subscribe({
-        next: () => {
+        next: (value) => {
           this.status.set('success');
-          outcome.next();
+          outcome.next(value);
         },
         error: (failure: unknown) => {
           this.status.set('error');

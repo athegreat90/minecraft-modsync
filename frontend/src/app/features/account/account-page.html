@@ -27,10 +27,10 @@
                   <strong>{{ nameOf(id) }}</strong>
                   @if (isLinked(id)) {
                     <span class="badge text-bg-success">linked</span>
-                    <button class="btn btn-outline-secondary ms-sm-auto" type="button" (click)="unlink(id)">Unlink {{ nameOf(id) }}</button>
+                    <button class="btn btn-outline-secondary ms-sm-auto" type="button" msLoading msLoadingLabel="Unlinking…" [msPending]="commands.for('unlink:' + id).pending()" (click)="unlink(id)">Unlink {{ nameOf(id) }}</button>
                   } @else {
                     <span class="badge border text-body">not linked</span>
-                    <button class="btn btn-primary ms-sm-auto" type="button" (click)="link(id)">Link {{ nameOf(id) }}</button>
+                    <button class="btn btn-primary ms-sm-auto" type="button" msLoading msLoadingLabel="Linking…" [msPending]="commands.for('link:' + id).pending()" (click)="link(id)">Link {{ nameOf(id) }}</button>
                   }
                 </li>
               }

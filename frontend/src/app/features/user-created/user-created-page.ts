@@ -1,10 +1,12 @@
-import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Observable, Subscription } from 'rxjs';
 import { AdminApi, describeError } from '../../core/api/admin-api';
 import { CLASSIFICATIONS, Classification, UserCreatedFilter, UserCreatedMod } from '../../core/api/models';
+import { CommandStates } from '../../core/api/command-state';
 import { runCommand } from '../../core/api/run-command';
+import { LoadingButton } from '../../shared/components/loading-button/loading-button';
 import { LabelPipe, TimestampPipe } from '../../shared/format/format';
 
 const PAGE_SIZE = 50;
@@ -12,7 +14,7 @@ const PAGE_SIZE = 50;
 /** Searches and maintains the registry of the administrator's own mods. */
 @Component({
   selector: 'ms-user-created-page',
-  imports: [ReactiveFormsModule, TimestampPipe, LabelPipe],
+  imports: [ReactiveFormsModule, TimestampPipe, LabelPipe, LoadingButton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './user-created-page.html',
 })
@@ -22,6 +24,10 @@ export class UserCreatedPage implements OnInit {
   private readonly router = inject(Router);
 
   private pending?: Subscription;
+  /** Progress of each action and each row. */
+  protected readonly commands = new CommandStates(inject(DestroyRef));
+  /** True while a search or page of the list is on its way. */
+  protected readonly searching = signal(false);
 
   protected readonly pageSize = PAGE_SIZE;
   protected readonly classifications = CLASSIFICATIONS;
@@ -98,6 +104,7 @@ export class UserCreatedPage implements OnInit {
     }
     const value = this.editForm.getRawValue();
     this.run(
+      'save',
       this.api.updateUserCreated(mod.id, {
         displayName: value.displayName.trim(),
         classification: value.classification || 'UNKNOWN',
@@ -109,23 +116,29 @@ export class UserCreatedPage implements OnInit {
   }
 
   protected disable(mod: UserCreatedMod): void {
-    this.run(this.api.disableUserCreated(mod.id), 'Registration disabled.');
+    this.run('disable:' + mod.id, this.api.disableUserCreated(mod.id), 'Registration disabled.');
   }
 
   protected enable(mod: UserCreatedMod): void {
-    this.run(this.api.updateUserCreated(mod.id, { enabled: true }), 'Registration enabled.');
+    this.run('enable:' + mod.id, this.api.updateUserCreated(mod.id, { enabled: true }), 'Registration enabled.');
   }
 
   protected remove(mod: UserCreatedMod): void {
-    this.run(this.api.removeUserCreated(mod.id), 'Registration removed.');
+    this.run('remove:' + mod.id, this.api.removeUserCreated(mod.id), 'Registration removed.');
   }
 
-  private run(command: Observable<unknown>, success: string): void {
-    runCommand(command, { error: this.error, notice: this.notice }, success, () => {
-      this.editing.set(null);
-      this.removing.set(null);
-      this.load(this.pageIndex());
-    });
+  private run(key: string, command: Observable<unknown>, success: string): void {
+    runCommand(
+      command,
+      { error: this.error, notice: this.notice },
+      success,
+      () => {
+        this.editing.set(null);
+        this.removing.set(null);
+        this.load(this.pageIndex());
+      },
+      this.commands.for(key),
+    );
   }
 
   private load(page: number): void {
@@ -140,9 +153,16 @@ export class UserCreatedPage implements OnInit {
     // A slower, older answer must not replace the newest one, and an old failure is no longer true.
     this.pending?.unsubscribe();
     this.error.set('');
+    this.searching.set(true);
     this.pending = this.api.userCreated({ ...filter, page }).subscribe({
-      next: (mods) => this.mods.set(mods),
-      error: (failure: unknown) => this.error.set(describeError(failure)),
+      next: (mods) => {
+        this.mods.set(mods);
+        this.searching.set(false);
+      },
+      error: (failure: unknown) => {
+        this.error.set(describeError(failure));
+        this.searching.set(false);
+      },
     });
   }
 }

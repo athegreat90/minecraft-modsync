@@ -242,6 +242,24 @@ describe('ServerPageView actions', () => {
 });
 
 describe('UserNew', () => {
+  it('sends one request for rapid clicks and shows Creating account… until it answers', async () => {
+    const fixture = await render(UserNew);
+    type(fixture, 'input[formcontrolname="username"]', 'new-player');
+    type(fixture, 'input[formcontrolname="password"]', 'a-brand-new-password-5678');
+    type(fixture, 'input[formcontrolname="confirmation"]', 'a-brand-new-password-5678');
+    const create = button(fixture, 'Create account');
+
+    create.click();
+    create.click();
+    fixture.detectChanges();
+
+    expect(create.disabled).toBe(true);
+    expect(create.getAttribute('aria-busy')).toBe('true');
+    http.expectOne('/ui/api/users').flush({ code: 'X', message: 'No.' }, { status: 409, statusText: 'Conflict' });
+    fixture.detectChanges();
+    expect(create.disabled).toBe(false);
+  });
+
   it('creates the account and opens it', async () => {
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     const fixture = await render(UserNew);

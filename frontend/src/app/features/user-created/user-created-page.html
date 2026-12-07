@@ -20,7 +20,7 @@
       <option value="updated">Last change</option>
     </select>
   </div>
-  <div class="col-auto"><button class="btn btn-primary" type="submit">Search</button></div>
+  <div class="col-auto"><button class="btn btn-primary" type="submit" msLoading msLoadingLabel="Searching…" [msPending]="searching()">Search</button></div>
 </form>
 @if (error()) {
   <p class="alert alert-danger" role="alert">{{ error() }}</p>
@@ -63,7 +63,7 @@
           </div>
         </div>
         <div class="d-flex flex-wrap gap-2">
-          <button class="btn btn-primary" type="submit">Save</button>
+          <button class="btn btn-primary" type="submit" msLoading msLoadingLabel="Saving…" [msPending]="commands.for('save').pending()">Save</button>
           <button class="btn btn-outline-secondary" type="button" (click)="editing.set(null)">Cancel</button>
         </div>
       </form>
@@ -94,12 +94,12 @@
               <div class="d-flex flex-wrap gap-2">
                 <button class="btn btn-outline-secondary" type="button" (click)="edit(mod)">Edit</button>
                 @if (mod.enabled) {
-                  <button class="btn btn-outline-secondary" type="button" (click)="disable(mod)">Disable</button>
+                  <button class="btn btn-outline-secondary" type="button" msLoading msLoadingLabel="Disabling…" [msPending]="commands.for('disable:' + mod.id).pending()" (click)="disable(mod)">Disable</button>
                 } @else {
-                  <button class="btn btn-outline-secondary" type="button" (click)="enable(mod)">Enable</button>
+                  <button class="btn btn-outline-secondary" type="button" msLoading msLoadingLabel="Enabling…" [msPending]="commands.for('enable:' + mod.id).pending()" (click)="enable(mod)">Enable</button>
                 }
                 @if (removing() === mod.id) {
-                  <button class="btn btn-danger" type="button" (click)="remove(mod)">Confirm removal</button>
+                  <button class="btn btn-danger" type="button" msLoading msLoadingLabel="Removing…" [msPending]="commands.for('remove:' + mod.id).pending()" (click)="remove(mod)">Confirm removal</button>
                   <button class="btn btn-outline-secondary" type="button" (click)="removing.set(null)">Keep</button>
                 } @else {
                   <button class="btn btn-outline-danger" type="button" (click)="removing.set(mod.id)">Remove</button>
