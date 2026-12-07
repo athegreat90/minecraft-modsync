@@ -6,6 +6,10 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+### Documentation
+
+- SonarQube notes now match the server: version 26.11, the gate's three conditions on new code, the Kotlin and Angular coverage, and the installed Community Branch Plugin, which has not been exercised.
+
 ## [0.13.0] - 2026-12-07
 
 Upgrading from 0.12.0 runs one migration (the schema goes from 9 to 10); it only adds a nullable column. See `DATABASE.md` for the rollback.

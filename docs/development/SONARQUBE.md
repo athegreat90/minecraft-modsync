@@ -1,6 +1,6 @@
 # SonarQube analysis
 
-- **Server:** `https://sonarqube.alexandermora.de` (verified reachable; SonarQube 26.10.0.133078).
+- **Server:** `https://sonarqube.alexandermora.de` (verified reachable; SonarQube 26.11.0.134175, read on 2026-12-07).
 - **Project key:** `athegreat90_minecraft-modsync` (verified: analyses upload to it).
 - **Scanner:** SonarScanner for Gradle `org.sonarqube` 7.6.0.18749, configured once at the root `build.gradle.kts`.
 - **Authentication:** only the `SONAR_TOKEN` environment variable (locally) or the `SONAR_TOKEN` GitHub secret. Never put a token in files, command lines or logs.
@@ -38,9 +38,9 @@ Put the runner host itself on Tailscale (`tailscale up`), set `runs-on` to its l
 
 ## Quality gate and baseline
 
-- Verified at the first analysis: the project's gate has no conditions configured (it reports OK without enforcing anything). Configure a gate with the targets below in SonarQube; this repository cannot do it with the available token (administration endpoints return 403).
+- Verified on 2026-12-07 through the API: the project's gate now enforces three conditions on new code, new coverage below 80 %, duplicated lines above 3 % and any new violation. The ratings and hotspot targets below are not conditions. The analysis token cannot read or change gates (administration endpoints refuse it).
 - Targets: 0 new issues, 0 new vulnerabilities/bugs, 0 unreviewed hotspots, new-code coverage >= 80 %, duplication <= 3 %, A ratings.
-- Branch and pull-request analysis depend on the installed edition and were not tested; only the main branch is analysed.
+- Verified on 2026-12-07: the project holds only the `main` branch, and the analysis covers Kotlin (about 6,500 lines), TypeScript (about 1,400) and web files, with 88.9 % coverage. The server has the third-party Community Branch Plugin 26.11.0 installed (it matches the server version); no branch or pull-request analysis has been run against it, CI skips pull requests, and the Tailscale identity only trusts `refs/heads/main`. Testing it needs a disposable project key and a separate identity, see the experiment notes in `MEMORY.md`.
 - Baseline before this work: 1 vulnerability (`kotlin:S6474`, missing Gradle dependency verification, fixed by `gradle/verification-metadata.xml`), 0 bugs, 0 code smells.
 
 ## Troubleshooting

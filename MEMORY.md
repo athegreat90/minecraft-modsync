@@ -605,7 +605,7 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - Decision: version 0.10.2 (patch, no migration), same file set as the 0.10.1 bump, plus `CHANGELOG.md`.
 - Open (item 11): `auto schedule --platform windows` is unchanged. It needs confirmation on Windows that registration requires an elevated shell and whether `$env:USERNAME` works where `$env:USERDOMAIN\$env:USERNAME` fails (domain-joined machines may still need the qualified name). Document the elevation requirement afterwards.
 - Reported, not implemented: `instances discover` ignores Modrinth App profiles; `sync plan` against an unknown server only says `HTTP 404`; `help` inside `interactive` is rejected.
-- Environment: Gradle on this OneDrive checkout fails with "Unable to delete directory ... build"; running with an init script that moves every `buildDirectory` outside OneDrive works. The Sonar configuration analyses only `frontend/src/app`, so Kotlin changes are not covered by it.
+- Environment: Gradle on this OneDrive checkout fails with "Unable to delete directory ... build"; running with an init script that moves every `buildDirectory` outside OneDrive works. Sonar analyses every Kotlin module (`src/main/kotlin`, JaCoCo) and the Angular code (`frontend/src/app`, LCOV); the line saying only the frontend was analysed was wrong, checked against the server on 2026-12-07.
 
 ### 0.10.2 release and deployment (2026-12-06)
 
@@ -674,3 +674,11 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - Not done on purpose: no per-project (instead of per-file) status in the UI, no metrics beyond the existing counters, no cross-server inheritance.
 - Verified so far: frontend lint and 149 tests pass; server classes in progress (see the PR).
 - Not verified: behaviour on a real database with existing reviews, the migration on a copy of the real database.
+
+## Session 2026-12-07: SonarQube multibranch audit (branch `experiment/sonarqube-multibranch`, PR 4, read-only)
+
+- Source: the user authorized read-only calls to `sonarqube.alexandermora.de` with `SONAR_TOKEN` for the PR 4 audit; nothing was written to the server.
+- Verified: server 26.11.0.134175 (not 26.10); project `athegreat90_minecraft-modsync` holds only branch `main`; 122 files, kotlin 6475 / ts 1365 / web 880 lines, coverage 88.9 %; the gate has three conditions on new code (new coverage < 80, new duplication > 3, new violations > 0), contrary to the earlier doc claiming none; the token cannot call `api/qualitygates/get_by_project` or the components tree by directory (insufficient privileges).
+- Discovery: the plugin `communityBranchPlugin` 26.11.0 (Michael Clarke) is already installed, version-matched to the server. The earlier plan assumed no compatible plugin existed; that assumption was wrong. Whether its JVM agents are wired and branch analysis works is NOT verified.
+- Decision: no branch or pull-request analysis was run, because it would create a branch on the production project (a write). A safe test needs a disposable project key, a separate least-privilege token and a separate Tailscale identity (the current one trusts only `refs/heads/main`); those are the user's decisions.
+- Outcome label so far: `NOT_TESTED_BLOCKED` for the functional test, with the audit finished. Docs corrected: SONARQUBE.md, ARCHITECTURE.md (scanner 7.6), the wrong MEMORY.md line about frontend-only analysis.
