@@ -54,7 +54,7 @@ export class ServerPageView implements OnInit {
   protected readonly userCreatedCount = computed(() => (this.page()?.entries ?? []).filter((e) => e.userCreated).length);
 
   protected readonly filterText = signal('');
-  /** When set, the mods table lists only mods nobody classified yet. */
+  /** When set, the mods table lists only mods a person has to classify; files automatic publication is still settling are left out. */
   protected readonly needsReview = signal(false);
   private readonly requestedPage = signal(0);
 
@@ -63,7 +63,7 @@ export class ServerPageView implements OnInit {
     const needle = this.filterText().trim().toLowerCase();
     const onlyUnreviewed = this.needsReview();
     return (this.page()?.entries ?? []).filter(
-      (e) => (!onlyUnreviewed || e.classification === null) && e.fileName.toLowerCase().includes(needle),
+      (e) => (!onlyUnreviewed || (e.classification === null && e.reviewState !== 'PENDING_PROVIDER' && e.reviewState !== 'AWAITING_EVALUATION')) && e.fileName.toLowerCase().includes(needle),
     );
   });
   protected readonly pageCount = computed(() => Math.max(1, Math.ceil(this.filtered().length / MODS_PAGE_SIZE)));

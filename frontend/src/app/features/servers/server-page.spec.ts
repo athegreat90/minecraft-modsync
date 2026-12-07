@@ -23,7 +23,8 @@ function pageWith(entries: ReturnType<typeof entry>[], manifestSize = 2) {
     info: { id: 's1', name: 'Survival', minecraftVersion: '1.21', loader: 'fabric', loaderVersion: null, inventoryAt: '2026-11-14', publishedRevision: 2, inventoryStale: false },
     policy: 'MANUAL',
     entries,
-    unreviewed: entries.filter((e) => e.classification === null).length,
+    unreviewed: entries.filter((e) => e.classification === null && (e as { reviewState?: string }).reviewState === undefined).length,
+    pending: entries.filter((e) => ['PENDING_PROVIDER', 'AWAITING_EVALUATION'].includes((e as { reviewState?: string }).reviewState ?? '')).length,
     manifestRevision: 2,
     manifest: Array.from({ length: manifestSize }, (_, i) => ({ fileName: `m${i}.jar`, projectId: 'p', versionId: 'v', classification: 'CLIENT_REQUIRED' })),
     coverage: null,
@@ -126,6 +127,21 @@ describe('ServerPageView mods table', () => {
 
     const badges = Array.from(root(fixture).querySelectorAll('#mods-table .badge')).map((b) => b.textContent?.trim());
     expect(badges).toEqual(['Server only', 'Modrinth verified', 'Auto-resolved']);
+  });
+
+  it('says which unclassified files wait for automatic classification and keeps them out of Needs review', async () => {
+    const waiting = { ...entry(2, null), reviewState: 'PENDING_PROVIDER' } as ReturnType<typeof entry>;
+    const evaluating = { ...entry(3, null), reviewState: 'AWAITING_EVALUATION' } as ReturnType<typeof entry>;
+    const fixture = await open([entry(1, null), waiting, evaluating]);
+
+    const badges = Array.from(root(fixture).querySelectorAll('#mods-table .badge')).map((b) => b.textContent?.trim());
+    expect(badges).toEqual(['Unreviewed', 'Waiting for Modrinth', 'Waiting for automatic classification']);
+    expect(root(fixture).textContent?.replace(/\s+/g, ' ')).toContain('1 of 3 need review. 2 waiting for automatic classification.');
+
+    toggleNeedsReview(fixture);
+    fixture.detectChanges();
+
+    expect(modRows(fixture)).toEqual(['mod-01.jar']);
   });
 
   it('shows only unreviewed mods when Needs review is ticked', async () => {

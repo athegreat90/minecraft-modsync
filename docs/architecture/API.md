@@ -56,7 +56,7 @@ Used only by the Angular administration interface; it is **not** part of the cli
 | GET `/ui/api/servers/{id}` | One server: inventory, manifest, coverage, history; each entry has `modrinthVerified` and `autoResolved` |
 | PUT `/ui/api/servers/{id}/publication-policy` | `{"policy"}` |
 | PUT `/ui/api/servers/{id}/classification` | `{"sha512","classification","reason"}` |
-| POST `/ui/api/servers/{id}/reevaluate` | Re-run automatic publication |
+| POST `/ui/api/servers/{id}/reevaluate` | Re-run automatic publication (also requested after every classification, at startup for servers waiting for review, and when clients change what they installed) |
 | GET `/ui/api/servers/{id}/entries/{sha512}/suggestions` | Likely Modrinth projects of one file: `{"candidates":[{"slug","title","description","url","matchesModId","exactFile"}],"advisorEnabled"}`; `exactFile` is true on the single candidate when Modrinth identifies this exact file (no search is made). `404` unknown file, `409` verified or user-created, `503` a Modrinth search failed and the others found nothing |
 | POST `/ui/api/servers/{id}/entries/{sha512}/suggestions/advice` | Ask the Claude advisor: `{"slug"\|null,"reason"}`. Also `409` advisor off or maintenance, `429` daily limit, `502` Claude request failed. Approves and publishes nothing |
 | GET `/ui/api/user-created-mods?q&server&enabled&page&sort` | Search the user-created mods registry (50 per page); `sort` is `name` (default) or `updated`. Refusals of registry routes answer `{"code","message"}` |

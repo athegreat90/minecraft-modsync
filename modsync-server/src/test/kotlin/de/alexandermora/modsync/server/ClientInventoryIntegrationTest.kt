@@ -58,11 +58,39 @@ class ClientInventoryIntegrationTest {
         val factory = JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(emf.`object`!!))
         db = JdbcTemplate(source)
         val audit = AuditService(factory.getRepository(AuditEventRepository::class.java))
-        service = ClientInventoryService(ClientInventoryPersistence(db), audit)
+        service = ClientInventoryService(ClientInventoryPersistence(db), audit) { changed += it }
         transactions = JpaTransactionManager(emf.`object`!!)
     }
 
     private lateinit var transactions: JpaTransactionManager
+    private val changed = mutableListOf<String>()
+
+    private fun server(): String =
+        UUID.randomUUID().toString().also { db.update("INSERT INTO minecraft_servers (id, name, minecraft_version, loader, publication_policy) VALUES (?,?,?,?,?)", it, "s", "1.21.1", "neoforge", "TRUSTED_AUTO") }
+
+    /** The server is told only when the files the instance installed itself changed; ModSync's own installs and retries do not count. */
+    @Test fun clientEvidenceChangesAreAnnounced() {
+        val device = device()
+        val instance = UUID.randomUUID().toString()
+        val server = server()
+        val mods = listOf(ClientModEntry(hashA, "a.jar"))
+        inTx { service.report(device, report(instance, 1, *mods.toTypedArray()).copy(serverId = server)) }
+        assertEquals(listOf(server), changed)
+        // The same files again, plus one ModSync installed itself.
+        inTx { service.report(device, report(instance, 2, ClientModEntry(hashA, "a.jar"), ClientModEntry(hashB, "b.jar", managed = true)).copy(serverId = server)) }
+        assertEquals(listOf(server), changed)
+        // A stale retry changes nothing.
+        inTx { service.report(device, report(instance, 2, ClientModEntry(hashB, "b.jar")).copy(serverId = server)) }
+        assertEquals(listOf(server), changed)
+        inTx { service.report(device, report(instance, 3, ClientModEntry(hashB, "b.jar")).copy(serverId = server)) }
+        assertEquals(listOf(server, server), changed)
+    }
+
+    /** A report that selected no server has nobody to tell. */
+    @Test fun aReportWithoutAServerAnnouncesNothing() {
+        inTx { service.report(device(), report(UUID.randomUUID().toString(), 1, ClientModEntry(hashA, "a.jar"))) }
+        assertTrue(changed.isEmpty())
+    }
 
     /** Creates a user with one device and returns the device UUID. */
     private fun device(): String {

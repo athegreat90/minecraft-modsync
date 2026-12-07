@@ -7,8 +7,11 @@ import de.alexandermora.modsync.protocol.ClientInventoryAck
 import de.alexandermora.modsync.protocol.ClientInventoryReport
 import de.alexandermora.modsync.server.common.AuditService
 import de.alexandermora.modsync.server.common.notFound
+import de.alexandermora.modsync.server.publication.ClientEvidenceListener
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.Instant
 
 private val INSTANCE_NAME = Regex("[A-Za-z0-9_-]{1,80}")
@@ -21,11 +24,13 @@ private const val MAX_ID_LENGTH = 128
  *
  * @property persistence Inventory persistence.
  * @property audit Audit log writer.
+ * @property evidence Told, once the report is stored, when the files the instance installed itself changed.
  */
 @Service
 class ClientInventoryService(
     private val persistence: ClientInventoryPersistence,
-    private val audit: AuditService
+    private val audit: AuditService,
+    private val evidence: ClientEvidenceListener
 ) {
     /**
      * Stores the inventory of one client instance.
@@ -52,9 +57,22 @@ class ClientInventoryService(
         if (current != null && report.sequence <= current) {
             return ClientInventoryAck(report.instanceId, current, accepted = report.sequence == current, verifiedAt = now.toString())
         }
+        val before = persistence.unmanagedHashes(report.instanceId)
         persistence.replace(report, now)
+        val serverId = report.serverId
+        if (serverId != null && report.mods.filter { !it.managed }.mapTo(mutableSetOf()) { it.sha512 } != before) afterCommit { evidence.onClientEvidenceChanged(serverId) }
         audit.record(device, "client-inventory-reported", report.instanceId)
         return ClientInventoryAck(report.instanceId, report.sequence, accepted = true, verifiedAt = now.toString())
+    }
+
+    /** Runs [action] once the surrounding transaction committed, so it sees the stored report. */
+    private fun afterCommit(action: () -> Unit) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) return action()
+        TransactionSynchronizationManager.registerSynchronization(
+            object : TransactionSynchronization {
+                override fun afterCommit() = action()
+            }
+        )
     }
 
     /**

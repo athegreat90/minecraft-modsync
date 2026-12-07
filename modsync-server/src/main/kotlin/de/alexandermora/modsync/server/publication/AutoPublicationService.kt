@@ -24,6 +24,8 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Timer
 import jakarta.annotation.PreDestroy
+import org.springframework.boot.context.event.ApplicationReadyEvent
+import org.springframework.context.event.EventListener
 import org.springframework.http.HttpStatusCode
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
@@ -124,6 +126,16 @@ fun interface InstallationObservations {
      * @return The subset of [hashes] observed on enough clients.
      */
     fun observed(serverId: String, hashes: Set<String>): Set<String>
+}
+
+/** Told when what clients installed changed in a way that may settle a file nobody classified. */
+fun interface ClientEvidenceListener {
+    /**
+     * Reacts to a change of the files clients installed on their own.
+     *
+     * @param serverId Server UUID the clients selected.
+     */
+    fun onClientEvidenceChanged(serverId: String)
 }
 
 /** Identifies artifacts by hash without trusting file names. */
@@ -280,10 +292,13 @@ class AutoPublicationService(
     private val observations: InstallationObservations,
     private val maintenance: MaintenanceMode,
     private val meters: MeterRegistry
-) {
+) : ClientEvidenceListener {
     private val logger = KotlinLogging.logger {}
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "auto-publication").apply { isDaemon = true } }
     private val retryQueued = AtomicBoolean()
+
+    /** Servers with a re-evaluation waiting on the publication thread. */
+    private val requested = ConcurrentHashMap.newKeySet<String>()
 
     /** Retries that left no history row, by server; forgetting them on restart only means trying again sooner. */
     private val quietRetries = ConcurrentHashMap<String, QuietRetry>()
@@ -301,6 +316,44 @@ class AutoPublicationService(
             runCatching { evaluate(scanId) }
                 .onFailure { logger.warn(it) { "automatic publication failed unexpectedly" } }
         }
+    }
+
+    /**
+     * Evaluates the accepted snapshot of a server again in the background, for example after an administrator classified
+     * a file whose project other files share. Requests for a server that is already waiting are merged into one, so a
+     * burst of approvals costs one evaluation; nothing runs during maintenance or for a server without an accepted inventory.
+     *
+     * @param serverId Server UUID.
+     */
+    fun requestReevaluation(serverId: String) {
+        if (!requested.add(serverId)) return
+        executor.execute {
+            requested.remove(serverId)
+            runCatching {
+                if (!maintenance.active) inventory.server(serverId).snapshotId?.let(::evaluate)
+            }.onFailure { logger.warn(it) { "re-evaluation of server $serverId failed unexpectedly" } }
+        }
+    }
+
+    /**
+     * Re-evaluates a server that is waiting for review under TRUSTED_AUTO once clients installed something different,
+     * because that may be the evidence the files were missing. Publishing a manifest only changes what clients have
+     * managed, which does not count, so the evaluation cannot trigger itself.
+     *
+     * @param serverId Server UUID.
+     */
+    override fun onClientEvidenceChanged(serverId: String) {
+        if (persistence.policy(serverId) == PublicationPolicy.TRUSTED_AUTO && persistence.newestOutcome(serverId) == REVIEW_REQUIRED) requestReevaluation(serverId)
+    }
+
+    /**
+     * Evaluates again, once the application is up, every server whose newest attempt ended waiting for review, so reviews
+     * that evidence gathered since (or code improved since) can settle do not wait for the next snapshot.
+     */
+    @EventListener(ApplicationReadyEvent::class)
+    fun reconcileAtStartup() {
+        if (maintenance.active) return
+        persistence.serversWithNewest(REVIEW_REQUIRED).forEach(::requestReevaluation)
     }
 
     /**
@@ -394,8 +447,6 @@ class AutoPublicationService(
                 .filter { it.classification != Classification.UNKNOWN }
                 .associate { it.projectId to it.classification }
         val decided = projects.forServer(serverId)
-        // What the server decided outlives the manifests: it wins over the latest manifest and survives a new file version.
-        val trusted = fromManifest + decided
         val published =
             latest
                 ?.artifacts
@@ -407,6 +458,9 @@ class AutoPublicationService(
         val external = entries.map { it.sha512 }.filterNot { it in own }
         countFiles("user_created", own.size)
         val found = identify(external)
+        // What the server decided outlives the manifests: it wins over the latest manifest and survives a new file version.
+        // An administrator's approval of a file in this snapshot decides its project at once, for the other files of it too.
+        val trusted = fromManifest + decided + administratorDecisions(entries, found, overrides)
         val inference = inferenceFor(serverId, policy, entries, approved, trusted, found, own)
         val decision = decidePublication(policy, entries, approved, trusted, { found[it] ?: Resolution.NotFound }, published, own, inference)
         remember(serverId, entries, found, overrides, fromManifest, decided, decision.inferred())
@@ -450,6 +504,20 @@ class AutoPublicationService(
         return InferenceInputs(declared, observed)
     }
 
+    /** The classification each project got from an administrator's approval of one of its files in this snapshot. */
+    private fun administratorDecisions(
+        entries: List<ModEntry>,
+        found: Map<String, Resolution>,
+        overrides: Map<String, ClassificationOverride>
+    ): Map<String, Classification> =
+        entries
+            .mapNotNull { entry ->
+                val project = (found[entry.sha512] as? Resolution.Identified)?.artifact?.projectId ?: return@mapNotNull null
+                overrides[entry.sha512]
+                    ?.takeIf { it.source == ClassificationOverride.SOURCE_ADMIN && it.classification != Classification.UNKNOWN.name }
+                    ?.let { project to Classification.valueOf(it.classification) }
+            }.toMap()
+
     /** The project classifications a decision inferred. */
     private fun PublicationDecision.inferred(): List<RememberedProject> =
         when (this) {
@@ -469,14 +537,15 @@ class AutoPublicationService(
         val recorded = recordApprovals(attempt, decision.approvals, "partial")
         if (recorded > 0) logger.info { "Recorded $recorded approvals although ${decision.files.size} files could not be judged" }
         val files = decision.files.joinToString(", ")
+        val open = decision.reasons.mapValues { if (it.value == UNAVAILABLE) ReviewState.PENDING_PROVIDER else ReviewState.NEEDS_REVIEW }
         if (decision.temporary) {
             // A file that cannot be judged only for now keeps the retry going, whatever else still needs review.
             val unavailable = decision.reasons.filterValues { it == UNAVAILABLE }.keys
             val others = decision.files.filterNot { it in unavailable }
             val detail = "Modrinth was unavailable for: ${unavailable.joinToString(", ")}. It is retried automatically." + if (others.isEmpty()) "" else " Needs review: ${others.joinToString(", ")}"
-            return record(attempt, TEMPORARILY_UNAVAILABLE, detail, latest?.revision)
+            return record(attempt, TEMPORARILY_UNAVAILABLE, detail, latest?.revision, unresolved = open)
         }
-        return record(attempt, REVIEW_REQUIRED, "Needs review: $files", shadow = shadowNotes(attempt.policy, entries, found, decision))
+        return record(attempt, REVIEW_REQUIRED, "Needs review: $files", shadow = shadowNotes(attempt.policy, entries, found, decision), unresolved = open)
     }
 
     /** Records the approvals, previews and publishes; null when a retry finds that someone else published meanwhile. */
@@ -567,9 +636,10 @@ class AutoPublicationService(
         name: String,
         detail: String,
         revision: Long? = null,
-        shadow: String? = null
+        shadow: String? = null,
+        unresolved: Map<String, String> = emptyMap()
     ): String {
-        persistence.record(attempt.serverId, attempt.scanId, attempt.policy, name, revision, detail, SYSTEM_ACTOR, shadow)
+        persistence.record(attempt.serverId, attempt.scanId, attempt.policy, name, revision, detail, SYSTEM_ACTOR, shadow, unresolved)
         meters.counter("modsync.publication.outcomes", "outcome", name).increment()
         logger.info { "Automatic publication of server ${attempt.serverId} (snapshot ${attempt.scanId}, policy ${attempt.policy}): $name${revision?.let { " r$it" }.orEmpty()} - $detail" }
         return name

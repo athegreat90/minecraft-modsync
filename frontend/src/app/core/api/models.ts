@@ -45,7 +45,12 @@ export interface EntryRow {
   readonly userCreated: UserCreatedState | null;
   readonly modrinthVerified: boolean;
   readonly autoResolved: boolean;
+  /** Why a file without a classification is still open, or `APPROVED`. */
+  readonly reviewState: ReviewState;
 }
+
+/** `NEEDS_REVIEW`: a person must classify it. `PENDING_PROVIDER` and `AWAITING_EVALUATION`: automatic publication is still to settle it. */
+export type ReviewState = 'APPROVED' | 'NEEDS_REVIEW' | 'PENDING_PROVIDER' | 'AWAITING_EVALUATION';
 
 /** A Modrinth project that may be an unidentified file. */
 export interface Candidate {
@@ -106,6 +111,8 @@ export interface ServerPage {
   readonly policy: PublicationPolicy;
   readonly entries: readonly EntryRow[];
   readonly unreviewed: number;
+  /** Files without an approval that automatic publication is still to settle. */
+  readonly pending: number;
   readonly manifestRevision: number | null;
   readonly manifest: readonly ManifestRow[];
   readonly coverage: ServerCoverage | null;
