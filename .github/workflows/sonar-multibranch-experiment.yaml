@@ -1,0 +1,60 @@
+# Disposable experiment: proves branch and pull request analysis on a throwaway SonarQube project before anything permanent
+# exists. It runs only for experiment/sonar-* branches (the push trigger reads this file from the pushed branch), uses its
+# own environment, credentials and Tailscale tag, and never touches the production project, token or identity.
+name: sonar-multibranch-experiment
+on:
+  push:
+    branches: ['experiment/sonar-*']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: sonar-experiment-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  analyze:
+    # Only same-repository pull requests from experiment branches; forks and Dependabot never reach the credentials.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'experiment/sonar-'))
+    runs-on: ubuntu-24.04
+    environment: sonar-experiment
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TEST_TOKEN }}
+      SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'http://100.96.151.13:9000' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Show which OIDC claims this job emits (never the token)
+        run: |
+          token=$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=claims-check" | python3 -c 'import sys,json;print(json.load(sys.stdin)["value"])')
+          printf '%s' "$token" | python3 -c '
+          import sys,json,base64
+          p=sys.stdin.read().split(".")[1]; p+="="*(-len(p)%4)
+          c=json.loads(base64.urlsafe_b64decode(p))
+          print({k:c.get(k) for k in ("sub","environment","ref","event_name","repository")})'
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_SONAR_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_SONAR_AUDIENCE }}
+          tags: tag:ci-sonar
+          args: --accept-dns=false
+      - name: Verify SonarQube is reachable over Tailscale
+        run: |
+          tailscale status
+          curl --fail --silent --show-error --max-time 20 "$SONAR_HOST_URL/api/system/status"
+      - uses: ./.github/actions/sonar-scan
+        with:
+          host-url: ${{ env.SONAR_HOST_URL }}
+          project-key: athegreat90_minecraft-modsync_multibranch_test
+          # experiment/sonar-main is the plain main-branch baseline of the test project; every other push is a branch analysis.
+          branch-name: ${{ github.event_name == 'push' && github.ref_name != 'experiment/sonar-main' && github.ref_name || '' }}
+          pull-request-key: ${{ github.event.pull_request.number }}
+          pull-request-branch: ${{ github.head_ref }}
+          pull-request-base: ${{ github.base_ref }}

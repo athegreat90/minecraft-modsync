@@ -1,0 +1,63 @@
+name: sonar-scan
+description: >-
+  Builds the coverage reports and runs the SonarQube analysis with the quality gate wait. The caller has already checked out
+  the repository with full history and, where needed, joined the tailnet; SONAR_TOKEN comes from the caller's environment.
+inputs:
+  host-url:
+    description: SonarQube base URL (reachable from the runner).
+    required: true
+  project-key:
+    description: Override of the project key; empty keeps the production key from the Gradle configuration.
+    default: ''
+  branch-name:
+    description: Branch to analyse as a branch of the project; empty analyses the main branch. Never combine with pull-request-key.
+    default: ''
+  pull-request-key:
+    description: Pull request number; empty means this is not a pull request analysis.
+    default: ''
+  pull-request-branch:
+    description: Source branch of the pull request.
+    default: ''
+  pull-request-base:
+    description: Target branch of the pull request.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with: {distribution: temurin, java-version: '25'}
+    - uses: actions/setup-node@v6
+      with: {node-version: '24', cache: npm, cache-dependency-path: frontend/package-lock.json}
+    - uses: gradle/actions/setup-gradle@v6
+      with: {gradle-version: '9.9.3'}
+    # The Angular unit tests produce the LCOV report SonarQube reads; the paths are made relative to the repository root.
+    - shell: bash
+      working-directory: frontend
+      run: npm ci --no-audit --no-fund && npm run test:coverage && sed -i 's#^SF:#SF:frontend/#' coverage/frontend/lcov.info
+    # SonarQube only reads the JaCoCo reports and the compiled classes, so the lint, Dokka and boundary checks that `validate`
+    # already runs are not repeated here. --info prints per-sensor timings: the analysis, not the build, dominates this job.
+    - shell: bash
+      env:
+        HOST_URL: ${{ inputs.host-url }}
+        PROJECT_KEY: ${{ inputs.project-key }}
+        BRANCH_NAME: ${{ inputs.branch-name }}
+        PR_KEY: ${{ inputs.pull-request-key }}
+        PR_BRANCH: ${{ inputs.pull-request-branch }}
+        PR_BASE: ${{ inputs.pull-request-base }}
+      run: |
+        set -euo pipefail
+        production=athegreat90_minecraft-modsync
+        args=("-Dsonar.host.url=$HOST_URL" -Dsonar.qualitygate.wait=true)
+        [ -z "$PROJECT_KEY" ] || args+=("-Dsonar.projectKey=$PROJECT_KEY")
+        if [ -n "$PR_KEY" ]; then
+          [ -z "$BRANCH_NAME" ] || { echo "branch and pull request analysis cannot be combined" >&2; exit 1; }
+          [ -n "$PR_BRANCH" ] && [ -n "$PR_BASE" ] || { echo "a pull request analysis needs its branch and base" >&2; exit 1; }
+          args+=("-Dsonar.pullrequest.key=$PR_KEY" "-Dsonar.pullrequest.branch=$PR_BRANCH" "-Dsonar.pullrequest.base=$PR_BASE")
+        elif [ -n "$BRANCH_NAME" ]; then
+          args+=("-Dsonar.branch.name=$BRANCH_NAME")
+        fi
+        # Branch and pull request analyses must never land in the production project from a job that is not main's.
+        if [ -n "$PR_KEY$BRANCH_NAME" ] && { [ -z "$PROJECT_KEY" ] || [ "$PROJECT_KEY" = "$production" ]; }; then
+          echo "refusing to analyse a branch or pull request into the production project" >&2; exit 1
+        fi
+        gradle --no-daemon --info -x :modsync-server:installFrontend test jacocoTestReport sonar "${args[@]}"
