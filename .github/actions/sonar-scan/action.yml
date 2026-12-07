@@ -21,6 +21,9 @@ inputs:
   pull-request-base:
     description: Target branch of the pull request.
     default: ''
+  reference-branch:
+    description: Branch whose differences count as new code in a branch analysis (not used for pull requests).
+    default: ''
   gate-timeout:
     description: Seconds to wait for SonarQube to process the report; empty keeps the Gradle default.
     default: ''
@@ -48,6 +51,7 @@ runs:
         PR_BRANCH: ${{ inputs.pull-request-branch }}
         PR_BASE: ${{ inputs.pull-request-base }}
         GATE_TIMEOUT: ${{ inputs.gate-timeout }}
+        REFERENCE_BRANCH: ${{ inputs.reference-branch }}
       run: |
         set -euo pipefail
         production=athegreat90_minecraft-modsync
@@ -60,6 +64,7 @@ runs:
           args+=("-Dsonar.pullrequest.key=$PR_KEY" "-Dsonar.pullrequest.branch=$PR_BRANCH" "-Dsonar.pullrequest.base=$PR_BASE")
         elif [ -n "$BRANCH_NAME" ]; then
           args+=("-Dsonar.branch.name=$BRANCH_NAME")
+          [ -z "$REFERENCE_BRANCH" ] || args+=("-Dsonar.newCode.referenceBranch=$REFERENCE_BRANCH")
         fi
         # Branch and pull request analyses must never land in the production project from a job that is not main's.
         if [ -n "$PR_KEY$BRANCH_NAME" ] && { [ -z "$PROJECT_KEY" ] || [ "$PROJECT_KEY" = "$production" ]; }; then

@@ -58,6 +58,8 @@ jobs:
           branch-name: ${{ github.event_name == 'push' && (github.ref_name == 'experiment/sonar-main' && 'main' || github.ref_name) || '' }}
           # Measured Compute Engine times on this server: 177 s to about 510 s per report, so the 300 s default is too tight.
           gate-timeout: '900'
+          # Without a reference branch a branch analysis has no new code, so the gate's new-code conditions pass vacuously.
+          reference-branch: ${{ github.event_name == 'push' && github.ref_name != 'experiment/sonar-main' && 'main' || '' }}
           pull-request-key: ${{ github.event.pull_request.number }}
           pull-request-branch: ${{ github.head_ref }}
           pull-request-base: ${{ github.base_ref }}
