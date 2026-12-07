@@ -56,6 +56,8 @@ jobs:
           # The scanner detects the branch from GitHub's environment on its own, so the name is always passed explicitly:
           # experiment/sonar-main is the baseline analysed AS the test project's main branch, every other push a branch of it.
           branch-name: ${{ github.event_name == 'push' && (github.ref_name == 'experiment/sonar-main' && 'main' || github.ref_name) || '' }}
+          # Measured Compute Engine times on this server: 177 s to about 510 s per report, so the 300 s default is too tight.
+          gate-timeout: '900'
           pull-request-key: ${{ github.event.pull_request.number }}
           pull-request-branch: ${{ github.head_ref }}
           pull-request-base: ${{ github.base_ref }}

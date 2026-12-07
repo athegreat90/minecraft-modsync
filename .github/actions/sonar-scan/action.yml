@@ -21,6 +21,9 @@ inputs:
   pull-request-base:
     description: Target branch of the pull request.
     default: ''
+  gate-timeout:
+    description: Seconds to wait for SonarQube to process the report; empty keeps the Gradle default.
+    default: ''
 runs:
   using: composite
   steps:
@@ -44,11 +47,13 @@ runs:
         PR_KEY: ${{ inputs.pull-request-key }}
         PR_BRANCH: ${{ inputs.pull-request-branch }}
         PR_BASE: ${{ inputs.pull-request-base }}
+        GATE_TIMEOUT: ${{ inputs.gate-timeout }}
       run: |
         set -euo pipefail
         production=athegreat90_minecraft-modsync
         args=("-Dsonar.host.url=$HOST_URL" -Dsonar.qualitygate.wait=true)
         [ -z "$PROJECT_KEY" ] || args+=("-Dsonar.projectKey=$PROJECT_KEY")
+        [ -z "$GATE_TIMEOUT" ] || args+=("-Dsonar.qualitygate.timeout=$GATE_TIMEOUT")
         if [ -n "$PR_KEY" ]; then
           [ -z "$BRANCH_NAME" ] || { echo "branch and pull request analysis cannot be combined" >&2; exit 1; }
           [ -n "$PR_BRANCH" ] && [ -n "$PR_BASE" ] || { echo "a pull request analysis needs its branch and base" >&2; exit 1; }
