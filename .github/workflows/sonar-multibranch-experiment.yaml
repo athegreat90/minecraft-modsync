@@ -53,8 +53,9 @@ jobs:
         with:
           host-url: ${{ env.SONAR_HOST_URL }}
           project-key: athegreat90_minecraft-modsync_multibranch_test
-          # experiment/sonar-main is the plain main-branch baseline of the test project; every other push is a branch analysis.
-          branch-name: ${{ github.event_name == 'push' && github.ref_name != 'experiment/sonar-main' && github.ref_name || '' }}
+          # The scanner detects the branch from GitHub's environment on its own, so the name is always passed explicitly:
+          # experiment/sonar-main is the baseline analysed AS the test project's main branch, every other push a branch of it.
+          branch-name: ${{ github.event_name == 'push' && (github.ref_name == 'experiment/sonar-main' && 'main' || github.ref_name) || '' }}
           pull-request-key: ${{ github.event.pull_request.number }}
           pull-request-branch: ${{ github.head_ref }}
           pull-request-base: ${{ github.base_ref }}
