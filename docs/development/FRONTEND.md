@@ -41,9 +41,13 @@ Gradle builds the application automatically for the server (`:modsync-server:bui
 
 ## Design system
 
-Original Norse/Nordic-inspired identity (no third-party assets or fonts): near-black background, charcoal surfaces, forest green and teal, emerald highlight, aged-gold accents and warm off-white text. Headings use the system's serif stack and operational data the system sans stack, so no web fonts are downloaded.
+Original Norse/Nordic-inspired identity: near-black background, charcoal surfaces, forest green and teal, emerald highlight, aged-gold accents and warm off-white text. All text is set in self-hosted Roboto (see Typography below).
 
 **Bootstrap 5.3 is the layout and component foundation, as CSS only.** There is no Bootstrap JavaScript, no Popper and no jQuery; Angular owns every interactive state (for example the navigation panel toggles `.show` from a signal). `styles/_bootstrap.scss` sets the Sass variables first and imports only the partials the app uses, and it trims the utilities and the grid to what the templates use, because the stylesheet counts toward the 350 kB initial-bundle warning. When a template needs a Bootstrap class that is not in the build (an unused utility, a new component), add it to `_bootstrap.scss` and check the build size.
+
+### Typography
+
+Roboto 3.015 (SIL OFL 1.1) is the only web font. The two variable WOFF2 files (latin, latin-ext, weights 100 to 900, upright only) live in `src/styles/fonts/roboto/` with the license and a provenance note; `styles/_fonts.scss` declares them with `font-display: swap` and Google's `unicode-range`, so a browser downloads latin-ext only when a page needs it. Angular emits them as `media/roboto-*-<hash>.woff2`, the server serves those public and immutable, and nothing is ever requested from Google. The family is set once, in `$font-family-base` (`_tokens.scss`), which Bootstrap receives as `$font-family-sans-serif`: do not set `font-family` anywhere else. Weights: body 400, buttons, form labels and navigation 500, headings 600, `h1` 700. Hashes and code keep Bootstrap's monospace stack through `<code>`. To update the font, follow `src/styles/fonts/roboto/README.md`.
 
 ### Themes
 
@@ -73,6 +77,8 @@ Original Norse/Nordic-inspired identity (no third-party assets or fonts): near-b
 `accessibility.spec.ts` runs axe-core in both themes on the login page, shell, overview, users list, account detail, account creation, account page and server page (colour contrast needs real layout and is not checked in jsdom). Tests must assert something SonarQube can see (`expect(...)`): a test that only calls `http.expectOne(...)` or `http.expectNone(...)` is reported as `typescript:S2699`; assert the request method or body instead.
 
 `e2e/responsive.spec.ts` (Playwright, `npm run test:e2e`) drives a real Chromium against the production build, served by `e2e/mock-server.mjs` with the same CSP header as Spring Boot and fixture API data. For every page and theme it checks, at 320, 375, 390, 575, 576, 767, 768, 991, 992, 1199, 1200, 1399, 1400, 1440, 1920, 2560 and 3440 px plus landscape phone and tablet sizes: no horizontal overflow, no CSP violation, no console error; and axe (WCAG 2.0/2.1/2.2 A and AA, colour contrast included) at 320, 768 and 1440 px. It also checks that AMOLED paints `rgb(0, 0, 0)` with no gradient, that the theme survives a reload and is applied with Angular's scripts blocked (no flash), that switching needs no request, that another tab is followed, that the drawer opens below `lg` and the sidebar is persistent from `lg`, and the 44 px touch target. `e2e/real-server.spec.ts` repeats the sign-in, theme-persistence, overflow, CSP and axe checks against a real server and database; it is skipped unless `E2E_REAL_URL` (plus `E2E_REAL_USER` and `E2E_REAL_PASSWORD`) is set, for example `E2E_REAL_URL=http://localhost:8080 E2E_REAL_USER=admin E2E_REAL_PASSWORD=... npm run test:e2e -- real-server`. Not covered: screen-reader testing.
+
+`e2e/typography.spec.ts` checks that both themes render in the self-hosted Roboto at 375, 768 and 1440 px (computed and actually painted font, Spanish and latin-ext letters, weights, monospace code) and that no request leaves the server's origin.
 
 ## Budgets
 

@@ -30,8 +30,12 @@ $info: t.$teal;
 $warning: t.$warning;
 $danger: t.$danger;
 
-$headings-font-family: t.$font-display;
+// The only place the family is set: body, headings, forms, buttons, tables and navigation all inherit it.
+$font-family-sans-serif: t.$font-family-base;
 $headings-font-weight: 600;
+$btn-font-weight: 500;
+$form-label-font-weight: 500;
+$nav-link-font-weight: 500;
 // One padding value gives buttons and inputs the 44px touch target (24px line + 2 * 9px + 2px border).
 $input-btn-padding-y: 0.5625rem;
 $nav-link-padding-y: 0.625rem;

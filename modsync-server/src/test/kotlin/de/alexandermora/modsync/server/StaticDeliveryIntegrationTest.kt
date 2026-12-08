@@ -30,6 +30,7 @@ class StaticDeliveryIntegrationTest {
         val database = MariaDBContainer("mariadb:11.4.14")
 
         private val hashedAsset = Regex("""(?:src|href)="((?:main|chunk|styles)-[A-Za-z0-9_-]{8}\.(?:js|css))"""")
+        private val fontUrl = Regex("""media/roboto-[A-Za-z0-9_-]+\.woff2""")
     }
 
     private val state: Path = Files.createTempDirectory("modsync-static-test")
@@ -128,6 +129,61 @@ class StaticDeliveryIntegrationTest {
         for (path in listOf("/ui/index.html") + fingerprinted().map { "/ui/$it" }) {
             assertNull(get(path).header("Content-Encoding"), path)
         }
+    }
+
+    /** The font files the built stylesheet references, discovered from the stylesheet itself. */
+    private fun fonts(): List<String> {
+        val css = String(get("/ui/" + fingerprinted().first { it.endsWith(".css") }).body(), Charsets.UTF_8)
+        assertFalse(css.contains("fonts.googleapis") || css.contains("fonts.gstatic"), "the stylesheet must not use Google's servers")
+        val found =
+            fontUrl
+                .findAll(css)
+                .map { it.value }
+                .distinct()
+                .toList()
+        assertEquals(2, found.size, "expected the latin and latin-ext files, got $found")
+        return found
+    }
+
+    /** The sign-in page needs the fonts before there is a session: public, typed as WOFF2, immutable and not re-compressed. */
+    @Test fun fontsAreServedAnonymouslyAndImmutable() {
+        for (name in fonts()) {
+            val response = get("/ui/$name", acceptEncoding = "gzip")
+            assertEquals(200, response.statusCode(), name)
+            assertEquals("font/woff2", response.header("Content-Type"), name)
+            assertEquals("wOF2", String(response.body(), 0, 4, Charsets.US_ASCII), name)
+            assertNull(response.header("Content-Encoding"), name)
+            val cache = requireNotNull(response.header("Cache-Control"), { "no Cache-Control for $name" })
+            assertTrue(cache.contains("max-age=31536000") && cache.contains("immutable"), "$name: $cache")
+        }
+    }
+
+    /** The font license ships with the fonts, and self-hosting needed no change to the Content Security Policy. */
+    @Test fun fontLicenseShipsAndPolicyStaysStrict() {
+        val license = get("/ui/media/OFL.txt")
+        assertEquals(200, license.statusCode())
+        assertTrue(String(license.body(), Charsets.UTF_8).contains("SIL OPEN FONT LICENSE"))
+        assertEquals(
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; form-action 'self'",
+            get("/ui/index.html").header("Content-Security-Policy")
+        )
+    }
+
+    /** The public font paths open nothing else below `/ui/media/`. */
+    @Test fun otherMediaPathsStayProtected() {
+        val response = get("/ui/media/anything.json")
+        assertEquals(302, response.statusCode())
+        assertTrue(requireNotNull(response.header("Location")).endsWith("/ui/login"))
+    }
+
+    /** Traversal, encoded separators and nested paths never turn the public font patterns into a way in. */
+    @Test fun fontPatternsCannotBeWalkedOutOf() {
+        val refused = listOf("/ui/media/..;/x.txt", "/ui/media/..%2Fapi%2Fx.txt", "/ui/media/%2e%2e/x.woff2", "/ui/media/../api/x.txt")
+        for (path in refused) assertEquals(400, get(path).statusCode(), path)
+        assertEquals(302, get("/ui/media/sub/a.woff2").statusCode())
+        val missing = get("/ui/media/missing.woff2")
+        assertEquals(404, missing.statusCode())
+        assertFalse(missing.header("Cache-Control").orEmpty().contains("immutable"))
     }
 
     /** The authenticated JSON API and the bearer API keep their previous behaviour. */

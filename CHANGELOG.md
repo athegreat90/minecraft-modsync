@@ -6,6 +6,17 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-08
+
+No API or database change, nothing to migrate.
+
+### Changed
+
+- **The administration UI is set in Roboto**, replacing the serif headings and the system sans stack, in both themes. Buttons, form labels and navigation use weight 500, section headings 600 and page titles 700. Hashes and code stay monospace.
+- **The font is served by ModSync itself.** Two variable WOFF2 files (latin and latin-ext, Roboto 3.015, SIL OFL 1.1, see `frontend/src/styles/fonts/roboto/`) are built into the server jar and image; no page asks Google or any other host for a font.
+- `/ui/media/*.woff2` and `/ui/media/*.txt` (the license) are public, because the sign-in page needs the font. The font files are cached for a year as immutable. The Content-Security-Policy is unchanged.
+- A first visit downloads 43 kB more (latin; latin-ext adds 29 kB only on pages that use its characters). The initial JavaScript and CSS grew from 356.77 kB to 357.25 kB.
+
 ## [0.14.0] - 2026-12-07
 
 Frontend only: no server, API or database change, nothing to migrate.
