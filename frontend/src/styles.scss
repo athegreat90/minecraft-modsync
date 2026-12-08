@@ -1,4 +1,5 @@
 // Order matters: Bootstrap first, then the themes that override its variables, then the few custom rules.
+@use 'styles/fonts';
 @use 'styles/bootstrap';
 @use 'styles/themes/dark';
 @use 'styles/themes/amoled';

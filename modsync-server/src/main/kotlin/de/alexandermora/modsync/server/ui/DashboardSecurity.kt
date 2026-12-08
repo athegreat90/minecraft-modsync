@@ -294,6 +294,9 @@ class DashboardSecurityConfiguration {
                     .permitAll()
                     .requestMatchers("/login", "/ui/login", "/ui/index.html", "/ui/*.js", "/ui/*.css", "/ui/*.ico", "/ui/*.txt", "/ui/api/sso/providers", "/oauth2/**", "/login/oauth2/**")
                     .permitAll()
+                    // The sign-in page needs the self-hosted fonts; the license text ships beside them.
+                    .requestMatchers("/ui/media/*.woff2", "/ui/media/*.txt")
+                    .permitAll()
                     .anyRequest()
                     .hasRole("ADMIN")
             }.formLogin {

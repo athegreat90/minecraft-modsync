@@ -30,6 +30,11 @@
               {
                 "glob": "**/*",
                 "input": "public"
+              },
+              {
+                "glob": "OFL.txt",
+                "input": "src/styles/fonts/roboto",
+                "output": "media"
               }
             ],
             "styles": [

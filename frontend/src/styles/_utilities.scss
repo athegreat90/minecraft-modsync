@@ -10,6 +10,11 @@ body {
   background: var(--ms-page);
 }
 
+// Page titles are heavier than the section headings.
+h1 {
+  font-weight: 700;
+}
+
 // Bootstrap removes the outline on its own focused controls (it draws a box-shadow instead, which forced-colours
 // mode drops), so the focus ring is restated for each of them.
 :focus-visible,

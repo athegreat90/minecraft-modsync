@@ -9,7 +9,7 @@ const dist = resolve(process.env.E2E_DIST ?? 'dist');
 const port = Number(process.env.E2E_PORT ?? 4300);
 // Keep identical to the constant in modsync-server DashboardSecurity.kt and SECURITY.md.
 const csp = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; form-action 'self'";
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.ico': 'image/x-icon', '.txt': 'text/plain' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.ico': 'image/x-icon', '.txt': 'text/plain', '.woff2': 'font/woff2' };
 
 const info = (id, name, extra = {}) => ({
   id, name, minecraftVersion: '1.21.1', loader: 'fabric', loaderVersion: '0.16.9', inventoryAt: '2026-11-14T10:00:00Z', publishedRevision: 3, inventoryStale: false, ...extra,
