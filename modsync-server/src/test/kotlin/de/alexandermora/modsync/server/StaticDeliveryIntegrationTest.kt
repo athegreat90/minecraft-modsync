@@ -176,6 +176,16 @@ class StaticDeliveryIntegrationTest {
         assertTrue(requireNotNull(response.header("Location")).endsWith("/ui/login"))
     }
 
+    /** Traversal, encoded separators and nested paths never turn the public font patterns into a way in. */
+    @Test fun fontPatternsCannotBeWalkedOutOf() {
+        val refused = listOf("/ui/media/..;/x.txt", "/ui/media/..%2Fapi%2Fx.txt", "/ui/media/%2e%2e/x.woff2", "/ui/media/../api/x.txt")
+        for (path in refused) assertEquals(400, get(path).statusCode(), path)
+        assertEquals(302, get("/ui/media/sub/a.woff2").statusCode())
+        val missing = get("/ui/media/missing.woff2")
+        assertEquals(404, missing.statusCode())
+        assertFalse(missing.header("Cache-Control").orEmpty().contains("immutable"))
+    }
+
     /** The authenticated JSON API and the bearer API keep their previous behaviour. */
     @Test fun apisAreUnchanged() {
         val browser = TestBrowser(base)

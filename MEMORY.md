@@ -715,4 +715,8 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - CSP not changed: with no `font-src`, `default-src 'self'` already covers the fonts.
 - Measured on the mock server: CLS at most 0.0005 with fonts delayed 300 ms (0 before), so no size-adjusted fallback face; Lighthouse performance medians of three runs 100 to 100 (sign-in) and 84 to 83 (server page, LCP +0.18 s), accessibility 100 before and after.
 - Not done on purpose: no italic file (nothing is italic), no preload, manifest project and version ids stay in the text font as before.
+- A version bump also touches `scripts/openapi.py`, `scripts/release/reconcile.py` (and its test) and the `Minecraft-ModSync/<version>` User-Agent in `Installer.kt` and `Modrinth.kt` (and their tests).
+- Verified locally: lint; 166 unit tests; Playwright 347 passed and 7 skipped (the real-server spec, not run); `check` and `bootJar`; server image built and run against MariaDB (both fonts 200, `font/woff2`, immutable, SHA-256 equal to the committed files; traversal probes 400/302/404); SonarQube branch analysis gate OK (0 new issues, 100 % new coverage); independent verification with no blockers.
+- Seen once: `ApiFlowIntegrationTest.snapshotValidation()` got 401 from `/api/v1/enroll` in one full run; it passed alone and in the next full run, and this change does not touch `/api`. Cause not investigated.
+- Not verified: Safari/Firefox, the real-server Playwright spec, an air-gapped host (the browser tests only prove that no request leaves the origin).
 
