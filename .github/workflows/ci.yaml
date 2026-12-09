@@ -96,9 +96,9 @@ jobs:
           name: sonar-inputs
           retention-days: 1
           path: |
-            **/build/classes/kotlin/main/**
-            **/build/reports/jacoco/test/jacocoTestReport.xml
-            **/build/test-results/test/*.xml
+            modsync-*/build/classes/kotlin/main/**
+            modsync-*/build/reports/jacoco/test/jacocoTestReport.xml
+            modsync-*/build/test-results/test/*.xml
             build/sonar-metadata.json
 
   # Angular lint and coverage-enabled unit tests run beside `validate`, producing the LCOV report.

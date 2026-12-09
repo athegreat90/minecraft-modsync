@@ -1,6 +1,7 @@
 import json
 import os
 import pathlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -123,6 +124,17 @@ class VerifySonarRunTests(unittest.TestCase):
             with patch.object(vsr, "_git_tree", side_effect=["c" * 40, "d" * 40]), patch.object(vsr.subprocess, "run"):
                 with self.assertRaisesRegex(ValueError, "does not match validated artifact tree"):
                     vsr.validate_and_stage_artifacts(inputs, lcov, repo, SHA, "42", "feature/x", "main", out)
+
+    def test_allowlist_matches_real_gradle_layout_and_repository_modules(self):
+        # Regression: the real artifact carries Kotlin module metadata, and build-logic must never be uploaded.
+        server = "modsync-server/build/classes/kotlin/main"
+        self.assertTrue(vsr._is_allowed_input(f"{server}/META-INF/de.alexandermora.modsync_modsync-server.kotlin_module"))
+        self.assertFalse(vsr._is_allowed_input("build-logic/build/classes/kotlin/main/Modsync_conventionsPlugin.class"))
+        root = pathlib.Path(__file__).resolve().parents[2]
+        included = re.search(r'^include\((.+)\)$', (root / "settings.gradle.kts").read_text(encoding="utf-8"), re.M).group(1)
+        self.assertEqual(set(re.findall(r'"([^"]+)"', included)), set(vsr.MODULES))
+        workflow = (root / ".github" / "workflows" / "ci.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("**/build/classes", workflow)
 
 
 if __name__ == "__main__":

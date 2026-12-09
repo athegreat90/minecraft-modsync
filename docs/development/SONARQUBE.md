@@ -47,6 +47,12 @@ To remove manual deployment approval without exposing secrets to PR-controlled b
   - Rollback: restore the required reviewer on `sonar-trusted` and re-add `refs/pull/*/merge` BEFORE reverting `sonar-pull-request.yaml` on `main`.
 - The old `tag:ci` identity and the repository secrets `TS_OAUTH_CLIENT_ID`, `TS_AUDIENCE` and `SONAR_TOKEN` are no longer used by any workflow; delete them when convenient.
 
+### Verification status of the `workflow_run` path
+
+- The `sonar-inputs` artifact must contain only `modsync-*` modules (`.class`, `META-INF/*.kotlin_module`, JaCoCo XML, JUnit XML) plus `build/sonar-metadata.json`; `build-logic/**` or any other path makes `validate-artifacts` fail closed. This was verified by running `verify_sonar_run.py validate-artifacts` against the real artifact of a pull-request `validate` run.
+- Not proven until it has run once: the first pull request after the environment change below is the first real execution of `analyze` (tailnet join, scanner, Quality Gate, `sonar-pull-request` status). Until then `analyze` is skipped or rejected, and nothing blocks a merge because `main` has no branch protection or ruleset requiring `validate` or `sonar-pull-request`.
+- A Quality Gate failure, a Quality Gate timeout (180 s), an unreachable server or a missing artifact all end the scan step unsuccessfully, so the final `if: always()` step posts `failure`. A fail-closed gate on a moved base is expected: `tested_tree` must equal the PR head tree or the current `refs/pull/<n>/merge` tree, otherwise rerun `validate`.
+
 ### Troubleshooting CI
 - Tailscale step fails to authenticate (403): the subject, tag or scope of the credential is wrong; the error is generic. Compare the subject with the one above.
 - `Branch "main" is not allowed to deploy`: the environment lacks the `main` deployment branch policy.

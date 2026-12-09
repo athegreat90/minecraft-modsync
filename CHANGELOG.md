@@ -6,6 +6,15 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-09
+
+No runtime API, CLI, or database schema change; nothing to migrate.
+
+### Fixed
+
+- **Pull-request SonarQube analysis (`ci.yaml`, `scripts/ci/verify_sonar_run.py`)** could never pass `validate-artifacts`: the `sonar-inputs` artifact also carried `build-logic/**` classes (the `**/build/classes/kotlin/main/**` glob) and each module's `META-INF/*.kotlin_module`, and the allow-list rejected both with `Disallowed file in sonar-inputs artifact`. The artifact now lists `modsync-*` modules only, the allow-list accepts the Kotlin module metadata, and `test_verify_sonar_run.py` pins the real layout and that `MODULES` matches `settings.gradle.kts`. Reproduced and re-verified against the artifact of run `48378919335`.
+- **Release reconciliation (`reconcile.yaml`)** only reacts to a `validate` run triggered by a `push`: `branches: [main]` also matches a fork pull request from a branch named `main`, which skipped the tip-validation step of the manual and hourly paths.
+
 ## [0.15.1] - 2026-12-09
 
 No runtime API, CLI, or database schema change; nothing to migrate.
