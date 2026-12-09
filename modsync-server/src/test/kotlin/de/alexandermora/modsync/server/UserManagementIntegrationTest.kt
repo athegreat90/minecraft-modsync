@@ -13,9 +13,6 @@ import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.jdbc.core.JdbcTemplate
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -29,13 +26,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Drives the user-management pages end to end: authorization, validation, account lifecycle, credential revocation, escaping and maintenance. */
-@Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class UserManagementIntegrationTest {
-    companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
-    }
+    private val database = SharedMariaDb.forClass(UserManagementIntegrationTest::class.java)
 
     private val state: Path = Files.createTempDirectory("modsync-users-test")
     private lateinit var context: ConfigurableApplicationContext

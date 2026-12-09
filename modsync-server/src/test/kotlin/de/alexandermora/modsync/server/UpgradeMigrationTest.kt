@@ -4,19 +4,12 @@ import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Test
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
 import java.util.UUID
 import kotlin.test.assertEquals
 
 /** Verifies that a database created by 0.7 upgrades in place. */
-@Testcontainers
 class UpgradeMigrationTest {
-    companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
-    }
+    private val database = SharedMariaDb.forClass(UpgradeMigrationTest::class.java)
 
     /** The migrations after V6 only add, so existing servers survive and the new tables start empty. */
     @Test fun aVersionSixDatabaseUpgradesInPlace() {

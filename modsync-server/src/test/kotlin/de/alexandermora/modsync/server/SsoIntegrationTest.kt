@@ -7,9 +7,6 @@ import org.junit.jupiter.api.TestInstance
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.context.ConfigurableApplicationContext
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
 import java.net.URLDecoder
 import java.nio.file.Files
 import java.nio.file.Path
@@ -23,13 +20,9 @@ import kotlin.test.assertTrue
  * The authorization request is built locally, so its parameters can be inspected; a callback with an invented state must be
  * rejected before any provider is asked anything.
  */
-@Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class SsoIntegrationTest {
-    companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
-    }
+    private val database = SharedMariaDb.forClass(SsoIntegrationTest::class.java)
 
     private val state: Path = Files.createTempDirectory("modsync-sso-test")
     private lateinit var configured: ConfigurableApplicationContext

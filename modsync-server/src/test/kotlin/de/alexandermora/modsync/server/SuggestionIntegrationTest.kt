@@ -20,9 +20,6 @@ import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Primary
 import org.springframework.jdbc.core.JdbcTemplate
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
@@ -110,13 +107,9 @@ class StubModrinth {
 }
 
 /** Verifies Modrinth suggestions and the Claude advisor through the dashboard API against a running server and MariaDB. */
-@Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class SuggestionIntegrationTest {
-    companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
-    }
+    private val database = SharedMariaDb.forClass(SuggestionIntegrationTest::class.java)
 
     private val state: Path = Files.createTempDirectory("modsync-suggestion-test")
     private lateinit var context: ConfigurableApplicationContext

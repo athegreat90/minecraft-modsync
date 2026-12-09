@@ -53,6 +53,7 @@ dependencies {
 }
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    providers.gradleProperty("testMaxParallelForks").map(String::toInt).orNull?.let { maxParallelForks = it }
     testLogging {
         events("passed", "failed", "skipped")
         exceptionFormat = TestExceptionFormat.FULL

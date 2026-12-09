@@ -2,19 +2,12 @@ package de.alexandermora.modsync.server
 
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Test
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
 import java.sql.DriverManager
 import kotlin.test.assertEquals
 
 /** Verifies that the user-status migration upgrades an existing installation without changing its accounts. */
-@Testcontainers
 class UserStatusMigrationTest {
-    companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
-    }
+    private val database = SharedMariaDb.forClass(UserStatusMigrationTest::class.java)
 
     /** Builds a Flyway instance against the test database that stops at [version] (or the latest when null). */
     private fun flyway(version: String?): Flyway =

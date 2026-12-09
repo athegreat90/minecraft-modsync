@@ -8,9 +8,6 @@ import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.jdbc.core.JdbcTemplate
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.Connection
@@ -31,13 +28,9 @@ private const val SERVER_PAGE_BUDGET = 16
  * application host. The statements are counted from MariaDB's own general log, so transaction control
  * (`SET autocommit`, `COMMIT`, ...) is included, and the budgets fail the build when a change adds round trips.
  */
-@Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DashboardRoundTripsIntegrationTest {
-    companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
-    }
+    private val database = SharedMariaDb.forClass(DashboardRoundTripsIntegrationTest::class.java)
 
     private val state: Path = Files.createTempDirectory("modsync-roundtrips-test")
     private lateinit var context: ConfigurableApplicationContext
@@ -72,6 +65,10 @@ class DashboardRoundTripsIntegrationTest {
 
     /** Stops the application and the logging connection. */
     @AfterAll fun stop() {
+        log.createStatement().use {
+            it.execute("SET GLOBAL general_log=0")
+            it.execute("TRUNCATE TABLE mysql.general_log")
+        }
         log.close()
         context.close()
         state.toFile().deleteRecursively()

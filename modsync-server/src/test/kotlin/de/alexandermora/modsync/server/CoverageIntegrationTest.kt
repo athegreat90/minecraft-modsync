@@ -15,21 +15,14 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
 
 /** Verifies the server/client coverage matrix against MariaDB-backed inventories. */
-@Testcontainers
 class CoverageIntegrationTest {
-    companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
-    }
+    private val database = SharedMariaDb.forClass(CoverageIntegrationTest::class.java)
 
     private lateinit var db: JdbcTemplate
     private lateinit var persistence: ClientInventoryPersistence

@@ -7,9 +7,6 @@ import org.junit.jupiter.api.TestInstance
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.context.ConfigurableApplicationContext
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -22,16 +19,14 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Verifies how the administration UI files are delivered: text compression and the cache policy of fingerprinted versus mutable files. */
-@Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class StaticDeliveryIntegrationTest {
     companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
-
         private val hashedAsset = Regex("""(?:src|href)="((?:main|chunk|styles)-[A-Za-z0-9_-]{8}\.(?:js|css))"""")
         private val fontUrl = Regex("""media/roboto-[A-Za-z0-9_-]+\.woff2""")
     }
+
+    private val database = SharedMariaDb.forClass(StaticDeliveryIntegrationTest::class.java)
 
     private val state: Path = Files.createTempDirectory("modsync-static-test")
     private lateinit var context: ConfigurableApplicationContext

@@ -7,9 +7,6 @@ import org.junit.jupiter.api.TestInstance
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.context.ConfigurableApplicationContext
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
@@ -17,13 +14,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Proves the security contract of the JSON administration API: anonymous 401, CSRF cookie and header, and an untouched client API. */
-@Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class UiApiIntegrationTest {
-    companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
-    }
+    private val database = SharedMariaDb.forClass(UiApiIntegrationTest::class.java)
 
     private val state: Path = Files.createTempDirectory("modsync-uiapi-test")
     private lateinit var context: ConfigurableApplicationContext
