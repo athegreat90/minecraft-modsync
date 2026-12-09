@@ -35,6 +35,7 @@ To remove manual deployment approval without exposing secrets to PR-controlled b
   - **Deployment branches and tags:** Selected branches -> `main` only (no `refs/pull/*/merge`).
   - **Deployment protection rules:** no required reviewers (`workflow_run` + `verify_sonar_run.py` on `main` isolate secrets from PR code).
   - **Environment secrets:** `SONAR_TOKEN`, `TS_SONAR_AUDIENCE`, `TS_SONAR_OAUTH_CLIENT_ID`. Optional repository variable `SONAR_HOST_URL`.
+  - Applied on 2026-12-09: no required reviewer, single branch policy `main`, the three environment secrets unchanged.
   - Equivalent `gh api` update (apply only after merging the `workflow_run` workflow to `main`):
     ```bash
     gh api --method PUT repos/athegreat90/minecraft-modsync/environments/sonar-trusted --input - <<'EOF'
