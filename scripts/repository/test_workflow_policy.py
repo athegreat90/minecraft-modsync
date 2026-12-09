@@ -28,24 +28,27 @@ class WorkflowPolicyTests(unittest.TestCase):
 
     def test_the_main_pipeline_does_not_run_sonarqube(self):
         for name in ("ci.yaml", "release.yaml", "reconcile.yaml"):
-            self.assertNotIn("sonar", text(name).lower(), name)
+            content = text(name).lower()
+            for forbidden in ("sonar_token", "sonar_host_url", "sonar-trusted", "sonar-scanner", "sonarqube", "tailscale", "ts_sonar"):
+                self.assertNotIn(forbidden, content, f"{name} must not contain {forbidden}")
 
     def test_the_pull_request_scan_cannot_release_or_use_main_credentials(self):
         scan = text("sonar-pull-request.yaml")
         self.assertRegex(scan, r"(?m)^name: sonar-pull-request$")
-        self.assertRegex(scan, r"(?m)^on:\n  pull_request:\n")
-        self.assertNotRegex(scan, r"(?m)^  (push|schedule|workflow_run|workflow_dispatch):")
+        self.assertRegex(scan, r"(?m)^on:\n  workflow_run:\n    workflows: \[validate\]\n    types: \[completed\]$")
+        self.assertNotRegex(scan, r"(?m)^  (push|pull_request|pull_request_target|schedule|workflow_dispatch):")
         for forbidden in ("secrets.TS_OAUTH_CLIENT_ID", "secrets.TS_AUDIENCE", "tag:ci\n", "secrets: inherit", "release.py", "reconcile.py", "-Dsonar.token", "-Dsonar.login"):
             self.assertNotIn(forbidden, scan)
 
-    def test_the_pull_request_scan_is_gated_by_an_environment_and_skips_untrusted_pull_requests(self):
+    def test_the_pull_request_scan_runs_trusted_without_executing_pr_build_tools(self):
         scan = text("sonar-pull-request.yaml")
         self.assertRegex(scan, r"(?m)^    environment: sonar-trusted$")
-        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", scan)
-        self.assertIn("github.event.pull_request.user.login != 'dependabot[bot]'", scan)
-        self.assertIn("!github.event.pull_request.draft", scan)
+        self.assertIn("scripts/ci/verify_sonar_run.py", scan)
+        self.assertIn("-Dproject.settings=${{ runner.temp }}/sonar-project.properties", scan)
         self.assertEqual(scan.count("id-token: write"), 1)
         self.assertRegex(scan, r"(?m)^concurrency:\n  group: sonar-pull-request-.*\n  cancel-in-progress: true$")
+        for forbidden in ("gradle ", "gradlew", "npm ", "npx "):
+            self.assertNotIn(forbidden, scan)
 
 
 if __name__ == "__main__":
