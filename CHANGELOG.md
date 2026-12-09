@@ -6,6 +6,17 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-09
+
+No runtime API, CLI, or database schema change; nothing to migrate.
+
+### Changed
+
+- **Release reconciliation (`scripts/release/reconcile.py`, `state.py`, `.github/workflows/reconcile.yaml`)** now verifies published releases using GitHub API `asset.digest` checksums, bulk `git show-ref` / `git cat-file` lookups, concurrent verification (`ThreadPoolExecutor`), and direct GHCR Registry v2 HTTP `HEAD` manifest checks instead of downloading every release asset and running Docker Buildx.
+- **Server integration tests (`SharedMariaDb`, `Security.kt` `Clock` injection)** share a single JVM-scoped `MariaDBContainer("mariadb:11.4.14")` with an isolated schema per test class and advance a test `Clock` in `ApiFlowIntegrationTest` instead of sleeping across wall-clock minute boundaries.
+- **CI and release builds (`.github/workflows/ci.yaml`, `release.yaml`, `docker/*/Dockerfile`, `distributed.py`, `publish.py`)** reuse validated `bootJar` and `installDist`/`distZip` outputs via `--target prebuilt` Docker stages (preserving source-build fallback for historical releases), make `:modsync-server:buildFrontend` a `@CacheableTask`, read the Gradle version from `gradle-wrapper.properties`, share the Trivy DB cache in `publish.py`, upload release assets concurrently, pin third-party actions by commit SHA, and enforce PR-only concurrency and job timeouts.
+- **Pull-request SonarQube analysis (`.github/workflows/sonar-pull-request.yaml`, `scripts/ci/verify_sonar_run.py`)** now runs via `workflow_run` from `main` after `validate`, consuming validated `.class`, JaCoCo XML, JUnit XML, and LCOV artifacts with pinned standalone `sonar-scanner-cli` `8.5.0.16571` (`sonar.qualitygate.timeout=180`), reporting a `sonar-pull-request` commit status on the PR head SHA without executing PR build scripts in `sonar-trusted`.
+
 ## [0.15.0] - 2026-12-08
 
 No API or database change, nothing to migrate.
