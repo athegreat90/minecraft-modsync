@@ -121,7 +121,7 @@ def _is_allowed_input(rel_posix):
     if len(parts) < 4 or parts[0] not in MODULES:
         return False
     tail = "/".join(parts[1:])
-    if tail.startswith("build/classes/kotlin/main/") and tail.endswith(".class"):
+    if tail.startswith("build/classes/kotlin/main/") and (tail.endswith(".class") or (tail.startswith("build/classes/kotlin/main/META-INF/") and tail.endswith(".kotlin_module"))):
         return True
     if tail == "build/reports/jacoco/test/jacocoTestReport.xml":
         return True

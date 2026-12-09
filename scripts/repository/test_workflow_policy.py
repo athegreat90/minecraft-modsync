@@ -15,6 +15,8 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertRegex(reconcile, r"workflows:\s*\[validate\]")
         self.assertRegex(reconcile, r"branches:\s*\[main\]")
         self.assertIn("conclusion == 'success'", reconcile)
+        # A fork pull request from a branch named `main` also matches `branches: [main]`; only a push to main may release.
+        self.assertIn("workflow_run.event == 'push'", reconcile)
         self.assertIn("--workflow ci.yaml --branch main", reconcile)
 
     def test_the_release_workflow_is_manual_only(self):
