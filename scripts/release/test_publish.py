@@ -132,31 +132,129 @@ class PublicationTests(unittest.TestCase):
                 state.verify_complete(REPO, self.release, SHA)
 
     def test_complete_release_checks_hashes_and_registry(self):
-        def command(*args):
-            if args[:3] == ('gh', 'release', 'download'):
-                root = pathlib.Path(args[-1])
-                checksums = {}
-                for p in pathlib.Path('artifacts').iterdir():
-                    (root / p.name).write_bytes(p.read_bytes())
-                    checksums[p.name] = hashlib.sha256(p.read_bytes()).hexdigest()
-                manifest = dict(version=VERSION, sourceCommit=SHA, artifactChecksums=checksums, images={c: {'image': f'ghcr.io/owner/minecraft-modsync-{c}:{VERSION}', 'digest': 'sha256:'+'b'*64} for c in ('server', 'agent')})
-                (root / 'release-manifest.json').write_text(json.dumps(manifest))
-                (root / 'SHA256SUMS').write_text(''.join(f'{h}  {n}\n' for n, h in checksums.items()))
-            return '{}'
+        from unittest.mock import MagicMock
         checksums = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in pathlib.Path('artifacts').iterdir()}
         manifest = dict(version=VERSION, sourceCommit=SHA, artifactChecksums=checksums, images={c: {'image': f'ghcr.io/owner/minecraft-modsync-{c}:{VERSION}', 'digest': 'sha256:'+'b'*64} for c in ('server', 'agent')})
-        pathlib.Path('artifacts/release-manifest.json').write_text(json.dumps(manifest))
-        pathlib.Path('artifacts/SHA256SUMS').write_text(''.join(f'{h}  {n}\n' for n, h in checksums.items()))
+        pathlib.Path('artifacts/release-manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+        pathlib.Path('artifacts/SHA256SUMS').write_bytes(''.join(f'{h}  {n}\n' for n, h in checksums.items()).encode('utf-8'))
+        # Assets without a GitHub-supplied digest fall back to downloading and hashing locally.
         self.release['assets'] = [dict(id=i, name=n, size=5, state='uploaded') for i, n in enumerate(sorted(state.required_assets(VERSION)), 1)]
-        def download(args, check, stdout):
+        def download(args, check, capture_output):
             self.assertEqual(args[1], 'api')
             self.assertIn('/releases/assets/', args[2])
             name = next(a['name'] for a in self.release['assets'] if str(a['id']) == args[2].rsplit('/', 1)[1])
-            stdout.write((pathlib.Path('artifacts') / name).read_bytes())
-        with patch.object(state, 'verify_source'), patch.object(state, 'run', side_effect=command) as calls, patch.object(state.subprocess, 'run', side_effect=download) as downloads:
-            state.verify_complete(REPO, self.release, SHA)
+            return subprocess.CompletedProcess(args, 0, stdout=(pathlib.Path('artifacts') / name).read_bytes())
+        ghcr = MagicMock()
+        with patch.object(state, 'verify_source'), patch.object(state.subprocess, 'run', side_effect=download) as downloads:
+            state.verify_complete(REPO, self.release, SHA, ghcr_client=ghcr)
             self.assertEqual(downloads.call_count, len(self.release['assets']))
-            self.assertEqual(sum(c.args[:3] == ('docker', 'buildx', 'imagetools') for c in calls.call_args_list), 2)
+            self.assertEqual(ghcr.verify_manifest.call_count, 2)
+
+    def test_complete_release_uses_api_digests_without_downloading_binaries(self):
+        from unittest.mock import MagicMock
+        checksums = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in pathlib.Path('artifacts').iterdir()}
+        manifest = dict(version=VERSION, sourceCommit=SHA, artifactChecksums=checksums, images={c: {'image': f'ghcr.io/owner/minecraft-modsync-{c}:{VERSION}', 'digest': 'sha256:'+'b'*64} for c in ('server', 'agent')})
+        pathlib.Path('artifacts/release-manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+        pathlib.Path('artifacts/SHA256SUMS').write_bytes(''.join(f'{h}  {n}\n' for n, h in checksums.items()).encode('utf-8'))
+        self.release['assets'] = [
+            dict(
+                id=i,
+                name=n,
+                size=5,
+                state='uploaded',
+                **({'digest': f'sha256:{checksums[n]}'} if n in checksums else {}),
+            )
+            for i, n in enumerate(sorted(state.required_assets(VERSION)), 1)
+        ]
+        downloaded = []
+        def download(args, check, capture_output):
+            name = next(a['name'] for a in self.release['assets'] if str(a['id']) == args[2].rsplit('/', 1)[1])
+            downloaded.append(name)
+            return subprocess.CompletedProcess(args, 0, stdout=(pathlib.Path('artifacts') / name).read_bytes())
+        ghcr = MagicMock()
+        with patch.object(state, 'verify_source'), patch.object(state.subprocess, 'run', side_effect=download):
+            state.verify_complete(REPO, self.release, SHA, ghcr_client=ghcr)
+        self.assertEqual(set(downloaded), {'release-manifest.json', 'SHA256SUMS'})
+        self.assertEqual(ghcr.verify_manifest.call_count, 2)
+
+    def test_complete_release_rejects_mismatched_api_digest(self):
+        from unittest.mock import MagicMock
+        checksums = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in pathlib.Path('artifacts').iterdir()}
+        manifest = dict(version=VERSION, sourceCommit=SHA, artifactChecksums=checksums, images={c: {'image': f'ghcr.io/owner/minecraft-modsync-{c}:{VERSION}', 'digest': 'sha256:'+'b'*64} for c in ('server', 'agent')})
+        pathlib.Path('artifacts/release-manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+        pathlib.Path('artifacts/SHA256SUMS').write_bytes(''.join(f'{h}  {n}\n' for n, h in checksums.items()).encode('utf-8'))
+        self.release['assets'] = [
+            dict(
+                id=i,
+                name=n,
+                size=5,
+                state='uploaded',
+                **({'digest': 'sha256:' + ('0' * 64 if n == 'modsync-server.jar' else checksums[n])} if n in checksums else {}),
+            )
+            for i, n in enumerate(sorted(state.required_assets(VERSION)), 1)
+        ]
+        def download(args, check, capture_output):
+            name = next(a['name'] for a in self.release['assets'] if str(a['id']) == args[2].rsplit('/', 1)[1])
+            return subprocess.CompletedProcess(args, 0, stdout=(pathlib.Path('artifacts') / name).read_bytes())
+        with patch.object(state, 'verify_source'), patch.object(state.subprocess, 'run', side_effect=download):
+            with self.assertRaisesRegex(ValueError, 'Checksum mismatch: modsync-server.jar'):
+                state.verify_complete(REPO, self.release, SHA, ghcr_client=MagicMock())
+
+    def test_ghcr_verifier_checks_manifest_head_and_retries_transient_errors(self):
+        import io
+        import urllib.error
+        from unittest.mock import MagicMock
+        calls = []
+        attempts = {'head': 0}
+        def response(request, **kwargs):
+            calls.append((request.get_method(), request.full_url))
+            if '/token?' in request.full_url:
+                res = io.StringIO(json.dumps({'token': 'pull-token'}))
+            else:
+                attempts['head'] += 1
+                if attempts['head'] == 1:
+                    raise urllib.error.HTTPError(request.full_url, 503, 'Service Unavailable', {}, None)
+                res = MagicMock()
+                res.headers = {'Docker-Content-Digest': 'sha256:' + 'b' * 64}
+            ctx = MagicMock()
+            ctx.__enter__.return_value = res
+            return ctx
+        with patch('urllib.request.urlopen', side_effect=response), patch('time.sleep'):
+            verifier = state.GhcrVerifier()
+            verifier.verify_manifest('owner/minecraft-modsync-server', 'sha256:' + 'b' * 64)
+            verifier.verify_manifest('owner/minecraft-modsync-server', 'sha256:' + 'b' * 64)
+        self.assertEqual(calls[0][0], 'GET')
+        self.assertEqual(sum(1 for m, _ in calls if m == 'GET'), 1)
+        self.assertEqual(sum(1 for m, _ in calls if m == 'HEAD'), 3)
+
+    def test_ghcr_verifier_rejects_digest_mismatch(self):
+        import io
+        from unittest.mock import MagicMock
+        def response(request, **kwargs):
+            if '/token?' in request.full_url:
+                res = io.StringIO(json.dumps({'token': 'pull-token'}))
+            else:
+                res = MagicMock()
+                res.headers = {'Docker-Content-Digest': 'sha256:' + 'c' * 64}
+            ctx = MagicMock()
+            ctx.__enter__.return_value = res
+            return ctx
+        with patch('urllib.request.urlopen', side_effect=response):
+            with self.assertRaisesRegex(ValueError, 'Image digest mismatch'):
+                state.GhcrVerifier().verify_manifest('owner/minecraft-modsync-server', 'sha256:' + 'b' * 64)
+
+    def test_resolve_all_tags_peels_annotated_tags(self):
+        stdout = (
+            f"{'c' * 40} refs/tags/v0.1.0-dev.1\n"
+            f"{'d' * 40} refs/tags/v0.1.0-dev.1^{{}}\n"
+            f"{'e' * 40} refs/tags/v0.2.0-dev.2\n"
+        )
+        with patch.object(state.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, stdout=stdout)):
+            tags = state.resolve_all_tags()
+        self.assertEqual(tags, {'v0.1.0-dev.1': 'd' * 40, 'v0.2.0-dev.2': 'e' * 40})
+        self.release['tag_name'] = 'v0.1.0-dev.1'
+        self.release['target_commitish'] = 'd' * 40
+        state.verify_source(REPO, self.release, 'd' * 40, tag_map=tags)
 
     def test_registry_preflight_requests_push_and_cleans_upload_sessions(self):
         import io

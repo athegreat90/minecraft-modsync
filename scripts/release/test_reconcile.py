@@ -152,3 +152,18 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(report["superseded"], [commits[0]])
         self.assertEqual([c.args[0][-1] for c in dispatch.call_args_list], ["sha=" + commits[2]])
 
+    def test_batch_git_helpers_match_per_commit_semantics(self):
+        import subprocess
+        from unittest.mock import patch
+        import reconcile
+
+        shas = ["a" * 40, "b" * 40]
+        check_out = f"{'1' * 40} tree 123\n{shas[1]}:.github/workflows missing\n"
+        blob = b'    return f"v0.14.0-dev.{stamp}.{sha}"\n'
+        batch_out = f"{'2' * 40} blob {len(blob)}\n".encode() + blob + b"\n" + f"{shas[1]}:scripts/release/reconcile.py missing\n".encode()
+
+        with patch.object(reconcile.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=check_out)):
+            self.assertEqual(reconcile.batch_workflow_trees(shas), {shas[0]: "1" * 40, shas[1]: None})
+        with patch.object(reconcile.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=batch_out)):
+            self.assertEqual(reconcile.batch_source_versions(shas), {shas[0]: "0.14.0", shas[1]: None})
+
