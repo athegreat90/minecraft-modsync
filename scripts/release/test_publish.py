@@ -290,3 +290,34 @@ class PublicationTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 publish.main()
             self.assertFalse(any(c.args[0][:3] == ['gh', 'release', 'edit'] for c in calls.call_args_list))
+
+    def test_docker_build_uses_prebuilt_target_when_supported_and_falls_back_for_historical_sources(self):
+        import zipfile
+        pathlib.Path('docker/server').mkdir(parents=True)
+        pathlib.Path('docker/agent').mkdir(parents=True)
+        pathlib.Path('docker/server/Health.java').write_text('class Health {}')
+        pathlib.Path('docker/server/entrypoint.sh').write_text('#!/bin/sh\n')
+        pathlib.Path('docker/agent/entrypoint.sh').write_text('#!/bin/sh\n')
+        pathlib.Path('docker/server/Dockerfile').write_text('FROM scratch AS prebuilt\n')
+        pathlib.Path('docker/agent/Dockerfile').write_text('FROM scratch\n')
+        with zipfile.ZipFile(f'artifacts/modsync-agent-{VERSION}.zip', 'w') as zf:
+            zf.writestr(f'modsync-agent-{VERSION}/bin/modsync-agent', '#!/bin/sh\n')
+        files = sorted(p for p in pathlib.Path('artifacts').rglob('*') if p.is_file())
+        with tempfile.TemporaryDirectory() as staging:
+            server_args = publish.docker_build_args('server', VERSION, files, staging)
+            agent_args = publish.docker_build_args('agent', VERSION, files, staging)
+        self.assertEqual(server_args[:2], ['--target', 'prebuilt'])
+        self.assertEqual(agent_args, ['--file', 'docker/agent/Dockerfile', '.'])
+
+    def test_trivy_image_scans_share_cache_directory(self):
+        trivy_calls = []
+        def process(args, **kwargs):
+            if args[:3] == ['docker', 'buildx', 'build']:
+                pathlib.Path(args[args.index('--metadata-file') + 1]).write_text(json.dumps({'containerimage.digest': 'sha256:' + 'b' * 64}))
+            elif args[:2] == ['docker', 'run']:
+                trivy_calls.append(args[args.index('-v') + 1])
+            elif args[:3] == ['gh', 'release', 'edit']:
+                self.release['draft'] = False
+        with tempfile.TemporaryDirectory() as cache_dir, patch.dict(os.environ, TRIVY_CACHE_DIR=cache_dir), patch.object(publish, 'run', side_effect=self.run_command), patch.object(publish, 'verify_source'), patch.object(publish, 'verify_complete'), patch.object(publish, 'preflight'), patch.object(state, 'tag_source', return_value=SHA), patch.object(publish.subprocess, 'run', side_effect=process):
+            publish.main()
+        self.assertEqual(trivy_calls, [f'{cache_dir}:/root/.cache', f'{cache_dir}:/root/.cache'])
