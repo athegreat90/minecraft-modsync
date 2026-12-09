@@ -50,6 +50,12 @@ class WorkflowPolicyTests(unittest.TestCase):
         for forbidden in ("gradle ", "gradlew", "npm ", "npx "):
             self.assertNotIn(forbidden, scan)
 
+    def test_all_workflow_actions_are_pinned_to_full_commit_shas(self):
+        import re
+        for path in WORKFLOWS.glob("*.y*ml"):
+            for match in re.finditer(r"(?m)^\s*(?:-\s*)?uses:\s*([^\s#]+)", path.read_text(encoding="utf-8")):
+                self.assertRegex(match.group(1), r"^[^@]+@[0-9a-f]{40}$", f"{path.name}: {match.group(1)}")
+
 
 if __name__ == "__main__":
     unittest.main()
