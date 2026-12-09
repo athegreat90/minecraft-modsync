@@ -2,11 +2,58 @@
 """Disposable TLS three-host, independent migration and MariaDB restore drill.
 Requires Docker daemon/build access, JDK keytool and openssl. Never targets a live stack.
 """
-import hashlib, json, os, pathlib, secrets, shutil, ssl, subprocess, sys, time, urllib.request, uuid, zipfile
+import argparse, hashlib, json, os, pathlib, secrets, shutil, ssl, subprocess, sys, time, urllib.request, uuid, zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 WORK=ROOT/'.local/integration'
 # The test images are thrown away, and Maven Central rate-limits shared CI addresses. Set MAVEN_MIRROR_URL empty to use Central only.
 MAVEN_MIRROR=os.environ.get('MAVEN_MIRROR_URL','https://maven-central.storage-download.googleapis.com/maven2/')
+
+
+def stage_prebuilt_contexts(prebuilt_dir):
+    """Build minimal Docker contexts for server, agent and client from validated prebuilt outputs."""
+    src = pathlib.Path(prebuilt_dir)
+    contexts = WORK / 'contexts'
+    contexts.mkdir(parents=True, exist_ok=True)
+    server_jar = next(src.rglob('modsync-server.jar'), None)
+    if server_jar is None:
+        raise SystemExit(f'Missing modsync-server.jar in prebuilt directory: {src}')
+    server_ctx = contexts / 'server'
+    server_ctx.mkdir()
+    shutil.copy2(server_jar, server_ctx / 'modsync-server.jar')
+    shutil.copy2(ROOT / 'docker/server/Dockerfile', server_ctx / 'Dockerfile')
+    shutil.copy2(ROOT / 'docker/server/Health.java', server_ctx / 'Health.java')
+    shutil.copy2(ROOT / 'docker/server/entrypoint.sh', server_ctx / 'entrypoint.sh')
+    (server_ctx / 'entrypoint.sh').chmod(0o755)
+    result = {'server': {'context': str(server_ctx), 'dockerfile': 'Dockerfile', 'target': 'prebuilt'}}
+
+    for component in ('agent', 'client'):
+        ctx = contexts / component
+        ctx.mkdir()
+        dist_dest = ctx / 'distribution'
+        install_dir = next((p for p in src.rglob(f'modsync-{component}') if p.is_dir() and (p / 'lib').is_dir()), None)
+        if install_dir is not None:
+            shutil.copytree(install_dir, dist_dest)
+        else:
+            zip_file = next(src.rglob(f'modsync-{component}-*.zip'), None)
+            if zip_file is None:
+                raise SystemExit(f'Missing modsync-{component} distribution in prebuilt directory: {src}')
+            with zipfile.ZipFile(zip_file) as zf:
+                zf.extractall(ctx / '_unzipped')
+            roots = [p for p in (ctx / '_unzipped').iterdir() if p.is_dir()]
+            if len(roots) != 1:
+                raise SystemExit(f'Unexpected archive layout in {zip_file}')
+            shutil.move(str(roots[0]), str(dist_dest))
+            shutil.rmtree(ctx / '_unzipped')
+        bin_dir = dist_dest / 'bin'
+        if bin_dir.is_dir():
+            for script in bin_dir.iterdir():
+                if script.is_file() and script.suffix != '.bat':
+                    script.chmod(0o755)
+        shutil.copy2(ROOT / 'docker/agent/Dockerfile', ctx / 'Dockerfile')
+        shutil.copy2(ROOT / 'docker/agent/entrypoint.sh', ctx / 'entrypoint.sh')
+        (ctx / 'entrypoint.sh').chmod(0o755)
+        result[component] = {'context': str(ctx), 'dockerfile': 'Dockerfile', 'target': 'prebuilt', 'args': {'COMPONENT': component}}
+    return result
 
 def command(args, **kwargs):
     try:
@@ -18,9 +65,13 @@ def command(args, **kwargs):
         raise
 
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--prebuilt-dir',help='Directory containing validated modsync-server.jar and agent/client distributions')
+    cli_args=parser.parse_args()
     command(['docker','info'])
     if WORK.exists(): raise SystemExit('Integration workspace already exists; inspect it before removing or rerunning')
     WORK.mkdir(parents=True)
+    prebuilt=stage_prebuilt_contexts(cli_args.prebuilt_dir) if cli_args.prebuilt_dir else None
     fixtures=WORK/'fixtures'; pki=WORK/'pki'; fixtures.mkdir(); pki.mkdir(); (fixtures/'artifacts').mkdir(); (fixtures/'secrets').mkdir()
     for name in ['agent','agent2','client','client2','instance','instance2']:
         (WORK/name).mkdir(); (WORK/name).chmod(0o777)
@@ -47,13 +98,15 @@ def main():
     for db in ['mariadb','mariadb2']:
         services[db]={'image':'mariadb:11.4.14','environment':{'MARIADB_DATABASE':'modsync','MARIADB_USER':'modsync','MARIADB_PASSWORD_FILE':'/run/secrets/db_password','MARIADB_ROOT_PASSWORD_FILE':'/run/secrets/db_root_password'},'volumes':[f'{fixtures}/secrets:/run/secrets:ro',f'{db}:/var/lib/mysql'],'networks':['database'],'healthcheck':{'test':['CMD','healthcheck.sh','--connect','--innodb_initialized'],'interval':'2s','timeout':'3s','retries':60}}
     for name,db in [('backend','mariadb'),('backend2','mariadb2')]:
-        services[name]={'image':'modsync-integration-server:local','build':{'context':str(ROOT),'dockerfile':'docker/server/Dockerfile','args':{'MAVEN_MIRROR_URL':MAVEN_MIRROR}},'environment':{'MODSYNC_DB_URL':f'jdbc:mariadb://{db}:3306/modsync','MODSYNC_DB_PASSWORD_FILE':'/fixtures/secrets/db_password','MODSYNC_BOOTSTRAP_PASSWORD_FILE':'/fixtures/secrets/bootstrap_password','SERVER_PORT':'8443','SERVER_SSL_KEY_STORE':'file:/pki/server.p12','SERVER_SSL_KEY_STORE_PASSWORD':'fixture-only','MODSYNC_HEALTH_URL':'https://localhost:8443/actuator/health','JAVA_TOOL_OPTIONS':trust},'volumes':mounts,'ports':['127.0.0.1::8443'],'networks':{'a':{'aliases':['modsync.test']},'c':{'aliases':['modsync.test']},'metadata':{} ,'database':{},'ingress':{}},'depends_on':{db:{'condition':'service_healthy'}}}
+        server_build=prebuilt['server'] if prebuilt else {'context':str(ROOT),'dockerfile':'docker/server/Dockerfile','args':{'MAVEN_MIRROR_URL':MAVEN_MIRROR}}
+        services[name]={'image':'modsync-integration-server:local','build':server_build,'environment':{'MODSYNC_DB_URL':f'jdbc:mariadb://{db}:3306/modsync','MODSYNC_DB_PASSWORD_FILE':'/fixtures/secrets/db_password','MODSYNC_BOOTSTRAP_PASSWORD_FILE':'/fixtures/secrets/bootstrap_password','SERVER_PORT':'8443','SERVER_SSL_KEY_STORE':'file:/pki/server.p12','SERVER_SSL_KEY_STORE_PASSWORD':'fixture-only','MODSYNC_HEALTH_URL':'https://localhost:8443/actuator/health','JAVA_TOOL_OPTIONS':trust},'volumes':mounts,'ports':['127.0.0.1::8443'],'networks':{'a':{'aliases':['modsync.test']},'c':{'aliases':['modsync.test']},'metadata':{} ,'database':{},'ingress':{}},'depends_on':{db:{'condition':'service_healthy'}}}
     services['modrinth']={'image':'python:3.13.7-alpine3.22','command':['python','/test/fake_modrinth.py'],'volumes':mounts+[f'{ROOT}/scripts/integration:/test:ro'],'networks':{'metadata':{'aliases':['api.modrinth.com']},'c':{'aliases':['cdn.modrinth.com']}}}
     for service,component,network,instance in [('agent','agent','a',None),('agent2','agent','a',None),('client','client','c','instance'),('client2','client','c','instance2')]:
         volumes=mounts+[f'{WORK/service}:/app/state']
         if component=='agent': volumes+=[f'{fixtures}/minecraft:/minecraft:ro']
         else: volumes+=[f'{WORK/instance}:/minecraft-instance']
-        services[service]={'image':f'modsync-integration-{component}:local','build':{'context':str(ROOT),'dockerfile':'docker/agent/Dockerfile','args':{'COMPONENT':component,'MAVEN_MIRROR_URL':MAVEN_MIRROR}},'environment':{'JAVA_TOOL_OPTIONS':trust},'volumes':volumes,'networks':[network],'profiles':['tools']}
+        comp_build=prebuilt[component] if prebuilt else {'context':str(ROOT),'dockerfile':'docker/agent/Dockerfile','args':{'COMPONENT':component,'MAVEN_MIRROR_URL':MAVEN_MIRROR}}
+        services[service]={'image':f'modsync-integration-{component}:local','build':comp_build,'environment':{'JAVA_TOOL_OPTIONS':trust},'volumes':volumes,'networks':[network],'profiles':['tools']}
     compose=WORK/'compose.json'; compose.write_text(json.dumps({'name':'modsync-integration','services':services,'networks':{**{n:{'internal':True} for n in ['a','c','metadata','database']},'ingress':{}},'volumes':{'mariadb':{},'mariadb2':{}}},indent=2))
     base=['docker','compose','-f',str(compose)]
     def dc(*args): return command(base+list(args))
