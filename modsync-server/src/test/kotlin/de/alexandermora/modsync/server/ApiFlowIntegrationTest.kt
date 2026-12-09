@@ -35,30 +35,46 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.context.WebServerApplicationContext
+import org.springframework.context.ApplicationContextInitializer
 import org.springframework.context.ConfigurableApplicationContext
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
+import org.springframework.context.support.GenericApplicationContext
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Clock
 import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+import java.util.function.Supplier
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** Drives the complete REST API of the running application: enrollment, inventory, publication, sync reports and profiles. */
-@Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ApiFlowIntegrationTest {
-    companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
+    private class MutableClock : Clock() {
+        private val nowMillis = AtomicLong(System.currentTimeMillis())
+
+        fun advanceSeconds(seconds: Long) {
+            nowMillis.addAndGet(seconds * 1_000)
+        }
+
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+
+        override fun withZone(zone: ZoneId): Clock = this
+
+        override fun instant(): Instant = Instant.ofEpochMilli(nowMillis.get())
+
+        override fun millis(): Long = nowMillis.get()
     }
 
+    private val database = SharedMariaDb.forClass(ApiFlowIntegrationTest::class.java)
+    private val clock = MutableClock()
     private val state: Path = Files.createTempDirectory("modsync-api-test")
     private lateinit var context: ConfigurableApplicationContext
     private lateinit var base: String
@@ -73,13 +89,18 @@ class ApiFlowIntegrationTest {
         val passwordFile = state.resolve("bootstrap-password")
         Files.writeString(passwordFile, adminPassword)
         context =
-            SpringApplicationBuilder(ServerApplication::class.java).run(
-                "--server.port=0",
-                "--spring.datasource.url=${database.jdbcUrl}",
-                "--spring.datasource.username=${database.username}",
-                "--spring.datasource.password=${database.password}",
-                "--modsync.bootstrap-password-file=$passwordFile"
-            )
+            SpringApplicationBuilder(ServerApplication::class.java)
+                .initializers(
+                    ApplicationContextInitializer<GenericApplicationContext> { ctx ->
+                        ctx.registerBean("apiClock", Clock::class.java, Supplier { clock })
+                    }
+                ).run(
+                    "--server.port=0",
+                    "--spring.datasource.url=${database.jdbcUrl}",
+                    "--spring.datasource.username=${database.username}",
+                    "--spring.datasource.password=${database.password}",
+                    "--modsync.bootstrap-password-file=$passwordFile"
+                )
         base = "http://127.0.0.1:${requireNotNull((context as WebServerApplicationContext).webServer).port}"
     }
 
@@ -107,7 +128,7 @@ class ApiFlowIntegrationTest {
         val request = builder.method(method, body?.let { HttpRequest.BodyPublishers.ofString(it) } ?: HttpRequest.BodyPublishers.noBody()).build()
         var response = http.send(request, HttpResponse.BodyHandlers.ofString())
         if (waitOnRateLimit && response.statusCode() == 429) {
-            Thread.sleep(60_000 - System.currentTimeMillis() % 60_000 + 500)
+            clock.advanceSeconds(61)
             response = http.send(request, HttpResponse.BodyHandlers.ofString())
         }
         return response.statusCode() to response.body()
@@ -396,7 +417,8 @@ class ApiFlowIntegrationTest {
         val body = wire.encodeToString(RefreshRequest.serializer(), RefreshRequest("bogus"))
         val statuses = (1..25).map { call("POST", "/api/v1/auth/refresh", null, body, waitOnRateLimit = false).first }
         assertTrue(429 in statuses)
-        Thread.sleep(60_000 - System.currentTimeMillis() % 60_000 + 500)
+        clock.advanceSeconds(61)
+        assertEquals(401, call("POST", "/api/v1/auth/refresh", null, body, waitOnRateLimit = false).first)
     }
 
     /** The request guard refuses oversized bodies and ignores malformed or oversized bearer headers. */

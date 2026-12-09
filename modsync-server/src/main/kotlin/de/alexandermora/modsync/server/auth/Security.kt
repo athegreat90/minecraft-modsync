@@ -24,7 +24,9 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.filter.OncePerRequestFilter
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Value
+import java.time.Clock
 import java.util.UUID
 import java.io.ByteArrayInputStream
 import jakarta.servlet.ReadListener
@@ -67,9 +69,16 @@ class SecurityConfiguration {
      * @param http Security builder.
      * @param db JDBC access used by [Guard] to look up credentials.
      * @param maintenance Whether the server rejects all non-read requests with 503.
+     * @param clock Optional clock provider used for per-minute rate limiting.
      * @return The API chain.
      */
-    @Bean @Order(Ordered.LOWEST_PRECEDENCE) fun chain(http: HttpSecurity, db: JdbcTemplate, @Value($$"${modsync.maintenance}") maintenance: Boolean): SecurityFilterChain {
+    @Bean @Order(Ordered.LOWEST_PRECEDENCE)
+    fun chain(
+        http: HttpSecurity,
+        db: JdbcTemplate,
+        @Value($$"${modsync.maintenance}") maintenance: Boolean,
+        clock: ObjectProvider<Clock>,
+    ): SecurityFilterChain {
         http.csrf { it.disable() }.cors { it.disable() }.sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
             .headers { hardenResponseHeaders(it) }
             .authorizeHttpRequests {
@@ -79,7 +88,7 @@ class SecurityConfiguration {
                     .requestMatchers("/api/v1/agent/**").hasRole("AGENT")
                     .requestMatchers("/api/v1/**").hasAnyRole("CLIENT", "ADMIN").anyRequest().denyAll()
             }.exceptionHandling { it.authenticationEntryPoint { _, res, _ -> res.sendError(401) } }
-            .addFilterBefore(Guard(db, maintenance), UsernamePasswordAuthenticationFilter::class.java)
+            .addFilterBefore(Guard(db, maintenance, clock.getIfAvailable { Clock.systemUTC() }), UsernamePasswordAuthenticationFilter::class.java)
         return http.build()
     }
 }
@@ -91,8 +100,9 @@ class SecurityConfiguration {
  *
  * @property db JDBC access for credential, agent and device lookups.
  * @property maintenance Whether non-GET/HEAD requests are rejected with 503.
+ * @property clock Clock used for per-minute authentication rate limiting.
  */
-class Guard(private val db: JdbcTemplate, private val maintenance: Boolean): OncePerRequestFilter() {
+class Guard(private val db: JdbcTemplate, private val maintenance: Boolean, private val clock: Clock = Clock.systemUTC()): OncePerRequestFilter() {
     private val rate = ConcurrentHashMap<String, Pair<Long, Int>>()
 
     /**
@@ -126,7 +136,7 @@ class Guard(private val db: JdbcTemplate, private val maintenance: Boolean): Onc
     private fun process(req: HttpServletRequest, res: HttpServletResponse, chain: FilterChain) {
         if (maintenance && req.method !in setOf("GET", "HEAD")) { res.sendError(503); return }
         if (req.requestURI in setOf("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/enroll")) {
-            val now = System.currentTimeMillis() / 60000
+            val now = clock.millis() / 60000
             if (rate.size > 10000) rate.entries.removeIf { it.value.first < now }
             if (rate.size > 10000) { res.sendError(429); return }
             val counter = rate.compute(req.remoteAddr) { _, old -> if (old?.first == now) now to old.second + 1 else now to 1 } ?: error("Rate counter missing")

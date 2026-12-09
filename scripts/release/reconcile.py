@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Reconcile every reachable main commit, rather than just push event head."""
-import datetime as dt, json, os, re, subprocess
+import concurrent.futures
+import datetime as dt
+import json
+import os
+import re
+import subprocess
 
 # First main commit whose build supports the release pipeline. d9f75f5 was the previous floor, but its native build can never
 # pass: Gradle dependency verification lacks the graalvm-reachability-metadata checksum, which was added by this commit.
@@ -12,11 +17,14 @@ TAG_PATTERN = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]{14}\.[0-9a-f]{40}"
 def run(*args):
     return subprocess.check_output(args, text=True).strip()
 
+
+_DEFAULT_RUN = run
+
 def version(sha, timestamp):
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("Expected full commit SHA")
     stamp = dt.datetime.fromtimestamp(int(timestamp),dt.timezone.utc).strftime("%Y%m%d%H%M%S")
-    return f"v0.15.0-dev.{stamp}.{sha}"
+    return f"v0.15.1-dev.{stamp}.{sha}"
 
 def tag_version(tag):
     """Application version part of a development tag, for example `0.5.0` for `v0.5.0-dev.<time>.<sha>`."""
@@ -55,6 +63,56 @@ def workflows_tree(sha):
     except subprocess.CalledProcessError:
         return None
 
+def batch_workflow_trees(shas):
+    """Resolve `.github/workflows` tree ids for all [shas] in one `git cat-file` invocation."""
+    if not shas:
+        return {}
+    specs = [f"{sha}:.github/workflows" for sha in shas]
+    proc = subprocess.run(
+        ["git", "cat-file", "--batch-check"],
+        input="\n".join(specs) + "\n",
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    trees = {}
+    for sha, line in zip(shas, proc.stdout.splitlines()):
+        parts = line.split()
+        trees[sha] = parts[0] if len(parts) >= 2 and parts[1] == "tree" else None
+    return trees
+
+
+def batch_source_versions(shas):
+    """Read application versions from `scripts/release/reconcile.py` across [shas] in one `git cat-file` call."""
+    if not shas:
+        return {}
+    specs = [f"{sha}:scripts/release/reconcile.py" for sha in shas]
+    proc = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        input=("\n".join(specs) + "\n").encode("utf-8"),
+        capture_output=True,
+        check=True,
+    )
+    data = proc.stdout
+    pos = 0
+    versions = {}
+    for sha in shas:
+        nl = data.find(b"\n", pos)
+        if nl == -1:
+            break
+        header = data[pos:nl].decode("utf-8", errors="replace").split()
+        pos = nl + 1
+        if len(header) >= 3 and header[1] == "blob":
+            size = int(header[2])
+            body = data[pos : pos + size].decode("utf-8", errors="replace")
+            pos += size + 1
+            match = re.search(r'return f"v([0-9]+\.[0-9]+\.[0-9]+)-dev\.', body)
+            versions[sha] = match.group(1) if match else None
+        else:
+            versions[sha] = None
+    return versions
+
+
 def unpublishable(commits, released, tree=workflows_tree):
     """Commits the release workflow can never publish.
 
@@ -63,7 +121,16 @@ def unpublishable(commits, released, tree=workflows_tree):
     same call at the tip succeeded), so `publish` fails for them and every retry only burns runners.
     Already released commits are not checked.
     """
-    tip = tree(commits[-1]) if commits else None
+    if not commits:
+        return []
+    if tree is workflows_tree and run is _DEFAULT_RUN:
+        needed = [sha for sha in commits if sha not in released]
+        if commits[-1] not in needed:
+            needed.append(commits[-1])
+        trees = batch_workflow_trees(needed)
+        tip = trees.get(commits[-1])
+        return [sha for sha in commits if sha not in released and trees.get(sha) != tip]
+    tip = tree(commits[-1])
     return [sha for sha in commits if sha not in released and tree(sha) != tip]
 
 def candidates(commits, released, running, attempted, now, failures=None):
@@ -76,19 +143,37 @@ def main():
     repo = os.environ["GITHUB_REPOSITORY"]
     commits = run("git","rev-list","--reverse",f"{RELEASE_FLOOR}^..origin/main").splitlines()
     pages = json.loads(run("gh","api","--paginate","--slurp",f"repos/{repo}/releases?per_page=100"))
-    from state import verify_complete
+    import state
     released, invalid, versions = set(), {}, {}
+    to_verify = []
     for page in pages:
         for release in page:
             if release['draft'] or not TAG_PATTERN.fullmatch(release['tag_name']):
                 continue
             sha = release['tag_name'].rsplit('.', 1)[-1]
+            to_verify.append((release, sha))
+    if to_verify:
+        tag_map = state.resolve_all_tags() if run is _DEFAULT_RUN and hasattr(state, "resolve_all_tags") else None
+        ghcr = state.GhcrVerifier() if hasattr(state, "GhcrVerifier") else None
+
+        def verify_one(item):
+            release, sha = item
             try:
-                verify_complete(repo, release, sha)
-                released.add(sha)
-                versions[sha] = tag_version(release['tag_name'])
+                if tag_map is not None or ghcr is not None:
+                    state.verify_complete(repo, release, sha, tag_map=tag_map, ghcr_client=ghcr)
+                else:
+                    state.verify_complete(repo, release, sha)
+                return sha, tag_version(release['tag_name']), None
             except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
-                invalid[sha] = str(error)
+                return sha, None, str(error)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            for sha, ver, err in pool.map(verify_one, to_verify):
+                if err is None:
+                    released.add(sha)
+                    versions[sha] = ver
+                else:
+                    invalid[sha] = err
     pages = json.loads(run("gh","api","--paginate","--slurp",f"repos/{repo}/actions/workflows/release.yaml/runs?event=workflow_dispatch&per_page=100"))
     running, attempted, failed, failures = set(), {}, {}, {}
     for page in pages:
@@ -105,8 +190,11 @@ def main():
             attempted[sha]=max(at,attempted.get(sha,0))
     now=dt.datetime.now(dt.timezone.utc).timestamp()
     skipped = unpublishable(commits, released)
-    for sha in commits:
-        if sha not in released and sha not in versions:
+    unreleased = [sha for sha in commits if sha not in released and sha not in versions]
+    if unreleased and run is _DEFAULT_RUN:
+        versions.update(batch_source_versions(unreleased))
+    else:
+        for sha in unreleased:
             versions[sha] = source_version(sha)
     replaced = superseded(commits, released, versions)
     selected=candidates([sha for sha in commits if sha not in skipped and sha not in replaced],released,running,attempted,now,failures)[:20]

@@ -40,9 +40,6 @@ import org.springframework.transaction.annotation.AnnotationTransactionAttribute
 import org.springframework.transaction.interceptor.TransactionInterceptor
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.server.ResponseStatusException
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
 import java.sql.Timestamp
 import java.time.Instant
 import java.util.UUID
@@ -66,12 +63,8 @@ class FakeManifests(var latest: Manifest? = null, var previewFailure: ResponseSt
 }
 
 /** Shared MariaDB fixture of the automatic publication integration tests: real persistence and inventory, fake provider and manifests. */
-@Testcontainers
 abstract class PublicationFixture {
-    companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
-    }
+    protected val database by lazy { SharedMariaDb.forClass(this::class.java) }
 
     protected lateinit var db: JdbcTemplate
     protected lateinit var persistence: PublicationPersistence

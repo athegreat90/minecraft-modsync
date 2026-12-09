@@ -11,22 +11,15 @@ import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.security.crypto.password.PasswordEncoder
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 import kotlin.test.assertEquals
 
 /** Verifies that a disabled account is refused by every authentication path and that re-enabling restores access. */
-@Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AccountStatusIntegrationTest {
-    companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
-    }
+    private val database = SharedMariaDb.forClass(AccountStatusIntegrationTest::class.java)
 
     private val state: Path = Files.createTempDirectory("modsync-status-test")
     private lateinit var context: ConfigurableApplicationContext

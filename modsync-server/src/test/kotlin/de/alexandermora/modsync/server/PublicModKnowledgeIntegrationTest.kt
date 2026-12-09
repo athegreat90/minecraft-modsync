@@ -17,20 +17,13 @@ import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean
 import org.springframework.orm.jpa.SharedEntityManagerCreator
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter
 import org.springframework.transaction.support.TransactionTemplate
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** Verifies what publications teach the public mod knowledge base, against MariaDB. */
-@Testcontainers
 class PublicModKnowledgeIntegrationTest {
-    companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
-    }
+    private val database = SharedMariaDb.forClass(PublicModKnowledgeIntegrationTest::class.java)
 
     private lateinit var db: JdbcTemplate
     private lateinit var knowledge: StoredPublicModKnowledge

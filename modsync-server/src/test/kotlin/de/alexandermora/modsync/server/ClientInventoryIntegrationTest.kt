@@ -17,9 +17,6 @@ import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean
 import org.springframework.orm.jpa.SharedEntityManagerCreator
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter
 import org.springframework.web.server.ResponseStatusException
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -27,12 +24,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Verifies client inventory persistence, idempotency, staleness handling and ownership against MariaDB. */
-@Testcontainers
 class ClientInventoryIntegrationTest {
-    companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
-    }
+    private val database = SharedMariaDb.forClass(ClientInventoryIntegrationTest::class.java)
 
     private lateinit var db: JdbcTemplate
     private lateinit var service: ClientInventoryService

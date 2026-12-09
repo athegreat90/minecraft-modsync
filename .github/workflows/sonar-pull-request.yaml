@@ -1,41 +1,102 @@
-# SonarQube analysis of pull requests (the main pipeline no longer runs it). SonarQube is only reachable inside the tailnet,
-# so the job joins it as an ephemeral node tagged tag:ci-sonar (workload identity federation, no long-lived secret), whose
-# ACL allows only tcp:9000 on the SonarQube host. The job runs in the `sonar-trusted` environment: it is limited to pull
-# request refs and needs a reviewer's approval, because a same-repository pull request can edit this very file. Forks and
-# Dependabot never reach the credentials (the job is skipped), and the privileged pull request trigger is never used.
+# SonarQube analysis of pull requests runs after `validate` via `workflow_run` so the workflow definition and provenance checks
+# execute strictly from `main` without manual approval while never running PR-controlled build tools with credentials.
+# SonarQube is only reachable inside the tailnet, so the analyze job joins as an ephemeral `tag:ci-sonar` OIDC node whose ACL
+# allows only tcp:9000 on the SonarQube host. Forks, Dependabot, drafts and non-collaborators are filtered out by `gate`
+# before entering the `sonar-trusted` environment.
 name: sonar-pull-request
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_run:
+    workflows: [validate]
+    types: [completed]
 permissions:
   contents: read
 concurrency:
-  group: sonar-pull-request-${{ github.event.pull_request.number }}
+  group: sonar-pull-request-${{ github.event.workflow_run.head_branch || github.run_id }}
   cancel-in-progress: true
 jobs:
-  analyze:
-    if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login != 'dependabot[bot]' &&
-      !github.event.pull_request.draft
+  gate:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      should_run: ${{ steps.verify.outputs.should_run }}
+      pr_number: ${{ steps.verify.outputs.pr_number }}
+      pr_head_sha: ${{ steps.verify.outputs.pr_head_sha }}
+      pr_head_ref: ${{ steps.verify.outputs.pr_head_ref }}
+      pr_base_ref: ${{ steps.verify.outputs.pr_base_ref }}
+      workflow_run_url: ${{ steps.verify.outputs.workflow_run_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/verify_sonar_run.py check-run
+
+  analyze:
+    needs: gate
+    if: needs.gate.outputs.should_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     environment: sonar-trusted
     permissions:
       contents: read
+      actions: read
       id-token: write
+      statuses: write
     env:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'http://100.96.151.13:9000' }}
-      PR_KEY: ${{ github.event.pull_request.number }}
-      PR_BRANCH: ${{ github.head_ref }}
-      PR_BASE: ${{ github.base_ref }}
+      PR_NUMBER: ${{ needs.gate.outputs.pr_number }}
+      PR_HEAD_SHA: ${{ needs.gate.outputs.pr_head_sha }}
+      PR_HEAD_REF: ${{ needs.gate.outputs.pr_head_ref }}
+      PR_BASE_REF: ${{ needs.gate.outputs.pr_base_ref }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-      # The exact head commit with full history, so the scanner can diff against the base branch.
-      - uses: actions/checkout@v7
+      - name: Report pending SonarQube status
+        run: |
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/statuses/${PR_HEAD_SHA}" \
+            -f state=pending \
+            -f context=sonar-pull-request \
+            -f description="Running SonarQube analysis" \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          path: trusted-tools
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: sonar-inputs
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          path: ${{ runner.temp }}/sonar-inputs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: sonar-lcov
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          path: ${{ runner.temp }}/sonar-lcov
+      # Exact head commit with full history for base-branch diff; persist-credentials stays false.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: pr-src
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ needs.gate.outputs.pr_head_sha }}
+          persist-credentials: false
+      - name: Verify artifact provenance and build scanner settings
+        run: |
+          python3 trusted-tools/scripts/ci/verify_sonar_run.py validate-artifacts \
+            --inputs-dir "${{ runner.temp }}/sonar-inputs" \
+            --lcov-dir "${{ runner.temp }}/sonar-lcov" \
+            --repo-dir pr-src \
+            --expected-head-sha "$PR_HEAD_SHA" \
+            --expected-pr "$PR_NUMBER" \
+            --pr-head-ref "$PR_HEAD_REF" \
+            --pr-base-ref "$PR_BASE_REF" \
+            --out-properties "${{ runner.temp }}/sonar-project.properties"
       - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
           oauth-client-id: ${{ secrets.TS_SONAR_OAUTH_CLIENT_ID }}
@@ -46,18 +107,46 @@ jobs:
         run: |
           tailscale status
           curl --fail --silent --show-error --max-time 20 "$SONAR_HOST_URL/api/system/status"
-      - uses: actions/setup-java@v6
-        with: {distribution: temurin, java-version: '25'}
-      - uses: actions/setup-node@v6
-        with: {node-version: '24', cache: npm, cache-dependency-path: frontend/package-lock.json}
-      - uses: gradle/actions/setup-gradle@v6
-        with: {gradle-version: '9.9.3'}
-      # The Angular unit tests produce the LCOV report SonarQube reads; the paths are made relative to the repository root.
-      - run: npm ci --no-audit --no-fund && npm run test:coverage && sed -i 's#^SF:#SF:frontend/#' coverage/frontend/lcov.info
-        working-directory: frontend
-      # SonarQube only reads the JaCoCo reports and the compiled classes, so the lint, Dokka and boundary checks that `validate`
-      # already runs are not repeated here. The report takes 3 to 9 minutes to process on the server, hence the 900 s gate wait.
-      - run: >-
-          gradle --no-daemon --info -x :modsync-server:installFrontend test jacocoTestReport sonar
-          "-Dsonar.host.url=$SONAR_HOST_URL" -Dsonar.qualitygate.wait=true -Dsonar.qualitygate.timeout=900
-          "-Dsonar.pullrequest.key=$PR_KEY" "-Dsonar.pullrequest.branch=$PR_BRANCH" "-Dsonar.pullrequest.base=$PR_BASE"
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.sonar/cache
+            ~/.sonar-scanner-8.5.0.16571
+          key: sonar-scanner-8.5.0.16571-${{ runner.os }}-v1
+          restore-keys: sonar-scanner-8.5.0.16571-${{ runner.os }}-
+      - name: Install pinned SonarScanner CLI
+        run: |
+          scanner_dir="$HOME/.sonar-scanner-8.5.0.16571"
+          if [ ! -x "$scanner_dir/bin/sonar-scanner" ]; then
+            archive="${{ runner.temp }}/sonar-scanner-cli.zip"
+            curl --fail --silent --show-error --location \
+              -o "$archive" \
+              "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-8.5.0.16571-linux-x64.zip"
+            echo "62a200079f5ed38682e59ce5fb507f75b7a3c8dd672cfaf647be15a2406422cd  $archive" | sha256sum -c -
+            rm -rf "$scanner_dir"
+            unzip -q "$archive" -d "$HOME"
+            mv "$HOME/sonar-scanner-8.5.0.16571-linux-x64" "$scanner_dir"
+            rm -f "$archive"
+          fi
+      - name: Run SonarQube analysis and Quality Gate
+        id: scan
+        working-directory: pr-src
+        run: |
+          "$HOME/.sonar-scanner-8.5.0.16571/bin/sonar-scanner" \
+            "-Dproject.settings=${{ runner.temp }}/sonar-project.properties" \
+            "-Dsonar.host.url=$SONAR_HOST_URL"
+      - name: Report final SonarQube status
+        if: always()
+        run: |
+          if [ "${{ steps.scan.outcome }}" = "success" ]; then
+            state=success
+            desc="SonarQube Quality Gate passed"
+          else
+            state=failure
+            desc="SonarQube analysis or Quality Gate failed"
+          fi
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/statuses/${PR_HEAD_SHA}" \
+            -f state="$state" \
+            -f context=sonar-pull-request \
+            -f description="$desc" \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"

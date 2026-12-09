@@ -1,3 +1,20 @@
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.CacheableTask
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+import org.gradle.process.ExecOperations
+import java.security.MessageDigest
+import javax.inject.Inject
+
 plugins { id("modsync.conventions"); kotlin("plugin.serialization"); `java-library`; kotlin("plugin.spring"); kotlin("plugin.jpa"); id("org.springframework.boot") }
 dependencies {
     implementation(platform("org.springframework.boot:spring-boot-dependencies:4.2.0"))
@@ -34,26 +51,66 @@ tasks.processResources { from(rootProject.file("docs/architecture/openapi.json")
 
 // The Angular administration UI is built once by npm and packaged under /ui in the server jar (no Node at runtime).
 // Pass -PwithoutFrontend to skip it, for example when only Kotlin is being compiled.
-val frontendDir = rootProject.layout.projectDirectory.dir("frontend")
-val npm = if (System.getProperty("os.name").lowercase().contains("win")) "npm.cmd" else "npm"
-val installFrontend = tasks.register<Exec>("installFrontend") {
-    workingDir = frontendDir.asFile
-    commandLine(npm, "ci", "--no-audit", "--no-fund")
-    inputs.file(frontendDir.file("package-lock.json"))
-    outputs.dir(frontendDir.dir("node_modules"))
+@CacheableTask
+abstract class BuildFrontendTask : DefaultTask() {
+    @get:Inject abstract val execOperations: ExecOperations
+    @get:Internal abstract val frontendDir: DirectoryProperty
+    @get:Input abstract val npmExecutable: Property<String>
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val packageJson: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val packageLock: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val angularJson: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val tsconfigJson: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val tsconfigAppJson: RegularFileProperty
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val srcDir: DirectoryProperty
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val publicDir: DirectoryProperty
+    @get:OutputDirectory abstract val distDir: DirectoryProperty
+
+    @TaskAction
+    fun build() {
+        val dir = frontendDir.get().asFile
+        val npm = npmExecutable.get()
+        val lockBytes = packageLock.get().asFile.readBytes()
+        val lockDigest = MessageDigest.getInstance("SHA-256").digest(lockBytes).joinToString("") { "%02x".format(it) }
+        val marker = dir.resolve("node_modules/.modsync-lock.sha256")
+        if (!marker.isFile || marker.readText().trim() != lockDigest) {
+            execOperations.exec {
+                workingDir = dir
+                commandLine(npm, "ci", "--no-audit", "--no-fund")
+            }
+            marker.parentFile.mkdirs()
+            marker.writeText("$lockDigest\n")
+        }
+        execOperations.exec {
+            workingDir = dir
+            commandLine(npm, "run", "build")
+        }
+    }
 }
-val buildFrontend = tasks.register<Exec>("buildFrontend") {
-    dependsOn(installFrontend)
-    workingDir = frontendDir.asFile
-    commandLine(npm, "run", "build")
-    inputs.files(frontendDir.file("package.json"), frontendDir.file("angular.json"), frontendDir.file("tsconfig.json"), frontendDir.file("tsconfig.app.json"))
-    inputs.dir(frontendDir.dir("src"))
-    inputs.dir(frontendDir.dir("public"))
-    outputs.dir(frontendDir.dir("dist"))
+
+val baseFrontendDir = rootProject.layout.projectDirectory.dir("frontend")
+val npm = if (providers.systemProperty("os.name").getOrElse("").lowercase().contains("win")) "npm.cmd" else "npm"
+val installFrontend = tasks.register<Exec>("installFrontend") {
+    workingDir = baseFrontendDir.asFile
+    commandLine(npm, "ci", "--no-audit", "--no-fund")
+    inputs.file(baseFrontendDir.file("package-lock.json"))
+    outputs.dir(baseFrontendDir.dir("node_modules"))
+}
+val buildFrontend = tasks.register<BuildFrontendTask>("buildFrontend") {
+    mustRunAfter(installFrontend)
+    frontendDir.set(baseFrontendDir)
+    npmExecutable.set(npm)
+    packageJson.set(baseFrontendDir.file("package.json"))
+    packageLock.set(baseFrontendDir.file("package-lock.json"))
+    angularJson.set(baseFrontendDir.file("angular.json"))
+    tsconfigJson.set(baseFrontendDir.file("tsconfig.json"))
+    tsconfigAppJson.set(baseFrontendDir.file("tsconfig.app.json"))
+    srcDir.set(baseFrontendDir.dir("src"))
+    publicDir.set(baseFrontendDir.dir("public"))
+    distDir.set(baseFrontendDir.dir("dist"))
 }
 if (!project.hasProperty("withoutFrontend")) {
     tasks.processResources {
         dependsOn(buildFrontend)
-        from(frontendDir.dir("dist")) { into("static/ui") }
+        from(baseFrontendDir.dir("dist")) { into("static/ui") }
     }
 }

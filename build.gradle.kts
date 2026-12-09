@@ -1,13 +1,13 @@
 plugins {
     id("modsync.root")
 }
-allprojects { group = "de.alexandermora.modsync"; version = providers.gradleProperty("releaseVersion").orElse("0.15.0-SNAPSHOT").get() }
+allprojects { group = "de.alexandermora.modsync"; version = providers.gradleProperty("releaseVersion").orElse("0.15.1-SNAPSHOT").get() }
 sonar {
     properties {
         property("sonar.host.url", providers.gradleProperty("sonar.host.url").orElse("https://sonarqube.alexandermora.de").get())
         property("sonar.projectKey", providers.gradleProperty("sonar.projectKey").orElse("athegreat90_minecraft-modsync").get())
         property("sonar.qualitygate.wait", "true")
-        property("sonar.qualitygate.timeout", "300")
+        property("sonar.qualitygate.timeout", "180")
         // The Angular application is analysed by the root module: sources, specs and the LCOV report from `npm run test:coverage`.
         property("sonar.sources", "frontend/src/app")
         property("sonar.tests", "frontend/src/app")

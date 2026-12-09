@@ -15,35 +15,44 @@ PowerShell (token already set in the environment):
 
 Quote `-D` arguments in PowerShell, otherwise Gradle parses them as task names. `check` must run first so the JaCoCo XML reports exist; they are picked up from each module's default `build/reports/jacoco/test/jacocoTestReport.xml` (an explicit `sonar.coverage.jacoco.xmlReportPaths` made the importer reject every file, so it is deliberately not set).
 
-## CI (pull requests only)
+## CI (pull requests only, zero manual approval)
 
-SonarQube runs only for pull requests, in `.github/workflows/sonar-pull-request.yaml`; the main pipeline (`validate`, `release`, `reconcile`) no longer runs it, and a policy test (`scripts/repository/test_workflow_policy.py`) keeps it that way. Pull requests are analysed in the production project through the third-party Community Branch Plugin (`sonar.pullrequest.key/branch/base`), so each one appears as a pull request entry and never changes the project's `main` branch.
+SonarQube runs only for pull requests, in `.github/workflows/sonar-pull-request.yaml`; the main pipeline (`validate`, `release`, `reconcile`) never executes SonarQube or touches Tailscale/Sonar credentials, and a policy test (`scripts/repository/test_workflow_policy.py`) pins this boundary. Pull requests are analysed in the production project through the third-party Community Branch Plugin (`sonar.pullrequest.key/branch/base`), so each one appears as a pull request entry and never changes the project's `main` branch.
 
-SonarQube is reachable only on the LAN or the tailnet, so the job runs on a GitHub-hosted `ubuntu-24.04` runner that joins the tailnet with `tailscale/github-action` (pinned by commit SHA), using workload identity federation: an ephemeral node tagged `tag:ci-sonar`, no long-lived Tailscale secret. It analyses against the SonarQube node's tailnet address (`SONAR_HOST_URL`, default `http://x.y.z.a:9000`); the action disables Tailscale DNS acceptance because the address is numeric. The URL is plain HTTP but only travels inside the WireGuard tunnel. Local runs keep `https://sonarqube.alexandermora.de`. TLS verification is never disabled.
-
-Controls, all enforced by the workflow and checked by the policy test:
-- The job runs in the `sonar-trusted` environment, limited to the `refs/pull/*/merge` ref and with a required reviewer: a same-repository pull request can edit the workflow, so each scan waits for an approval on GitHub ("Review deployments") before it gets the Tailscale identity and the token.
-- Forks, Dependabot and draft pull requests are skipped (reported as skipped, never as success). `pull_request_target` is never used.
-- The job checks out the exact head commit with full history; `id-token: write` exists only on that job.
-- One scan per pull request at a time; a newer push cancels the older one.
-- `sonar.qualitygate.wait=true` with `sonar.qualitygate.timeout=900`: the server needs 3 to 9 minutes to process a report (about 4 for the production project), so the default 300 s leaves almost no margin.
-
-A scan takes about 13 to 20 minutes once approved: the build and tests take about 3 minutes, then come the upload, the server's processing and the gate wait. It is not a required check (the repository has no branch protection or rulesets).
+To remove manual deployment approval without exposing secrets to PR-controlled build scripts:
+- `.github/workflows/ci.yaml` runs unprivileged (`contents: read` only) on `pull_request`: `validate` compiles Kotlin, runs tests/JaCoCo, and uploads `sonar-inputs` (`.class` files, JaCoCo XML, JUnit XML, `build/sonar-metadata.json`), while `frontend` runs `npm run test:coverage` and uploads `sonar-lcov` (`lcov.info`).
+- `.github/workflows/sonar-pull-request.yaml` triggers on `workflow_run` (`workflows: [validate]`, `types: [completed]`), so GitHub always loads the workflow YAML and `scripts/ci/verify_sonar_run.py` strictly from `main`.
+- Job `gate` (no environment, no secrets) calls `scripts/ci/verify_sonar_run.py check-run` against the GitHub API and filters out non-PR runs, failed `validate` runs, forks, Dependabot, drafts, non-`main` base branches, and untrusted author associations (`OWNER`, `MEMBER`, `COLLABORATOR` only).
+- Job `analyze` runs in the `sonar-trusted` environment (restricted to `main`), verifies artifact provenance (`pr_number`, `head_sha`, `tested_tree`, symlink/extension allowlist), generates `$RUNNER_TEMP/sonar-project.properties` from `main`, joins the tailnet as an ephemeral `tag:ci-sonar` OIDC node (`tailscale/github-action` pinned by SHA, ACL `tcp:9000` to the SonarQube host only), and runs pinned standalone `sonar-scanner-cli` `8.5.0.16571` (SHA-256 verified, cached at `~/.sonar/cache`). It never executes Gradle, `gradlew`, `npm`, or any PR-authored script with `SONAR_TOKEN` or tailnet access, and posts a `sonar-pull-request` commit status to `PR_HEAD_SHA`.
+- `sonar.qualitygate.timeout` is unified at `180` seconds (in `build.gradle.kts` and generated scanner settings): after the 2026-12-08 PostgreSQL co-location migration, server-side Compute Engine processing and Quality Gate waiting take ~5.4 s (`48139014837`), so 180 s gives >30× headroom while failing fast on outages.
 
 ### One-time Tailscale setup
 1. Access controls: `"tagOwners": {"tag:ci-sonar": ["autogroup:admin"]}` and a grant `{"src": ["tag:ci-sonar"], "dst": ["x.y.z.a"], "ip": ["tcp:9000"]}`. Nothing else: no SSH, PostgreSQL or other hosts.
-2. Settings > Trust credentials > OpenID Connect: issuer **GitHub**, scope **Auth Keys: Write**, tag `tag:ci-sonar`, subject `repo:athegreat90@6455700/minecraft-modsync@1441291993:environment:sonar-trusted`. GitHub puts the numeric owner and repository ids into the subject of this repository (verified by printing the claims of an experiment job); a subject without them is rejected with a generic 403. The subject does not contain the ref: the branch restriction comes from the environment's deployment branch policy.
+2. Settings > Trust credentials > OpenID Connect: issuer **GitHub**, scope **Auth Keys: Write**, tag `tag:ci-sonar`, subject `repo:athegreat90@6455700/minecraft-modsync@1441291993:environment:sonar-trusted`. GitHub puts the numeric owner and repository ids into the subject of this repository (verified by printing the claims of an experiment job); a subject without them is rejected with a generic 403. Because the subject has no branch/ref claim, changing the environment policy from `refs/pull/*/merge` to `main` requires no Tailscale change.
 
-### One-time GitHub setup
-- Environment `sonar-trusted` (Settings > Environments): deployment branches `refs/pull/*/merge`, required reviewer = the maintainer. "Prevent self-review" is off because the maintainer is the only collaborator.
-- Environment secrets: `TS_SONAR_OAUTH_CLIENT_ID`, `TS_SONAR_AUDIENCE` (from the credential above) and `SONAR_TOKEN` (a token of the production project that can run analyses). Optional repository variable `SONAR_HOST_URL`.
+### One-time GitHub setup (`sonar-trusted`)
+- Environment `sonar-trusted` (Settings > Environments):
+  - **Deployment branches and tags:** Selected branches -> `main` only (no `refs/pull/*/merge`).
+  - **Deployment protection rules:** no required reviewers (`workflow_run` + `verify_sonar_run.py` on `main` isolate secrets from PR code).
+  - **Environment secrets:** `SONAR_TOKEN`, `TS_SONAR_AUDIENCE`, `TS_SONAR_OAUTH_CLIENT_ID`. Optional repository variable `SONAR_HOST_URL`.
+  - Equivalent `gh api` update (apply only after merging the `workflow_run` workflow to `main`):
+    ```bash
+    gh api --method PUT repos/athegreat90/minecraft-modsync/environments/sonar-trusted --input - <<'EOF'
+    {"wait_timer":0,"prevent_self_review":false,"reviewers":[],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
+    EOF
+    gh api --method POST repos/athegreat90/minecraft-modsync/environments/sonar-trusted/deployment-branch-policies -f name=main -f type=branch
+    gh api repos/athegreat90/minecraft-modsync/environments/sonar-trusted/deployment-branch-policies
+    # Delete the old refs/pull/*/merge policy ID returned above
+    ```
+  - Rollback: restore the required reviewer on `sonar-trusted` and re-add `refs/pull/*/merge` BEFORE reverting `sonar-pull-request.yaml` on `main`.
 - The old `tag:ci` identity and the repository secrets `TS_OAUTH_CLIENT_ID`, `TS_AUDIENCE` and `SONAR_TOKEN` are no longer used by any workflow; delete them when convenient.
 
 ### Troubleshooting CI
 - Tailscale step fails to authenticate (403): the subject, tag or scope of the credential is wrong; the error is generic. Compare the subject with the one above.
-- `Branch "refs/pull/N/merge" is not allowed to deploy`: the environment lacks the `refs/pull/*/merge` branch policy.
+- `Branch "main" is not allowed to deploy`: the environment lacks the `main` deployment branch policy.
+- `Tested tree SHA mismatch`: `main` advanced between `validate` and `analyze` and PR merge ref drifted; update/re-run the PR checks.
 - `curl` to `/api/system/status` times out: the ACL grant is missing or wrong (port 9000, destination IP) or the SonarQube node is offline.
-- "Quality Gate check timeout exceeded": the server was still processing the report; the scan result is unaffected. Look at the Compute Engine log before raising the timeout again.
+- "Quality Gate check timeout exceeded": the server was still processing the report; inspect the Compute Engine log before raising `180` s.
 
 ## Quality gate and baseline
 
@@ -66,10 +75,10 @@ The quality gate is not part of the release path any more. The release reconcile
 
 ## Frontend (Angular)
 
-The same analysis covers the Angular code. The root Gradle module sets `sonar.sources=frontend/src/app`, treats `*.spec.ts` as tests and reads `frontend/coverage/frontend/lcov.info` through `sonar.javascript.lcov.reportPaths`; `sonar.typescript.tsconfigPaths` points at the three tsconfig files. In CI the pull request scan runs `gradle test jacocoTestReport sonar --info` (SonarQube reads only the JaCoCo reports and the compiled classes, so the checks `validate` already runs are not repeated, and `--info` logs per-sensor timings). It first runs `npm run test:coverage` (Vitest with the v8 provider, which writes the LCOV file) and rewrites the report paths to be repository-relative (`sed 's#^SF:#SF:frontend/#'`); the existing JaCoCo reports are reused, so tests are not run twice for Sonar. ESLint, unit tests and the production build also run in the separate `frontend` CI job so they stay off the critical path.
+The same analysis covers the Angular code. `build.gradle.kts` sets `sonar.sources=frontend/src/app`, treats `*.spec.ts` as tests and reads `frontend/coverage/frontend/lcov.info` through `sonar.javascript.lcov.reportPaths`; `sonar.typescript.tsconfigPaths` points at the three tsconfig files. In CI, the `frontend` job runs `npm run lint` and `npm run test:coverage` once, rewrites `SF:` paths to `SF:frontend/` in `coverage/frontend/lcov.info`, and uploads `sonar-lcov` for `sonar-pull-request.yaml` to consume without rerunning npm or Gradle.
 
 Locally: `cd frontend && npm ci && npm run test:coverage`, then run the scan as described above. The SonarQube server's gate conditions (new code coverage and duplication thresholds) are configured on the server, not in this repository.
 
 ### Job duration
 
-Measured on `main` before the job was removed (8 runs): median about 12 minutes, range 7 to 21. A scan in the experiment took 13 to 20 minutes: about 3 minutes for the build and tests, and the rest the `:sonar` task (analysis, report upload and the server's processing, which took 177 to 510 s). The scan no longer sits on the release critical path. Read the sensor timings in the `--info` log before changing the scan scope.
+Before the 2026-12-08 PostgreSQL migration, `:sonar` took ~10–13 minutes (including 145–510 s server wait); after co-locating PostgreSQL with SonarQube, `:sonar` dropped to 46 s (`5.4 s` gate wait in run `48139014837`), while duplicated Gradle/npm execution kept total PR Sonar runtime at 10m 13s. Decoupling scanning into standalone `sonar-scanner-cli` on `workflow_run` removes the duplicated build and manual approval gate.

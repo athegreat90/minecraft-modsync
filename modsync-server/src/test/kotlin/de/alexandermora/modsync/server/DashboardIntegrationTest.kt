@@ -23,9 +23,6 @@ import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.jdbc.core.JdbcTemplate
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.mariadb.MariaDBContainer
 import java.net.CookieManager
 import java.net.URI
 import java.net.URLEncoder
@@ -40,13 +37,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Verifies dashboard authentication, authorization, CSRF protection, output escaping and rendered pages end to end. */
-@Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DashboardIntegrationTest {
-    companion object {
-        @Container @JvmField
-        val database = MariaDBContainer("mariadb:11.4.14")
-    }
+    private val database = SharedMariaDb.forClass(DashboardIntegrationTest::class.java)
 
     private val state: Path = Files.createTempDirectory("modsync-ui-test")
     private lateinit var context: ConfigurableApplicationContext
