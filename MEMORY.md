@@ -780,3 +780,5 @@ Status on branch `feature/curseforge-integration`:
 - Not run: any call to the real CurseForge API, and a real-browser check of the new badges in the Dark and AMOLED themes.
 - The prerequisite for the feature PR (`modsync-curseforge` accepted by `scripts/ci/verify_sonar_run.py` on `main`) was merged as #92.
 - 2026-12-10: #93 merged (`88f9a3e`), but `validate` on `main` failed twice on theme specs, so nothing was released. Spec files share one document and `localStorage`: any spec that selects a theme must clean both up in `afterEach` (`user-created.spec.ts` did not).
+- 2026-12-10: 0.16.0 deployed (server and agent) with CurseForge enabled. First live check with a real key: game id 432, mods class id 6, and 6 of 6 public mods matched on fingerprint, size and SHA-1; the agent's Kotlin fingerprint gives the same values.
+- 0.16.1: CurseForge search needs `sortField=2&sortOrder=desc`, or unrelated projects come first. In a class extending `OncePerRequestFilter`, `logger` is the inherited field, so name a Kotlin logger differently.

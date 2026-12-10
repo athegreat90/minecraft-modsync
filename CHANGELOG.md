@@ -6,6 +6,15 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-10
+
+No runtime API, CLI, or database schema change; nothing to migrate.
+
+### Fixed
+
+- **CurseForge project search returned unrelated mods** above the one searched for (searching "waystones" did not show Waystones). Results are now sorted by popularity. File identification was never affected.
+- **The API request log printed an internal object name** instead of the method, status and correlation id, because the servlet filter's own `logger` field shadowed the Kotlin one.
+
 ## [0.16.0] - 2026-12-10
 
 CurseForge support, built in steps on this branch; each change is listed here when it lands. No database migration and no protocol change: every new field is optional.

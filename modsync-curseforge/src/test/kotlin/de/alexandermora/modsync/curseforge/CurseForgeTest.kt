@@ -233,11 +233,12 @@ class CurseForgeTest {
     }
 
     @Test
-    fun searchesMinecraftModsForOneTarget() {
+    fun searchesMinecraftModsForOneTargetMostPopularFirst() {
         reply = { 200 to """{"data":[{"id":238222,"slug":"jei"}]}""" }
         assertEquals(1, curseForge.search("just enough", "1.21.1", "neoforge", 5).size)
         assertEquals(
-            "GET /v1/mods/search?gameId=432&classId=6&gameVersion=1.21.1&modLoaderType=6&searchFilter=just+enough&pageSize=5",
+            "GET /v1/mods/search?gameId=432&classId=6&gameVersion=1.21.1&modLoaderType=6&searchFilter=just+enough&pageSize=5" +
+                "&sortField=2&sortOrder=desc",
             requests.single().line
         )
     }
