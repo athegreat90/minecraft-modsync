@@ -1,10 +1,14 @@
 package de.alexandermora.modsync.server.manifest
 
+import de.alexandermora.modsync.curseforge.CurseForgeUnavailable
 import de.alexandermora.modsync.domain.Artifact
+import de.alexandermora.modsync.domain.CURSEFORGE_ID_PREFIX
 import de.alexandermora.modsync.domain.Classification
 import de.alexandermora.modsync.domain.Evidence
 import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.domain.ModEntry
+import de.alexandermora.modsync.domain.ModProvider
+import de.alexandermora.modsync.domain.provider
 import de.alexandermora.modsync.domain.safeFileName
 import de.alexandermora.modsync.domain.uuid
 import de.alexandermora.modsync.domain.validHash
@@ -18,9 +22,11 @@ import de.alexandermora.modsync.server.common.AuditService
 import de.alexandermora.modsync.server.common.notFound
 import de.alexandermora.modsync.server.common.reject
 import de.alexandermora.modsync.server.common.requireState
+import de.alexandermora.modsync.server.config.CurseForgeProvider
 import de.alexandermora.modsync.server.inventory.InventoryService
 import de.alexandermora.modsync.server.inventory.MinecraftServerRepository
 import de.alexandermora.modsync.server.knowledge.PublicModKnowledge
+import de.alexandermora.modsync.server.usercreated.UserCreatedLookup
 import kotlinx.serialization.encodeToString
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
@@ -53,6 +59,9 @@ internal fun Artifact.withInventoryMods(scanned: ModEntry?): Artifact = if (scan
  * @property history Synchronization history repository.
  * @property modrinth Modrinth client used to attach verified metadata.
  * @property audit Audit log writer.
+ * @property knowledge Files already verified by a provider.
+ * @property curseForge The optional CurseForge integration.
+ * @property userCreated The administrator's own mods, which are never sent to a provider.
  */
 @Service
 class ManifestService(
@@ -63,7 +72,9 @@ class ManifestService(
     private val history: SynchronizationHistoryRepository,
     private val modrinth: Modrinth,
     private val audit: AuditService,
-    private val knowledge: PublicModKnowledge
+    private val knowledge: PublicModKnowledge,
+    private val curseForge: CurseForgeProvider,
+    private val userCreated: UserCreatedLookup
 ) {
     /**
      * Loads a published manifest.
@@ -84,7 +95,8 @@ class ManifestService(
      *
      * Requires the request to be based on the server's latest committed snapshot, an explicit approval for every
      * scanned artifact, unique project pins and a dependency/compatibility check by the resolver. Approved
-     * classifications always override what the request claims.
+     * classifications always override what the request claims. Downloadable and CurseForge artifacts are rebuilt from
+     * what their provider says; a user-created file is only accepted as a manual artifact.
      *
      * @param serverId Server UUID.
      * @param request Scan id and artifact selection.
@@ -97,22 +109,38 @@ class ManifestService(
         val entries = inventory.entries(request.scanId)
         val overrides = inventory.overridesFor(serverId)
         requireState(entries.all { overrides[it.sha512] != null }, "Every inventory artifact needs an explicit classification approval")
-        val verified = verified(request.artifacts.filter { it.url != null }.map { it.sha512 })
-        val artifacts =
+        val own = userCreated.match(serverId, entries).keys
+        val (fromCurseForge, others) = request.artifacts.partition { it.provider == ModProvider.CURSEFORGE }
+        val downloadable = others.filter { it.url != null }
+        requireState((downloadable + fromCurseForge).none { it.sha512 in own }, "A user-created file can only be published as a manual artifact")
+        val verified = verified(downloadable.map { it.sha512 })
+        val curseForged = verifiedByCurseForge(fromCurseForge, entries)
+        val pinned =
             request.artifacts.map { artifact ->
                 require(validHash(artifact.sha512) && safeFileName(artifact.fileName) && artifact.classification != Classification.UNKNOWN)
                 val scanned = entries.find { it.sha512 == artifact.sha512 }
                 val approval = scanned?.let { overrides.getValue(it.sha512) }
                 val classification = approval?.let { Classification.valueOf(it.classification) } ?: artifact.classification
                 val evidence = listOf(Evidence("administrator", approval?.reason ?: "Explicit dependency approval"))
-                if (artifact.url != null) {
-                    val known = verified[artifact.sha512] ?: reject("Artifact is not available from Modrinth; manual resolution required")
-                    known.copy(classification = classification, evidence = evidence).withInventoryMods(scanned)
-                } else {
-                    requireState(scanned != null && scanned.size == artifact.size, "Manual artifact must match scanned inventory")
-                    artifact.copy(classification = classification, evidence = evidence).withInventoryMods(scanned)
-                }
+                val trusted =
+                    when {
+                        artifact.provider == ModProvider.CURSEFORGE -> {
+                            curseForged.getValue(artifact.sha512)
+                        }
+
+                        artifact.url != null -> {
+                            verified[artifact.sha512] ?: reject("Artifact is not available from Modrinth; manual resolution required")
+                        }
+
+                        else -> {
+                            requireState(scanned != null && scanned.size == artifact.size, "Manual artifact must match scanned inventory")
+                            // A link nobody verified is never passed on to players.
+                            artifact.copy(pageUrl = null)
+                        }
+                    }
+                trusted.copy(classification = classification, evidence = evidence).withInventoryMods(scanned)
             }
+        val artifacts = withCrossProviderDependencies(pinned, entries.filterNot { it.sha512 in own })
         requireState(entries.all { e -> artifacts.any { it.sha512 == e.sha512 } }, "Manifest must account for every scanned artifact")
         requireState(artifacts.map { it.projectId }.distinct().size == artifacts.size, "Duplicate project pins")
         val manifest =
@@ -142,6 +170,63 @@ class ManifestService(
             known + modrinth.artifacts(missing)
         } catch (error: ModrinthUnavailable) {
             throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Modrinth is temporarily unavailable", error)
+        }
+    }
+
+    /**
+     * Rebuilds the CurseForge artifacts of a candidate from the knowledge base, else from CurseForge itself, so that
+     * nothing the request claims about them is trusted. Aborts with 409 when one cannot be confirmed.
+     */
+    private fun verifiedByCurseForge(
+        requested: List<Artifact>,
+        entries: List<ModEntry>
+    ): Map<String, Artifact> {
+        if (requested.isEmpty()) return emptyMap()
+        require(requested.all { validHash(it.sha512) })
+        val stored = knowledge.verified(requested.map { it.sha512 })
+        val missing = requested.filterNot { stored[it.sha512]?.projectId == it.projectId }.map { it.sha512 }.toSet()
+        val asked = if (missing.isEmpty()) emptyMap() else askCurseForge(entries.filter { it.sha512 in missing })
+        return requested.associate { artifact ->
+            val found = stored[artifact.sha512]?.takeIf { it.projectId == artifact.projectId }
+            val confirmed = found ?: asked[artifact.sha512]?.find { it.projectId == artifact.projectId }
+            artifact.sha512 to (confirmed ?: reject("Artifact is not verified by CurseForge; manual resolution required"))
+        }
+    }
+
+    /**
+     * Points a `curseforge:` dependency at the artifact from another provider that is a file CurseForge publishes for
+     * that very project, verified by size and SHA-1. Nothing is matched by name.
+     */
+    private fun withCrossProviderDependencies(
+        artifacts: List<Artifact>,
+        entries: List<ModEntry>
+    ): List<Artifact> {
+        val present = artifacts.map { it.projectId }.toSet()
+        val unsatisfied =
+            artifacts
+                .flatMap { it.dependencies }
+                .map { it.projectId }
+                .filter { it.startsWith(CURSEFORGE_ID_PREFIX) && it !in present }
+                .toSet()
+        if (unsatisfied.isEmpty() || curseForge.client == null) return artifacts
+        val others = artifacts.filter { it.provider != ModProvider.CURSEFORGE }.associateBy { it.sha512 }
+        val aliases =
+            askCurseForge(entries.filter { it.sha512 in others })
+                .flatMap { (sha512, projects) -> projects.map { it.projectId to others.getValue(sha512).projectId } }
+                .filter { it.first in unsatisfied }
+                .toMap()
+        return artifacts.map { artifact ->
+            artifact.copy(dependencies = artifact.dependencies.map { d -> aliases[d.projectId]?.let { d.copy(projectId = it, versionId = null) } ?: d })
+        }
+    }
+
+    /** Identifies files through CurseForge; an outage is a 503, and a disabled CurseForge confirms nothing. */
+    private fun askCurseForge(files: List<ModEntry>): Map<String, List<Artifact>> {
+        val client = curseForge.client ?: return emptyMap()
+        return try {
+            client.identify(files)
+        } catch (error: CurseForgeUnavailable) {
+            throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "CurseForge is temporarily unavailable", error)
         }
     }
 

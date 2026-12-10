@@ -1,0 +1,14 @@
+# Optional override that lets ModSync identify mods through CurseForge. Use it together with the base file:
+#   docker compose -f compose.yaml -f compose.curseforge.yaml up -d
+#
+# The API key is read from ${MODSYNC_SECRETS_DIR}/curseforge_api_key, exactly like the database password.
+# An empty file keeps CurseForge off. Check the CurseForge API terms before enabling it.
+name: modsync-server
+services:
+  modsync-server:
+    environment:
+      CURSEFORGE_ENABLED: "true"
+      CURSEFORGE_API_KEY_FILE: /run/secrets/curseforge_api_key
+    secrets: [curseforge_api_key]
+secrets:
+  curseforge_api_key: {file: "${MODSYNC_SECRETS_DIR:?Set an absolute secrets directory}/curseforge_api_key"}

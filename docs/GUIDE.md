@@ -30,7 +30,7 @@ ModSync solves this by:
 
 1. **Scanning** the server's mods (SHA-512 of each JAR + metadata) from a read-only agent.
 2. Storing the inventory in a central **control plane** (API + MariaDB).
-3. Letting an **administrator** approve a classification for every mod (server-only, client-required, optional…) and **publish an immutable manifest** pinning exact versions from Modrinth.
+3. Letting an **administrator** approve a classification for every mod (server-only, client-required, optional…) and **publish an immutable manifest** pinning exact versions from Modrinth or, optionally, CurseForge.
 4. Letting each **player's CLI** compare the manifest with the local instance, build a **plan**, download verified files, and apply them with backups and rollback.
 
 Guiding principles: nothing is executed or guessed; every file is pinned by hash; clients/agents only make outbound HTTPS calls; unmanaged player files are never deleted.
@@ -71,6 +71,7 @@ flowchart LR
   AG -- "outbound HTTPS\nagent credential" --> API
   CLI -- "HTTPS\nuser/device credential" --> API
   API -- "HTTPS metadata" --> MR["Modrinth API"]
+  API -. "HTTPS metadata, optional" .-> CF["CurseForge API"]
   CLI -- "HTTPS verified downloads\ncdn.modrinth.com/data/" --> CDN["Modrinth CDN"]
   ADM["Administrator\n(scripts/admin.py or HTTP API)"] -- "HTTPS /admin" --> API
 ```
@@ -79,7 +80,7 @@ Rules enforced by design: A and C never talk to each other; only B talks to Mari
 
 ## 4. Repository and module map
 
-Ten Gradle modules (`settings.gradle.kts`), all Kotlin, one root package per module (`de.alexandermora.modsync.domain`, `.protocol`, `.scanner`, `.resolver`, `.modrinth`, `.agent`, `.client`, `.client.tui`, `.server`, `.fixtures`), JDK 25.
+Eleven Gradle modules (`settings.gradle.kts`), all Kotlin, one root package per module (`de.alexandermora.modsync.domain`, `.protocol`, `.scanner`, `.resolver`, `.modrinth`, `.curseforge`, `.agent`, `.client`, `.client.tui`, `.server`, `.fixtures`), JDK 25.
 
 ```mermaid
 flowchart TD
@@ -88,6 +89,7 @@ flowchart TD
   scanner["modsync-scanner\nJAR scan"]
   resolver["modsync-resolver\nplan computation"]
   modrinth["modsync-modrinth\nModrinth API client"]
+  curseforge["modsync-curseforge\nCurseForge API client"]
   agent["modsync-agent\nCLI scanner"]
   client["modsync-client\nCLI + Installer"]
   tui["modsync-client-tui\noptional JLine UI"]
@@ -97,9 +99,10 @@ flowchart TD
   scanner --> domain
   resolver --> domain
   modrinth --> protocol
+  curseforge --> protocol
   agent --> protocol & scanner
   client --> protocol & scanner & resolver
-  server --> protocol & resolver & modrinth
+  server --> protocol & resolver & modrinth & curseforge
   tui --> client
 ```
 *(Edges mirror each module's `build.gradle.kts`; `scripts/check-architecture.py` enforces the boundaries. Server tests, client and scanner tests also use `modsync-test-fixtures`.)*
@@ -111,6 +114,7 @@ flowchart TD
 | scanner | `Scanner.kt` | Lists `*.jar`, refuses symlinks, hashes with SHA-512, reads `neoforge.mods.toml`, `mods.toml`, `fabric.mod.json`, `jarjar/metadata.json` (≤1 MiB each, 2 MiB total), extracts mod ids, flags duplicate hashes/ids, aborts if a file or the directory changes during the scan. Never executes JARs. |
 | resolver | `Resolver.kt` | Pure function `plan(manifest, personal, local, managed, includeOptional)` → `SyncPlan`. Also used by the server to validate manifests before publishing. |
 | modrinth | `Modrinth.kt` | Hash lookup (`version_files`, batches of 100), project/version, compatible versions. 1-hour in-memory cache, retries on 429/5xx with jitter, size/timeouts. |
+| curseforge | `CurseForge.kt` | Optional. Identifies files by fingerprint, verified by size and SHA-1; compatible files, changelogs and search. Downloads nothing. |
 | agent | `Agent.kt` | Commands `setup, register, map, scan, run, status, doctor`. |
 | client | `Client.kt`, `Installer.kt` | Commands `setup, login, config, connection, servers, instances, mods, personal, sync, doctor, interactive`. |
 | server | `de.alexandermora.modsync.server.{auth,agent,inventory,manifest,profile,catalog,system,common,config,observability}` | REST API, auth, persistence, publishing; each feature has its controller, service and persistence. |
@@ -227,7 +231,7 @@ flowchart TD
 `ManifestService.preview` requires:
 1. The request's `scanId` is the server's latest committed snapshot.
 2. **Every** scanned file has an explicit classification override.
-3. Every artifact is either rebuilt from Modrinth by hash (URL present) or is a *manual* artifact matching the scanned file (no URL; clients must supply the exact file locally).
+3. Every artifact is either rebuilt from Modrinth by hash (URL present), verified again with CurseForge (`curseforge:` ids, no URL) or is a *manual* artifact matching the scanned file (no URL; clients must supply the exact file locally).
 4. Every scanned file is accounted for; no duplicate project pins.
 5. Running the resolver on the candidate (with optional mods) yields no `CONFLICT`/`MANUAL_ACTION_REQUIRED` — i.e. dependencies and game/loader compatibility hold.
 

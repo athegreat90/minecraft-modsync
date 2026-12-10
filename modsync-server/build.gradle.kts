@@ -32,6 +32,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation(project(":modsync-protocol"))
     implementation(project(":modsync-modrinth"))
+    implementation(project(":modsync-curseforge"))
     implementation(project(":modsync-resolver"))
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.jetbrains.kotlin:kotlin-reflect")

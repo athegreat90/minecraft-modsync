@@ -179,7 +179,8 @@ abstract class PublicationFixture {
 
     /** Creates the service under test with the supplied manifests. */
     protected fun service(manifests: FakeManifests, maintenance: Boolean = false) =
-        AutoPublicationService(inventory, manifests, { hashes ->
+        AutoPublicationService(inventory, manifests, { files ->
+            val hashes = files.map { it.sha512 }
             asked.addAll(hashes)
             duringLookup()
             hashes.associateWith { hash -> known[hash]?.let(Resolution::Identified) ?: if (outage) Resolution.TemporarilyUnavailable else Resolution.NotFound }

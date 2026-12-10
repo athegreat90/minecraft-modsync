@@ -14,8 +14,9 @@ import java.util.zip.ZipFile
  *
  * @property maxJarBytes Largest accepted JAR size in bytes.
  * @property maxFiles Largest accepted number of JAR files.
+ * @property curseForgeHashes Also compute the SHA-1 and CurseForge fingerprint of every JAR, which needs a second read.
  */
-class Scanner(private val maxJarBytes: Long = 512L * 1024 * 1024, private val maxFiles: Int = 10000) {
+class Scanner(private val maxJarBytes: Long = 512L * 1024 * 1024, private val maxFiles: Int = 10000, private val curseForgeHashes: Boolean = false) {
     /**
      * Scans the top-level `.jar` files of a mods directory.
      *
@@ -44,18 +45,7 @@ class Scanner(private val maxJarBytes: Long = 512L * 1024 * 1024, private val ma
                 require(!Files.isSymbolicLink(path) && path.toRealPath().parent == root) { "Symlinks are not accepted" }
                 val before = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
                 require(before.isRegularFile && before.size() <= maxJarBytes && safeFileName(path.fileName.toString())) { "Unsafe or oversized JAR" }
-                val digest = MessageDigest.getInstance("SHA-512")
-                Files.newInputStream(path, NOFOLLOW_LINKS).use { input ->
-                    val buffer = ByteArray(65536)
-                    var total = 0L
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        total += n
-                        require(total <= maxJarBytes)
-                        digest.update(buffer, 0, n)
-                    }
-                }
+                val hashes = hash(path)
                 val mods = mutableListOf<ModInfo>()
                 val metadata = mutableMapOf<String, String>()
                 val evidence = mutableListOf<Evidence>()
@@ -75,7 +65,17 @@ class Scanner(private val maxJarBytes: Long = 512L * 1024 * 1024, private val ma
                 val after = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
                 require(before.size() == after.size() && before.lastModifiedTime() == after.lastModifiedTime() && before.fileKey() == after.fileKey()) { "JAR changed during scan; snapshot discarded" }
                 val distinctMods = mods.distinctBy { it.id }
-                ModEntry(path.fileName.toString(), digest.digest().toHex(), after.size(), distinctMods.map { it.id }, evidence = evidence, metadata = metadata, mods = distinctMods)
+                ModEntry(
+                    path.fileName.toString(),
+                    hashes.sha512,
+                    after.size(),
+                    distinctMods.map { it.id },
+                    evidence = evidence,
+                    metadata = metadata,
+                    mods = distinctMods,
+                    sha1 = hashes.sha1,
+                    curseForgeFingerprint = hashes.fingerprint
+                )
             }
         require(
             paths.map { it.fileName.toString() }.toSet() ==
@@ -97,6 +97,39 @@ class Scanner(private val maxJarBytes: Long = 512L * 1024 * 1024, private val ma
                 }
             entry.copy(evidence = entry.evidence + duplicateEvidence)
         }
+    }
+
+    /**
+     * SHA-1, only to compare with what CurseForge publishes (it offers nothing stronger than SHA-1). It never
+     * authorizes an install: SHA-512 stays the identity of the file.
+     */
+    @Suppress("kotlin:S4790")
+    private fun curseForgeSha1(): MessageDigest = MessageDigest.getInstance("SHA-1")
+
+    /**
+     * Hashes one JAR in constant memory.
+     *
+     * @param path JAR to hash.
+     * @return SHA-512, plus SHA-1 and fingerprint when [curseForgeHashes] is set.
+     */
+    private fun hash(path: Path): FileHashes {
+        val sha512 = MessageDigest.getInstance("SHA-512")
+        val sha1 = if (curseForgeHashes) curseForgeSha1() else null
+        var total = 0L
+        var kept = 0L
+        forEachChunk(path) { buffer, count ->
+            total += count
+            require(total <= maxJarBytes)
+            sha512.update(buffer, 0, count)
+            if (sha1 != null) {
+                sha1.update(buffer, 0, count)
+                kept += keptBytes(buffer, count)
+            }
+        }
+        if (sha1 == null) return FileHashes(sha512.digest().toHex())
+        val fingerprint = CurseForgeFingerprint(kept)
+        forEachChunk(path, fingerprint::update)
+        return FileHashes(sha512.digest().toHex(), sha1.digest().toHex(), fingerprint.value())
     }
 
     /**
@@ -135,14 +168,29 @@ class Scanner(private val maxJarBytes: Long = 512L * 1024 * 1024, private val ma
  * @param path File to hash.
  * @return Lower-case hex digest.
  */
-fun fileHash(path: Path): String =
-    Files.newInputStream(path, NOFOLLOW_LINKS).use { input ->
-        val digest = MessageDigest.getInstance("SHA-512")
-        val buffer = ByteArray(65536)
-        while (true) {
-            val n = input.read(buffer)
-            if (n < 0) break
-            digest.update(buffer, 0, n)
-        }
-        digest.digest().toHex()
+fun fileHash(path: Path): String {
+    val digest = MessageDigest.getInstance("SHA-512")
+    forEachChunk(path) { buffer, count -> digest.update(buffer, 0, count) }
+    return digest.digest().toHex()
+}
+
+/** Digests of one scanned file; the CurseForge ones are null unless the scanner was asked for them. */
+private class FileHashes(val sha512: String, val sha1: String? = null, val fingerprint: Long? = null)
+
+/**
+ * Streams a file in 64 KiB chunks without following symlinks.
+ *
+ * @param path File to read.
+ * @param consume Receives the buffer and how many bytes of it are valid.
+ */
+private fun forEachChunk(
+    path: Path,
+    consume: (ByteArray, Int) -> Unit
+) = Files.newInputStream(path, NOFOLLOW_LINKS).use { input ->
+    val buffer = ByteArray(65536)
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        consume(buffer, count)
     }
+}

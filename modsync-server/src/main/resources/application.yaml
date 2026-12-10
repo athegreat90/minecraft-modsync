@@ -57,6 +57,10 @@ modsync:
   bootstrap-user: ${MODSYNC_BOOTSTRAP_USER:admin}
   bootstrap-password-file: ${MODSYNC_BOOTSTRAP_PASSWORD_FILE:}
   maintenance: ${MODSYNC_MAINTENANCE:false}
+  curseforge:
+    # CurseForge stays off unless it is switched on and given a key; see docs/USAGE.md.
+    enabled: ${CURSEFORGE_ENABLED:false}
+    api-key: ${CURSEFORGE_API_KEY:}
   ai:
     # The Claude advisor stays off until a key is given; see docs/USAGE.md.
     api-key: ${MODSYNC_ANTHROPIC_API_KEY:}

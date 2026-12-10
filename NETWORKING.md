@@ -1,6 +1,6 @@
 # Networking
 
-Recommend a stable DNS name such as `https://modsync.example.net`. Support private DNS, LAN reverse proxies, public HTTPS or VPN DNS; none requires shared Docker networking between hosts. A and C need outbound TCP 443 to B; C also needs HTTPS access to the official Modrinth CDN and B to Modrinth APIs. MariaDB port 3306 stays private to Host B. No ModSync port is needed on A or C.
+Recommend a stable DNS name such as `https://modsync.example.net`. Support private DNS, LAN reverse proxies, public HTTPS or VPN DNS; none requires shared Docker networking between hosts. A and C need outbound TCP 443 to B; C also needs HTTPS access to the official Modrinth CDN and B to Modrinth APIs. With CurseForge enabled, B also needs HTTPS to `api.curseforge.com`, called directly (the CurseForge API terms forbid reaching it through a proxy or VPN). MariaDB port 3306 stays private to Host B. No ModSync port is needed on A or C.
 
 The supplied backend stack binds HTTP to Host B loopback port 8080 for a TLS reverse proxy on that host. Terminate trusted HTTPS there; if the proxy is elsewhere, configure backend TLS or protect that additional link. Do not expose plaintext backend HTTP to untrusted networks. Use proxy request limits, authentication throttling and access-log redaction. The application also enforces 2 MiB request bodies and authentication throttling.
 

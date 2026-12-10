@@ -530,7 +530,7 @@ Notes:
 
 ## Administration dashboard
 
-Host B serves the Angular administration interface at `https://<host-b>/ui` (sign in at `/ui/login` with an `ADMIN` account such as the bootstrap admin, or with Google/GitHub after linking the provider on the Account page; see [SSO setup](security/SSO_SETUP.md)). It works on phones as well as desktops. It shows servers, inventory freshness, scanned mods and their approval state (including `Modrinth verified` for exact files a publication already verified and `Auto-resolved` for approvals automatic publication recorded, and `Temporary failure` when the last attempt could not reach Modrinth and nothing was published since), the latest manifest, the client coverage matrix and publication history. Administrators can change a server's publication policy, approve a mod's classification with a reason, and request re-evaluation of automatic publication. A publication that failed only because Modrinth was unavailable is retried automatically (after 5 minutes, doubling up to once an hour), unless a manifest has been published since the failed attempt began. Manifest preview and publish remain API operations. The interface runs no commands.
+Host B serves the Angular administration interface at `https://<host-b>/ui` (sign in at `/ui/login` with an `ADMIN` account such as the bootstrap admin, or with Google/GitHub after linking the provider on the Account page; see [SSO setup](security/SSO_SETUP.md)). It works on phones as well as desktops. It shows servers, inventory freshness, scanned mods and their approval state (including `Modrinth verified` or `CurseForge verified` for exact files a publication already verified, `Unknown provider` for the others, `Auto-resolved` for approvals automatic publication recorded, and `Temporary failure` when the last attempt could not reach a mod provider and nothing was published since), the latest manifest, the client coverage matrix and publication history. Administrators can change a server's publication policy, approve a mod's classification with a reason, and request re-evaluation of automatic publication. A publication that failed only because a mod provider was unavailable is retried automatically (after 5 minutes, doubling up to once an hour), unless a manifest has been published since the failed attempt began. Manifest preview and publish remain API operations. The interface runs no commands.
 
 ### Your own mods
 
@@ -539,14 +539,14 @@ Mods you wrote yourself are usually unknown to Modrinth and keep automatic publi
 - Under **Trusted auto** the registration's classification publishes it. Without a classification the file shows "User-Created: classification required".
 - Under **Review unknown** each exact file still needs approval: use **Classify** on the server page.
 - "User-Created: compatibility conflict" means the jar declares a Minecraft range that does not include the server's version.
-- **Classify** alone does not publish a file Modrinth does not know, even as `Server only`: automatic publication also has to identify it. Register it as above, or publish a manifest by hand once ([3.4](#34-publish-workflow-after-the-agent-has-scanned)); automatic publication then carries that exact file over. The **Classify** form reminds you of this. Prefer the manual publication for a jar you did not write, because a registration trusts any file with the same mod ids.
+- **Classify** alone does not publish a file no provider knows, even as `Server only`: automatic publication also has to identify it. Register it as above, or publish a manifest by hand once ([3.4](#34-publish-workflow-after-the-agent-has-scanned)); automatic publication then carries that exact file over. The **Classify** form reminds you of this. Prefer the manual publication for a jar you did not write, because a registration trusts any file with the same mod ids.
 - **My mods** lists every registration: search, sort, edit, disable, enable or remove. Editing approves no file.
 
 Clients are not sent your jar: a client-required mod of your own still has to be installed there by hand. Any jar claiming the same mod ids on a covered server inherits the registration.
 
 ### Hints for unknown mods
 
-In the **Classify** form of a file that is neither Modrinth verified nor user-created, **Find on Modrinth** first asks Modrinth whether it knows this exact file. If it does, the project is shown as **Exact file on Modrinth**: classify and approve the file and the next publication can publish it (it stays in review only because Modrinth gives no classification). Otherwise it lists up to five projects found by the mod ids (or, when they find nothing or there are none, the file name) for the server's loader and Minecraft version. If some of those searches fail, the results of the others are shown. They are hints: nothing is approved or published.
+In the **Classify** form of a file that is neither verified by a provider nor user-created, **Find project** first asks Modrinth whether it knows this exact file. If it does, the project is shown as **Exact file on Modrinth**: classify and approve the file and the next publication can publish it (it stays in review only because Modrinth gives no classification). Otherwise it lists up to five projects found by the mod ids (or, when they find nothing or there are none, the file name) for the server's loader and Minecraft version. With [CurseForge](#curseforge-optional) enabled, up to five CurseForge projects found by the first mod id and the file name are listed too, each marked with its provider. If some of those searches fail, the results of the others are shown. They are hints: nothing is approved or published.
 
 **Ask Claude** appears when the advisor is configured and the file is not an exact match. It compares those projects with the file and picks one or none; asking searches again, so a pick missing from the shown list is named with its own link. It is billed to your Anthropic API key and sends the file name, mod ids and jar metadata to Anthropic. To enable it:
 
@@ -560,6 +560,30 @@ In the **Classify** form of a file that is neither Modrinth verified nor user-cr
 | `MODSYNC_AI_DAILY_LIMIT` | `50` | Requests per UTC day; reset by a restart |
 
 One answer per file and candidate set is remembered until the server restarts, and simultaneous clicks share one request. A refused, cut-off or unreadable reply is still billed and is not remembered; the server log says why (`Claude gave no usable answer: ...`). To turn the advisor off, recreate the container without `compose.ai.yaml`. Without Docker, set `MODSYNC_ANTHROPIC_API_KEY` for the server process.
+
+### CurseForge (optional)
+
+CurseForge is off by default. When it is on, a file Modrinth does not know is looked up on CurseForge by its fingerprint, and accepted only when size and SHA-1 also match.
+
+**Read the [CurseForge API terms](https://support.curseforge.com/en/support/solutions/articles/9000207405) first.** They restrict saving and caching API data and products that compete with CurseForge, while ModSync stores the ids of verified files and caches answers for up to an hour. Ask CurseForge for permission before you enable it.
+
+1. Get an API key from the [CurseForge for Studios console](https://console.curseforge.com/).
+2. Save it as `curseforge_api_key` in the secrets directory, readable like the other secret files.
+3. In `docker/server`: `docker compose -f compose.yaml -f compose.curseforge.yaml up -d` (keep any other override, such as `compose.sso.yaml` or `compose.ai.yaml`, in the same command).
+4. Upgrade the scanner agent, which sends the hashes CurseForge needs.
+
+Without Docker, set `CURSEFORGE_ENABLED=true` and `CURSEFORGE_API_KEY` for the server process.
+
+What changes:
+
+- The server page shows **CurseForge verified** and **Manual download required**. ModSync never downloads from CurseForge: each player gets the file from the linked official page and puts it in the instance's `mods` folder. A required CurseForge mod blocks that player's sync until the exact file is there.
+- CurseForge says nothing about client or server support, so such a file still needs a classification: yours, one the project already has, or what your players already installed.
+- A file published by several CurseForge projects needs manual review.
+- While Modrinth is unavailable, CurseForge is not asked, so a file is never settled as manual only because Modrinth was down.
+- The page says when CurseForge rejects the key or cannot be reached; Modrinth keeps working.
+- Personal profiles accept Modrinth projects only.
+
+To turn it off, recreate the container without `compose.curseforge.yaml`. Published manifests stay valid.
 
 ### Managing users
 

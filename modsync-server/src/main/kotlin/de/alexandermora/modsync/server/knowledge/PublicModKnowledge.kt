@@ -3,6 +3,8 @@ package de.alexandermora.modsync.server.knowledge
 import de.alexandermora.modsync.domain.Artifact
 import de.alexandermora.modsync.domain.Classification
 import de.alexandermora.modsync.domain.Manifest
+import de.alexandermora.modsync.domain.ModProvider
+import de.alexandermora.modsync.domain.provider
 import de.alexandermora.modsync.protocol.wire
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
@@ -91,7 +93,7 @@ interface PublicModKnowledge {
      * Looks up exact files already verified.
      *
      * @param hashes Artifact SHA-512 digests.
-     * @return Modrinth metadata (classification UNKNOWN, no evidence) by hash; other hashes are absent.
+     * @return Provider metadata (classification UNKNOWN, no evidence) by hash; other hashes are absent.
      */
     fun verified(hashes: List<String>): Map<String, Artifact>
 
@@ -106,13 +108,14 @@ interface PublicModKnowledge {
     /**
      * Collects every classification published for projects, across servers.
      *
-     * @param projects Modrinth project ids.
+     * @param projects Provider project ids.
      * @return Distinct classifications by project; projects never published are absent.
      */
     fun classifications(projects: Set<String>): Map<String, Set<Classification>>
 
     /**
-     * Remembers the downloadable artifacts of a published manifest; manual ones are never recorded.
+     * Remembers the artifacts of a published manifest that come from a provider; manual ones from no provider are never
+     * recorded.
      *
      * @param manifest The published manifest.
      */
@@ -120,7 +123,7 @@ interface PublicModKnowledge {
 
     /**
      * Remembers artifacts a preview validated for a server, whether or not a new manifest is published for them, so a
-     * server-only update is not forgotten. Manual artifacts and UNKNOWN classifications are never recorded.
+     * server-only update is not forgotten. Artifacts from no provider and UNKNOWN classifications are never recorded.
      *
      * @param serverId Server UUID.
      * @param artifacts Validated artifacts with their classification.
@@ -156,11 +159,11 @@ class StoredPublicModKnowledge(private val identities: PublicModIdentityReposito
     override fun recordVerified(serverId: String, artifacts: List<Artifact>) = store(serverId, artifacts.filter { it.classification != Classification.UNKNOWN })
 
     private fun store(serverId: String, artifacts: List<Artifact>) {
-        val downloadable = artifacts.filter { it.url != null }
-        if (downloadable.isEmpty()) return
-        val existing = identities.findByServerIdAndSha512In(serverId, downloadable.map { it.sha512 }).associateBy { it.sha512 }
+        val identified = artifacts.filter { it.provider != ModProvider.UNKNOWN }
+        if (identified.isEmpty()) return
+        val existing = identities.findByServerIdAndSha512In(serverId, identified.map { it.sha512 }).associateBy { it.sha512 }
         identities.saveAllAndFlush(
-            downloadable.map { artifact ->
+            identified.map { artifact ->
                 (existing[artifact.sha512] ?: PublicModIdentity(artifact.sha512, serverId)).also {
                     it.projectId = artifact.projectId
                     it.versionId = artifact.versionId

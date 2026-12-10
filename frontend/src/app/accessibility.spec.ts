@@ -121,12 +121,13 @@ describe.each(THEMES)('accessibility in $label', (theme) => {
       info,
       policy: 'MANUAL',
       entries: [
-        { fileName: 'a.jar', sha512: 'sha1', shortHash: 'h1', classification: 'SERVER_ONLY' },
+        { fileName: 'a.jar', sha512: 'sha1', shortHash: 'h1', classification: 'SERVER_ONLY', provider: 'CURSEFORGE', projectUrl: 'https://www.curseforge.com/minecraft/mc-mods/a' },
         { fileName: 'b.jar', sha512: 'sha2', shortHash: 'h2', classification: null },
       ],
       unreviewed: 1,
       manifestRevision: 2,
-      manifest: [{ fileName: 'm.jar', projectId: 'p', versionId: 'v', classification: 'CLIENT_REQUIRED' }],
+      manifest: [{ fileName: 'm.jar', projectId: 'p', versionId: 'v', classification: 'CLIENT_REQUIRED', projectUrl: 'https://modrinth.com/mod/p', manualDownload: true }],
+      curseForgeStatus: 'UNAUTHORIZED',
       coverage: { rows: [{ instanceId: 'i1', instanceName: 'Alex PC', status: 'IN_SYNC', appliedRevision: 2, missingCount: 0, verifiedAt: '2026-11-14' }] },
       history: [{ id: 'h1', createdAt: '2026-11-14', outcome: 'PUBLISHED', revision: 2, detail: 'ok', actor: 'system' }],
     });

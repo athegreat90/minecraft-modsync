@@ -6,6 +6,7 @@ flowchart LR
   C["Host C: CLI + local Minecraft instance"] -->|"HTTPS / user and device identity"| B
   B --> D[("Private MariaDB")]
   B -->|"HTTPS metadata"| M[Modrinth]
+  B -.->|"HTTPS metadata, optional"| CF[CurseForge]
   C -->|"HTTPS verified artifacts"| CDN[Official Modrinth CDN]
 ```
 

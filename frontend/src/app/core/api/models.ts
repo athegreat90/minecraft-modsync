@@ -35,6 +35,11 @@ export interface UserCreatedState {
   readonly status: UserCreatedStatus;
 }
 
+export type Provider = 'MODRINTH' | 'CURSEFORGE';
+
+/** `DISABLED`, else how the latest CurseForge request went. */
+export type CurseForgeStatus = 'DISABLED' | 'OK' | 'UNAUTHORIZED' | 'RATE_LIMITED' | 'UNAVAILABLE';
+
 export interface EntryRow {
   readonly fileName: string;
   readonly sha512: string;
@@ -43,7 +48,10 @@ export interface EntryRow {
   readonly modIds: readonly string[];
   readonly modVersion: string | null;
   readonly userCreated: UserCreatedState | null;
-  readonly modrinthVerified: boolean;
+  /** Provider that verified this exact file, if any. */
+  readonly provider: Provider | null;
+  /** Official page of that project, if known. */
+  readonly projectUrl: string | null;
   readonly autoResolved: boolean;
   /** Why a file without a classification is still open, or `APPROVED`. */
   readonly reviewState: ReviewState;
@@ -52,7 +60,7 @@ export interface EntryRow {
 /** `NEEDS_REVIEW`: a person must classify it. `PENDING_PROVIDER` and `AWAITING_EVALUATION`: automatic publication is still to settle it. */
 export type ReviewState = 'APPROVED' | 'NEEDS_REVIEW' | 'PENDING_PROVIDER' | 'AWAITING_EVALUATION';
 
-/** A Modrinth project that may be an unidentified file. */
+/** A project that may be an unidentified file. A CurseForge slug starts with `curseforge:`. */
 export interface Candidate {
   readonly slug: string;
   readonly title: string;
@@ -60,6 +68,7 @@ export interface Candidate {
   readonly url: string;
   readonly matchesModId: boolean;
   readonly exactFile: boolean;
+  readonly provider: Provider;
 }
 
 export interface Suggestions {
@@ -78,6 +87,10 @@ export interface ManifestRow {
   readonly projectId: string;
   readonly versionId: string;
   readonly classification: Classification;
+  readonly provider: Provider | 'UNKNOWN';
+  readonly projectUrl: string | null;
+  /** Players have to get the file themselves. */
+  readonly manualDownload: boolean;
 }
 
 export interface CoverageRow {
@@ -117,6 +130,7 @@ export interface ServerPage {
   readonly manifest: readonly ManifestRow[];
   readonly coverage: ServerCoverage | null;
   readonly history: readonly PublicationRecord[];
+  readonly curseForgeStatus: CurseForgeStatus;
 }
 
 export interface UserSummary {

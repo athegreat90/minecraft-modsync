@@ -116,17 +116,28 @@ describe('ServerPageView mods table', () => {
     const fixture = await open([entry(1, null), entry(2, 'SERVER_ONLY')]);
 
     const badges = Array.from(root(fixture).querySelectorAll('#mods-table .badge')).map((b) => b.textContent?.trim());
-    expect(badges).toEqual(['Unreviewed', 'Server only']);
+    expect(badges).toEqual(['Unreviewed', 'Unknown provider', 'Server only', 'Unknown provider']);
     const options = Array.from(root(fixture).querySelectorAll('select option')).map((o) => o.textContent?.trim());
     expect(options).toContain('Trusted auto');
     expect(options).not.toContain('TRUSTED_AUTO');
   });
 
   it('marks files Modrinth verified and approvals automatic publication recorded', async () => {
-    const fixture = await open([{ ...entry(1), modrinthVerified: true, autoResolved: true } as ReturnType<typeof entry>]);
+    const fixture = await open([{ ...entry(1), provider: 'MODRINTH', autoResolved: true } as ReturnType<typeof entry>]);
 
     const badges = Array.from(root(fixture).querySelectorAll('#mods-table .badge')).map((b) => b.textContent?.trim());
     expect(badges).toEqual(['Server only', 'Modrinth verified', 'Auto-resolved']);
+  });
+
+  it('marks a CurseForge file as a manual download and links its official page', async () => {
+    const page = 'https://www.curseforge.com/minecraft/mc-mods/mine/files/1';
+    const fixture = await open([{ ...entry(1), provider: 'CURSEFORGE', projectUrl: page } as ReturnType<typeof entry>]);
+
+    const badges = Array.from(root(fixture).querySelectorAll('#mods-table .badge')).map((b) => b.textContent?.trim());
+    expect(badges).toEqual(['Server only', 'CurseForge verified', 'Manual download required']);
+    const link = root(fixture).querySelector<HTMLAnchorElement>(`#mods-table a[href="${page}"]`)!;
+    expect(link.rel).toBe('noopener noreferrer');
+    expect(link.getAttribute('aria-label')).toBe('Project page of mod-01.jar');
   });
 
   it('says which unclassified files wait for automatic classification and keeps them out of Needs review', async () => {
@@ -135,7 +146,7 @@ describe('ServerPageView mods table', () => {
     const fixture = await open([entry(1, null), waiting, evaluating]);
 
     const badges = Array.from(root(fixture).querySelectorAll('#mods-table .badge')).map((b) => b.textContent?.trim());
-    expect(badges).toEqual(['Unreviewed', 'Waiting for Modrinth', 'Waiting for automatic classification']);
+    expect(badges).toEqual(['Unreviewed', 'Unknown provider', 'Provider unavailable', 'Unknown provider', 'Waiting for automatic classification', 'Unknown provider']);
     expect(root(fixture).textContent?.replace(/\s+/g, ' ')).toContain('1 of 3 need review. 2 waiting for automatic classification.');
 
     toggleNeedsReview(fixture);
@@ -278,16 +289,16 @@ describe('ServerPageView temporary failure', () => {
 
 describe('ServerPageView classify hint', () => {
   async function formText(extra: Record<string, unknown>): Promise<string> {
-    const fixture = await open([{ ...entry(1, null), modIds: ['sethome'], modrinthVerified: false, userCreated: null, ...extra } as ReturnType<typeof entry>]);
+    const fixture = await open([{ ...entry(1, null), modIds: ['sethome'], provider: null, userCreated: null, ...extra } as ReturnType<typeof entry>]);
     button(fixture, 'Classify').click();
     await settle(fixture);
     return root(fixture).querySelector('#classify-form')?.textContent ?? '';
   }
 
-  it('warns that classifying alone does not publish a file Modrinth does not know', async () => {
+  it('warns that classifying alone does not publish a file no provider knows', async () => {
     const text = await formText({});
 
-    expect(text).toContain('Classifying alone does not publish a file Modrinth does not know');
+    expect(text).toContain('Classifying alone does not publish a file no provider knows');
     expect(text).toContain('Mark as mine');
   });
 
@@ -298,8 +309,8 @@ describe('ServerPageView classify hint', () => {
     expect(text).not.toContain('Mark as mine');
   });
 
-  it('says nothing for a file Modrinth already verified', async () => {
-    expect(await formText({ modrinthVerified: true })).not.toContain('Classifying alone');
+  it('says nothing for a file a provider already verified', async () => {
+    expect(await formText({ provider: 'CURSEFORGE' })).not.toContain('Classifying alone');
   });
 
   it('says nothing for a registered user-created file', async () => {
@@ -307,16 +318,16 @@ describe('ServerPageView classify hint', () => {
   });
 });
 
-describe('ServerPageView Modrinth suggestions', () => {
-  const unknown = (index: number) => ({ ...entry(index, null), modIds: ['mine'], modrinthVerified: false, userCreated: null }) as ReturnType<typeof entry>;
-  const candidate = { slug: 'mine', title: 'Mine', description: 'A mod', url: 'https://modrinth.com/mod/mine', matchesModId: true, exactFile: false };
+describe('ServerPageView project suggestions', () => {
+  const unknown = (index: number) => ({ ...entry(index, null), modIds: ['mine'], provider: null, userCreated: null }) as ReturnType<typeof entry>;
+  const candidate = { slug: 'mine', title: 'Mine', description: 'A mod', url: 'https://modrinth.com/mod/mine', matchesModId: true, exactFile: false, provider: 'MODRINTH' };
   const url = '/ui/api/servers/s1/entries/sha1/suggestions';
 
   async function search(advisorEnabled: boolean): Promise<ComponentFixture<ServerPageView>> {
     const fixture = await open([unknown(1), unknown(2)]);
     button(fixture, 'Classify').click();
     await settle(fixture);
-    button(fixture, 'Find on Modrinth').click();
+    button(fixture, 'Find project').click();
     http.expectOne(url).flush({ candidates: [candidate], advisorEnabled });
     await settle(fixture);
     return fixture;
@@ -352,11 +363,21 @@ describe('ServerPageView Modrinth suggestions', () => {
     expect(root(fixture).querySelector('#classify-form a[href="https://modrinth.com/mod/newer"]')).not.toBeNull();
   });
 
+  it('names the provider of each candidate and links a CurseForge pick to CurseForge', async () => {
+    const fixture = await search(true);
+    expect(form(fixture)).toContain('Modrinth');
+    button(fixture, 'Ask Claude').click();
+    http.expectOne(`${url}/advice`).flush({ slug: 'curseforge:other', reason: 'Closer match' });
+    await settle(fixture);
+
+    expect(root(fixture).querySelector('#classify-form a[href="https://www.curseforge.com/minecraft/mc-mods/other"]')).not.toBeNull();
+  });
+
   it('says when Modrinth knows the exact file and offers no Claude', async () => {
     const fixture = await open([unknown(1), unknown(2)]);
     button(fixture, 'Classify').click();
     await settle(fixture);
-    button(fixture, 'Find on Modrinth').click();
+    button(fixture, 'Find project').click();
     http.expectOne(url).flush({ candidates: [{ ...candidate, matchesModId: false, exactFile: true }], advisorEnabled: true });
     await settle(fixture);
 
@@ -390,10 +411,46 @@ describe('ServerPageView Modrinth suggestions', () => {
   });
 
   it('offers no search for a file Modrinth already verified', async () => {
-    const fixture = await open([{ ...unknown(1), modrinthVerified: true } as ReturnType<typeof entry>]);
+    const fixture = await open([{ ...unknown(1), provider: 'MODRINTH' } as ReturnType<typeof entry>]);
     button(fixture, 'Classify').click();
     await settle(fixture);
 
-    expect(form(fixture)).not.toContain('Find on Modrinth');
+    expect(form(fixture)).not.toContain('Find project');
+  });
+});
+
+describe('ServerPageView providers', () => {
+  async function openPage(extra: Record<string, unknown>): Promise<HTMLElement> {
+    const fixture = TestBed.createComponent(ServerPageView);
+    fixture.componentRef.setInput('id', 's1');
+    fixture.detectChanges();
+    http.expectOne('/ui/api/servers/s1').flush({ ...pageWith([entry(1)]), ...extra });
+    await settle(fixture);
+    return root(fixture);
+  }
+
+  it.each([
+    ['DISABLED', 'CurseForge is disabled'],
+    ['UNAUTHORIZED', 'CurseForge rejected the API key'],
+    ['RATE_LIMITED', 'CurseForge is unavailable right now'],
+    ['UNAVAILABLE', 'CurseForge is unavailable right now'],
+  ])('explains CurseForge status %s', async (curseForgeStatus, notice) => {
+    expect((await openPage({ curseForgeStatus })).textContent).toContain(notice);
+  });
+
+  it('says nothing about a working CurseForge', async () => {
+    const page = await openPage({ curseForgeStatus: 'OK' });
+
+    expect(page.querySelector('#curseforge-status')).toBeNull();
+  });
+
+  it('marks manual downloads in the manifest and links the project', async () => {
+    const link = 'https://www.curseforge.com/minecraft/mc-mods/mine/files/1';
+    const row = { fileName: 'c.jar', projectId: 'curseforge:1', versionId: 'curseforge:2', classification: 'CLIENT_REQUIRED', provider: 'CURSEFORGE', projectUrl: link, manualDownload: true };
+    const page = await openPage({ manifest: [row] });
+
+    const manifest = page.querySelector('section[aria-labelledby="manifest"]')!;
+    expect(manifest.textContent).toContain('Manual download required');
+    expect(manifest.querySelector(`a[href="${link}"]`)?.textContent?.trim()).toBe('curseforge:1');
   });
 });

@@ -110,7 +110,7 @@ class PublicationIntegrationTest : PublicationFixture() {
 
         assertEquals(AutoPublicationService.TEMPORARILY_UNAVAILABLE, evaluate(service(FakeManifests()), scan))
 
-        assertEquals("Modrinth was unavailable for: p.jar. It is retried automatically. Needs review: q.jar", persistence.history(server, 1).single().detail)
+        assertEquals("A mod provider was unavailable for: p.jar. It is retried automatically. Needs review: q.jar", persistence.history(server, 1).single().detail)
     }
 
     /** A server-only update publishes nothing, yet its verified identity and project are remembered. */

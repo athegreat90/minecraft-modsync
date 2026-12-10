@@ -51,12 +51,22 @@ class PublicationDecisionTest {
     @Test fun temporaryFailureIsNotUnknown() {
         val outage: (String) -> Resolution = { Resolution.TemporarilyUnavailable }
         val only = assertIs<PublicationDecision.ReviewRequired>(decidePublication(PublicationPolicy.TRUSTED_AUTO, listOf(entry("p", hashA)), emptyMap(), emptyMap(), outage))
-        assertEquals("Modrinth is temporarily unavailable; nothing was concluded about this file", only.reasons["p.jar"])
+        assertEquals("A mod provider is temporarily unavailable; nothing was concluded about this file", only.reasons["p.jar"])
         assertTrue(only.temporary)
         val mixed: (String) -> Resolution = { if (it == hashA) Resolution.TemporarilyUnavailable else Resolution.NotFound }
         val both = assertIs<PublicationDecision.ReviewRequired>(decidePublication(PublicationPolicy.TRUSTED_AUTO, listOf(entry("p", hashA), entry("q", hashB)), emptyMap(), emptyMap(), mixed))
         assertTrue(both.temporary)
         assertEquals(listOf("p.jar", "q.jar"), both.files)
+    }
+
+    /** A file that could not be identified for a known reason is reviewed with that reason. */
+    @Test fun anUnverifiedFileNamesItsReason() {
+        val ambiguous: (String) -> Resolution = { Resolution.Unverified("Several projects publish it") }
+
+        val review = assertIs<PublicationDecision.ReviewRequired>(decidePublication(PublicationPolicy.TRUSTED_AUTO, listOf(entry("p", hashA)), emptyMap(), emptyMap(), ambiguous))
+
+        assertEquals("Several projects publish it", review.reasons["p.jar"])
+        assertFalse(review.temporary)
     }
 
     /** Files that can be classified keep their approvals although another file cannot be judged. */

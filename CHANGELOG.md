@@ -6,9 +6,29 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-10
+
+CurseForge support, built in steps on this branch; each change is listed here when it lands. No database migration and no protocol change: every new field is optional.
+
+### Changed
+
+- The retry, rate-limit and cache handling of the Modrinth client moved to a shared `ProviderHttp` (`modsync-protocol`) so every mod provider behaves the same. No behaviour change.
+- Review reasons no longer name Modrinth only: "A mod provider is temporarily unavailable…" and "No mod provider can identify this file…".
+
+### Added
+
+- **CurseForge identification on the server, off by default.** With `CURSEFORGE_ENABLED=true` and `CURSEFORGE_API_KEY` (or `CURSEFORGE_API_KEY_FILE`, see `docker/server/compose.curseforge.yaml`), a file Modrinth does not know is identified through CurseForge and published without a download URL, with a link to its official page; players download it themselves. A Modrinth outage never falls through to CurseForge, several matching projects need manual review, and the manifest preview re-verifies every CurseForge artifact. A CurseForge dependency is satisfied by a Modrinth file only when it is verifiably that project's file. Check the CurseForge API terms before enabling it.
+- **The client says where to get a CurseForge file.** A manual-download step names the official `https://www.curseforge.com/` page; any other link is not shown. Documented in `docs/USAGE.md` (setup, behaviour, API terms) and the architecture, security, API and networking documents.
+- **Provider-aware admin UI.** The server page marks each file as "Modrinth verified", "CurseForge verified" (with "Manual download required"), "Unknown provider" or "Provider unavailable", links official project pages, and says when CurseForge is disabled, refuses the key or cannot be reached. "Find on Modrinth" is now "Find project".
+- **CurseForge in the admin tools.** When enabled, project suggestions (and the Claude advisor) include CurseForge candidates, marked with their provider; `GET /api/v1/mods/curseforge:<id>/updates` lists compatible CurseForge files with the changelog of the newest one; the server page data names each file's provider, its official page and how CurseForge is doing (`curseForgeStatus`); and `modsync.curseforge.requests`, `.failures` and `.cache` are exported.
+- **CurseForge API client (new module `modsync-curseforge`).** Identifies files by fingerprint and accepts a match only when size and SHA-1 also agree; reads project pages, dependencies, compatible files (all pages), changelogs and search results. It never downloads files.
+- **Agent hashes for CurseForge.** The agent now also sends each file's SHA-1 and CurseForge fingerprint (`ModEntry.sha1`, `ModEntry.curseForgeFingerprint`). The inventory digest is unchanged, so after upgrading the agent re-sends an unchanged inventory once. Older agents keep working.
+- **Provider-aware artifacts.** CurseForge ids are namespaced (`curseforge:<id>`), and `Artifact.pageUrl` can carry the official page of a file that has no download URL. Older clients ignore it.
+
 ### Fixed
 
-- **Pull request Sonar scan (`scripts/ci/verify_sonar_run.py`)** accepts the coming `modsync-curseforge` module and leaves out of the scanner settings any listed module the branch does not have. The script runs from `main`, so it has to know a module before the pull request that adds it can be scanned.
+- **User-created mods could still reach Modrinth** through the catalog identification of a server's inventory, a manual manifest preview and a personal profile. All three now leave them out or refuse them.
+- **Pull request Sonar scan (`scripts/ci/verify_sonar_run.py`)** accepts the `modsync-curseforge` module and leaves out of the scanner settings any listed module the branch does not have. The script runs from `main`, so it has to know a module before the pull request that adds it can be scanned.
 - **Release integration check (`scripts/integration/distributed.py`)** picked the client distribution with `modsync-client-*.zip`, which also matches `modsync-client-tui-*.zip`; depending on the directory order of the runner the client image could ship the TUI and fail with `/opt/modsync/bin/modsync-client: not found` (release `ef1bd5ca`, passed on retry). The selection is now exact and covered by `scripts/integration/test_distributed.py`, which `validate` runs.
 - **Release builds (`release.yaml`)** retry the Gradle `check` and native steps up to three times, but only when the log shows a repository rate limit, a 5xx or a network timeout (Maven Central answered `429` to four release runs on 2026-12-09 and 2026-12-10, and a retry from the same throttled address did not help). The first attempt uses Maven Central only; attempts 2 and 3 add the Google-hosted Maven mirror through `MAVEN_MIRROR_URL`, and `gradle/verification-metadata.xml` still checks every artifact. Compile, test and verification failures still stop at once, and the last attempt no longer sleeps before failing.
 

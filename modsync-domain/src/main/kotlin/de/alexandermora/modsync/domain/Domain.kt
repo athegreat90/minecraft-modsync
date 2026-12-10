@@ -47,25 +47,28 @@ import java.util.UUID
  * @property evidence Findings that led to the classification.
  * @property metadata Additional key/value facts read from the JAR metadata.
  * @property mods Mods declared in the JAR with their versions; empty when the metadata could not be read.
+ * @property sha1 Lower-case hex SHA-1, only used to compare with CurseForge; null from agents older than 0.16.0.
+ * @property curseForgeFingerprint CurseForge lookup key (unsigned 32-bit); null from agents older than 0.16.0.
  */
 @Serializable data class ModEntry(
     val fileName: String, val sha512: String, val size: Long, val modIds: List<String> = emptyList(),
     val classification: Classification = Classification.UNKNOWN, val evidence: List<Evidence> = emptyList(),
-    val metadata: Map<String, String> = emptyMap(), val mods: List<ModInfo> = emptyList()
+    val metadata: Map<String, String> = emptyMap(), val mods: List<ModInfo> = emptyList(),
+    val sha1: String? = null, val curseForgeFingerprint: Long? = null
 )
 /**
- * Reference from an artifact to another Modrinth project.
+ * Reference from an artifact to another project of a mod provider.
  *
- * @property projectId Modrinth project id of the dependency.
+ * @property projectId Project id of the dependency, namespaced like [Artifact.projectId].
  * @property versionId Pinned version id, or null when any compatible version satisfies it.
  * @property kind Relationship of the dependency.
  */
 @Serializable data class Dependency(val projectId: String, val versionId: String? = null, val kind: DependencyKind = DependencyKind.REQUIRED)
 /**
- * A verified, downloadable mod file that a manifest or profile pins by hash.
+ * A mod file that a manifest or profile pins by hash.
  *
- * @property projectId Modrinth project id.
- * @property versionId Modrinth version id.
+ * @property projectId Project id: a bare Modrinth id, or a prefixed one such as `curseforge:238222`. See [provider].
+ * @property versionId Version (file) id, namespaced like [projectId].
  * @property fileName Plain `.jar` file name used on disk.
  * @property sha512 Lower-case hex SHA-512 the downloaded file must match.
  * @property size File size in bytes.
@@ -77,12 +80,13 @@ import java.util.UUID
  * @property evidence Findings that led to the classification.
  * @property mods Mods declared inside the file with their versions, copied from the verified inventory; empty for
  *   manifests published before duplicate detection, in which case no identity link to installed files exists.
+ * @property pageUrl Official web page where a player can get a file that has no [url], or null.
  */
 @Serializable data class Artifact(
     val projectId: String, val versionId: String, val fileName: String, val sha512: String, val size: Long,
     val url: String? = null, val minecraftVersions: Set<String>, val loaders: Set<String>,
     val classification: Classification, val dependencies: List<Dependency> = emptyList(),
-    val evidence: List<Evidence> = emptyList(), val mods: List<ModInfo> = emptyList()
+    val evidence: List<Evidence> = emptyList(), val mods: List<ModInfo> = emptyList(), val pageUrl: String? = null
 )
 /**
  * Immutable, numbered set of artifacts a server publishes for clients.

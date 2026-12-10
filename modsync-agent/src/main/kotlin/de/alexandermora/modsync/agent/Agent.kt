@@ -48,8 +48,10 @@ private val logger =
  * @property sequence Acknowledged snapshot sequence number.
  * @property digest Inventory digest the server acknowledged.
  * @property acknowledgedAt ISO-8601 time the server committed the snapshot.
+ * @property curseForgeHashes Whether that snapshot carried CurseForge hashes; false after an upgrade, which forces one
+ *   new upload because the digest does not cover them.
  */
-@Serializable data class AgentProgress(val generation: Long, val sequence: Long, val digest: String, val acknowledgedAt: String)
+@Serializable data class AgentProgress(val generation: Long, val sequence: Long, val digest: String, val acknowledgedAt: String, val curseForgeHashes: Boolean = false)
 
 /**
  * Picocli root command of the outbound-only agent; its subcommands are the annotated member functions.
@@ -218,9 +220,9 @@ class Agent : Runnable {
                 pending = null
             }
             if (pending == null) {
-                val entries = Scanner().scan(mods)
+                val entries = Scanner(curseForgeHashes = true).scan(mods)
                 val digest = inventoryDigest(entries)
-                if (progress?.generation == assignment.generation && progress.digest == digest) {
+                if (progress?.generation == assignment.generation && progress.digest == digest && progress.curseForgeHashes) {
                     confirmations += ScanConfirmation(assignment.serverId, assignment.generation, digest)
                     logger.info { "Unchanged inventory: ${assignment.serverId}" }
                     continue
@@ -245,7 +247,8 @@ class Agent : Runnable {
             delivery.entries.forEachIndexed { index, entry -> api.request("/api/v1/agent/snapshots/${delivery.begin.scanId}/batches", "PUT", wire.encodeToString(SnapshotBatch(index, listOf(entry)))) }
             val ack = wire.decodeFromString<SnapshotAck>(api.request("/api/v1/agent/snapshots/${pending.begin.scanId}/commit", "POST"))
             require(ack.scanId == pending.begin.scanId && ack.digest == pending.begin.digest && ack.sequence == pending.begin.sequence)
-            secureWrite(progressFile, wire.encodeToString(AgentProgress(assignment.generation, ack.sequence, ack.digest, ack.committedAt)))
+            val hashed = pending.entries.all { it.curseForgeFingerprint != null }
+            secureWrite(progressFile, wire.encodeToString(AgentProgress(assignment.generation, ack.sequence, ack.digest, ack.committedAt, hashed)))
             confirmations += ScanConfirmation(assignment.serverId, assignment.generation, ack.digest)
             Files.deleteIfExists(pendingFile)
             logger.info { "Committed inventory: ${assignment.serverId} revision ${ack.sequence}" }

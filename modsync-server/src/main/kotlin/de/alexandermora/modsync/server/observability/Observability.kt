@@ -1,6 +1,7 @@
 package de.alexandermora.modsync.server.observability
 
 import de.alexandermora.modsync.modrinth.Modrinth
+import de.alexandermora.modsync.server.config.CurseForgeProvider
 import io.micrometer.core.instrument.FunctionCounter
 import io.micrometer.core.instrument.MeterRegistry
 import org.springframework.jdbc.core.JdbcTemplate
@@ -9,16 +10,17 @@ import org.springframework.stereotype.Component
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Publishes inventory health gauges refreshed once a minute, and the Modrinth client counters.
+ * Publishes inventory health gauges refreshed once a minute, and the provider client counters.
  *
  * Metrics are counts and ages only and contain no identifiers.
  *
  * @property db JDBC access for the count queries.
  * @param registry Meter registry that receives the meters.
  * @param modrinth Client whose requests, failures and cache use are published.
+ * @param curseForge CurseForge integration, whose counters are published when it is enabled.
  */
 @Component
-class Observability(private val db: JdbcTemplate, registry: MeterRegistry, modrinth: Modrinth) {
+class Observability(private val db: JdbcTemplate, registry: MeterRegistry, modrinth: Modrinth, curseForge: CurseForgeProvider) {
     private val agents = AtomicLong()
     private val devices = AtomicLong()
     private val stale = AtomicLong()
@@ -35,6 +37,12 @@ class Observability(private val db: JdbcTemplate, registry: MeterRegistry, modri
         FunctionCounter.builder("modsync.modrinth.failures", modrinth) { it.stats().failures.toDouble() }.register(registry)
         FunctionCounter.builder("modsync.modrinth.cache", modrinth) { it.stats().cacheHits.toDouble() }.tag("result", "hit").register(registry)
         FunctionCounter.builder("modsync.modrinth.cache", modrinth) { it.stats().cacheMisses.toDouble() }.tag("result", "miss").register(registry)
+        curseForge.client?.let { client ->
+            FunctionCounter.builder("modsync.curseforge.requests", client) { it.stats().requests.toDouble() }.register(registry)
+            FunctionCounter.builder("modsync.curseforge.failures", client) { it.stats().failures.toDouble() }.register(registry)
+            FunctionCounter.builder("modsync.curseforge.cache", client) { it.stats().cacheHits.toDouble() }.tag("result", "hit").register(registry)
+            FunctionCounter.builder("modsync.curseforge.cache", client) { it.stats().cacheMisses.toDouble() }.tag("result", "miss").register(registry)
+        }
     }
 
     /** Recomputes the gauge values from the database. */

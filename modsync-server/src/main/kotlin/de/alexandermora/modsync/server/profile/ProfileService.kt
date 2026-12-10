@@ -1,5 +1,6 @@
 package de.alexandermora.modsync.server.profile
 
+import de.alexandermora.modsync.domain.CURSEFORGE_ID_PREFIX
 import de.alexandermora.modsync.domain.Classification
 import de.alexandermora.modsync.domain.Evidence
 import de.alexandermora.modsync.domain.PersonalProfile
@@ -8,6 +9,7 @@ import de.alexandermora.modsync.modrinth.Modrinth
 import de.alexandermora.modsync.protocol.wire
 import de.alexandermora.modsync.server.common.AuditService
 import de.alexandermora.modsync.server.common.requireState
+import de.alexandermora.modsync.server.usercreated.UserCreatedRepository
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.contentOrNull
@@ -24,13 +26,15 @@ private const val MAX_PROFILE_ARTIFACTS = 200
  * @property mods Profile artifact repository.
  * @property modrinth Modrinth client used to confirm client-only projects.
  * @property audit Audit log writer.
+ * @property userCreated The administrator's own mods, which are never looked up externally.
  */
 @Service
 class ProfileService(
     private val profiles: PersonalProfileRepository,
     private val mods: PersonalProfileModRepository,
     private val modrinth: Modrinth,
-    private val audit: AuditService
+    private val audit: AuditService,
+    private val userCreated: UserCreatedRepository
 ) {
     private val logger = KotlinLogging.logger {}
 
@@ -79,6 +83,9 @@ class ProfileService(
     private fun clientOnlyArtifacts(profile: PersonalProfile) =
         runCatching {
             profile.artifacts.map { requested ->
+                // CurseForge does not say whether a mod is client-only, so it can never satisfy the rule below.
+                requireState(!requested.projectId.startsWith(CURSEFORGE_ID_PREFIX), "Personal profiles support only Modrinth projects")
+                requireState(!userCreated.existsByEnabledTrueAndLastSeenSha512(requested.sha512), "User-created mods cannot be added to a personal profile")
                 val serverSide = modrinth.project(requested.projectId)["server_side"]?.jsonPrimitive?.contentOrNull
                 requireState(serverSide == "unsupported", "Personal profile requires confirmed client-only Modrinth projects")
                 modrinth

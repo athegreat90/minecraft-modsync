@@ -21,7 +21,7 @@ flowchart LR
 ```
 
 1. The **agent** hashes every JAR on the server and uploads a complete, fenced inventory.
-2. An **administrator** approves a classification per mod and publishes a numbered manifest of exact Modrinth versions.
+2. An **administrator** approves a classification per mod and publishes a numbered manifest of exact versions from Modrinth, or from CurseForge when you [enable it](docs/USAGE.md#curseforge-optional) (players download those files themselves).
 3. Each player's **client** builds a plan (install/update/keep/remove managed/skip unmanaged), downloads only from the official CDN with SHA-512 and CRC checks, applies atomically with backups, and can roll back.
 
 Want the exact commands? See the [command runbook](docs/USAGE.md). New here? Read the full step-by-step [project guide](docs/GUIDE.md): glossary, module map, auth and sync sequence diagrams, resolver rules, database schema, deployment and CI.

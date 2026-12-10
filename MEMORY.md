@@ -762,3 +762,20 @@ Request: Bootstrap 5 as the layout/component foundation, a selectable AMOLED the
 - 2026-12-10 (later): the #89 retry did not save release `01be34ab` (3 attempts a minute apart, all `429`; nothing published). Decision (user): use the Google Maven mirror as a fallback only. `release.yaml` sets `MAVEN_MIRROR_URL` (the variable both settings files read) from attempt 2 on; attempt 1 stays Central only. This reverses the earlier rule of keeping the mirror out of release builds, accepted because Central stays first, `verify-metadata=true` still checks every artifact and published images are built from the validated jars. The mirror serves the two artifacts that failed (HTTP 200). Policy test `test_release_builds_use_the_maven_mirror_only_after_a_failed_attempt` pins this.
 - 2026-12-10 (outcome): PR #90 merged as `f34314a8`; its release (run `48511409563`, 9m21s) published. `native linux-x64` got `429` on attempt 1, logged `Attempt 2 resolves dependencies through the fallback Maven mirror` and passed on attempt 2; `validate`, arm64 and Windows needed no fallback. First live proof that the mirror fallback works. To see how often Central throttles, search release logs for `fallback Maven mirror`.
 - 2026-12-10: the pull request Sonar workflow runs `verify_sonar_run.py` from `main`. A new Gradle module must be added to its `MODULES` on `main` first (done for `modsync-curseforge`), or the scan rejects the artifact.
+
+## CurseForge as a second provider (0.16.0, started 2026-12-10)
+
+Decisions approved by the user:
+
+- CurseForge ids are namespaced strings (`curseforge:<id>`), like `user-created:<id>`. No Flyway migration and no protocol bump.
+- The server never downloads CurseForge files. The agent computes SHA-1 and the CurseForge fingerprint; identity needs fingerprint, size and SHA-1 to match. The agent's SHA-512 stays the pin.
+- CurseForge artifacts have no download URL: players fetch them from the official page. The CDN needs an API key that the terms forbid sharing.
+- Ships disabled (`CURSEFORGE_ENABLED=false`). The CurseForge API terms (3.1(e)) forbid saving or caching API data and (3.1) competing products; the user must get permission before enabling it.
+- Not verified yet: Minecraft game id 432, class id 6 and a real fingerprint need one live call with an API key. The user's Python updater script is not in this repository.
+
+Status on branch `feature/curseforge-integration`:
+
+- Implemented: agent hashes, shared `ProviderHttp`, `modsync-curseforge`, server identification and verification, suggestions, catalog, metrics, Angular badges and links, client message, docs.
+- The local Sonar gate passed before every commit.
+- Not run: any call to the real CurseForge API, and a real-browser check of the new badges in the Dark and AMOLED themes.
+- The prerequisite for the feature PR (`modsync-curseforge` accepted by `scripts/ci/verify_sonar_run.py` on `main`) was merged as #92.

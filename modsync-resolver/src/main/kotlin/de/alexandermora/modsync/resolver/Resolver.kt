@@ -83,7 +83,7 @@ class Resolver internal constructor(private val detector: DuplicateDetector, pri
             when {
                 existing?.sha512 == artifact.sha512 -> operations += PlanOperation(OperationKind.KEEP, artifact.fileName, "Exact verified artifact present", artifact)
                 existing != null && (managed[existing.fileName] != existing.sha512 || existing.fileName != artifact.fileName) -> operations += PlanOperation(OperationKind.CONFLICT, artifact.fileName, "Unmanaged, modified, or case-colliding file would be overwritten")
-                artifact.url == null -> operations += PlanOperation(OperationKind.MANUAL_ACTION_REQUIRED, artifact.fileName, "Supply exact authorized artifact locally", artifact)
+                artifact.url == null -> operations += PlanOperation(OperationKind.MANUAL_ACTION_REQUIRED, artifact.fileName, manualReason(artifact), artifact)
                 else -> operations += PlanOperation(if (existing == null) OperationKind.INSTALL else OperationKind.UPDATE, artifact.fileName, "Required by selected manifest or personal profile", artifact)
             }
         }
@@ -93,6 +93,12 @@ class Resolver internal constructor(private val detector: DuplicateDetector, pri
             operations += unselectedOperation(entry, owned, verdicts[entry.fileName], approvedRemovals, used)
         }
         return SyncPlan(manifest, operations, inventoryDigest(local), includeOptional, used)
+    }
+
+    /** Why a file must be supplied by hand. The page comes from a manifest, so only a printable official link is shown. */
+    private fun manualReason(artifact: Artifact): String {
+        val page = artifact.pageUrl?.takeIf { url -> url.startsWith("https://www.curseforge.com/") && url.all { it in '!'..'~' } }
+        return "Supply exact authorized artifact locally" + page?.let { "; download it from $it" }.orEmpty()
     }
 
     /**
