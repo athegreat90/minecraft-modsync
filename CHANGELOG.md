@@ -8,6 +8,7 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ### Fixed
 
+- **Pull request Sonar scan (`scripts/ci/verify_sonar_run.py`)** accepts the coming `modsync-curseforge` module and leaves out of the scanner settings any listed module the branch does not have. The script runs from `main`, so it has to know a module before the pull request that adds it can be scanned.
 - **Release integration check (`scripts/integration/distributed.py`)** picked the client distribution with `modsync-client-*.zip`, which also matches `modsync-client-tui-*.zip`; depending on the directory order of the runner the client image could ship the TUI and fail with `/opt/modsync/bin/modsync-client: not found` (release `ef1bd5ca`, passed on retry). The selection is now exact and covered by `scripts/integration/test_distributed.py`, which `validate` runs.
 - **Release builds (`release.yaml`)** retry the Gradle `check` and native steps up to three times, but only when the log shows a repository rate limit, a 5xx or a network timeout (Maven Central answered `429` to four release runs on 2026-12-09 and 2026-12-10, and a retry from the same throttled address did not help). The first attempt uses Maven Central only; attempts 2 and 3 add the Google-hosted Maven mirror through `MAVEN_MIRROR_URL`, and `gradle/verification-metadata.xml` still checks every artifact. Compile, test and verification failures still stop at once, and the last attempt no longer sleeps before failing.
 
