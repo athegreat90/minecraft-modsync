@@ -138,6 +138,22 @@ class AgentScanTest {
         assertEquals(0, cli("status").first)
     }
 
+    /** An agent upgraded from a version without CurseForge hashes sends its unchanged inventory once more. */
+    @Test
+    fun progressWithoutCurseForgeHashesUploadsTheInventoryAgain() {
+        config()
+        assertEquals(0, cli("scan").first)
+        val progressFile = state.resolve("progress-$serverId.json")
+        val progress = wire.decodeFromString(AgentProgress.serializer(), Files.readString(progressFile))
+        secureWrite(
+            progressFile,
+            """{"generation":${progress.generation},"sequence":${progress.sequence},"digest":"${progress.digest}","acknowledgedAt":"${progress.acknowledgedAt}"}"""
+        )
+        assertEquals(0, cli("scan").first)
+        assertEquals(0, cli("scan").first)
+        assertEquals(listOf(1L, 2L), begins.map { it.sequence })
+    }
+
     /** Credentials that expire within a day are rotated and stored before scanning. */
     @Test
     fun scanRotatesExpiringCredentials() {

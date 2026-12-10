@@ -8,7 +8,12 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [0.16.0] - 2026-12-10
 
-CurseForge support, built in steps on this branch; each change is listed here when it lands.
+CurseForge support, built in steps on this branch; each change is listed here when it lands. No database migration and no protocol change: every new field is optional.
+
+### Added
+
+- **Agent hashes for CurseForge.** The agent now also sends each file's SHA-1 and CurseForge fingerprint (`ModEntry.sha1`, `ModEntry.curseForgeFingerprint`). The inventory digest is unchanged, so after upgrading the agent re-sends an unchanged inventory once. Older agents keep working.
+- **Provider-aware artifacts.** CurseForge ids are namespaced (`curseforge:<id>`), and `Artifact.pageUrl` can carry the official page of a file that has no download URL. Older clients ignore it.
 
 ### Fixed
 

@@ -3032,6 +3032,27 @@
             "items": {
               "$ref": "#/components/schemas/ModInfo"
             }
+          },
+          "sha1": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "curseForgeFingerprint": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3127,6 +3148,16 @@
             "items": {
               "$ref": "#/components/schemas/ModInfo"
             }
+          },
+          "pageUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
