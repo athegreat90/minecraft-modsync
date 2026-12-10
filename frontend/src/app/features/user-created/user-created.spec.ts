@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import axe from 'axe-core';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { THEMES } from '../../core/theme/theme.model';
 import { ThemeService } from '../../core/theme/theme.service';
 import { Overview } from '../dashboard/overview';
@@ -266,6 +266,12 @@ describe('Overview, user-created counters', () => {
 
 describe.each(THEMES)('user-created accessibility in $label', (theme) => {
   beforeEach(() => TestBed.inject(ThemeService).select(theme.id));
+  // Spec files share one document and localStorage, so a theme left behind breaks the theme specs.
+  afterEach(() => {
+    localStorage.clear();
+    document.documentElement.removeAttribute('data-theme');
+    document.documentElement.removeAttribute('data-bs-theme');
+  });
 
   async function violations(fixture: ComponentFixture<unknown>): Promise<string[]> {
     const host = root(fixture);
