@@ -53,8 +53,8 @@ sealed interface PublicationDecision {
 
 private const val USER_CREATED_UNCLASSIFIED = "User-created: classification required"
 private const val USER_CREATED_INCOMPATIBLE = "User-created: the declared Minecraft range does not include this server's version"
-internal const val UNAVAILABLE = "Modrinth is temporarily unavailable; nothing was concluded about this file"
-private const val NOT_IDENTIFIED = "Modrinth cannot identify this file and the latest manifest does not list its exact hash"
+internal const val UNAVAILABLE = "A mod provider is temporarily unavailable; nothing was concluded about this file"
+private const val NOT_IDENTIFIED = "No mod provider can identify this file and the latest manifest does not list its exact hash"
 
 /** Starts the reason of every approval automatic publication records from earlier evidence. */
 internal const val AUTO_RESOLVED = "Automatically "
@@ -137,7 +137,8 @@ private fun publicVerdict(
     val base = identified ?: carried
     if (base == null && resolution == Resolution.TemporarilyUnavailable) return Verdict(problem = UNAVAILABLE)
     if (classification == null && identified != null && policy == PublicationPolicy.TRUSTED_AUTO) return inferredVerdict(identified, inference)
-    if (base == null || classification == null) return Verdict(problem = if (base == null) NOT_IDENTIFIED else NO_CLASSIFICATION)
+    if (base == null) return Verdict(problem = (resolution as? Resolution.Unverified)?.reason ?: NOT_IDENTIFIED)
+    if (classification == null) return Verdict(problem = NO_CLASSIFICATION)
     val reason = AUTO_RESOLVED + if (inherited != null) "inherited from trusted project ${base.projectId}" else "carried over from the latest published manifest"
     return Verdict(
         base.copy(classification = classification, evidence = listOf(Evidence("auto-publish", "Policy $policy"))),

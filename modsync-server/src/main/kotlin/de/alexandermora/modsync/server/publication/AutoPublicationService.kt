@@ -4,8 +4,10 @@ import de.alexandermora.modsync.domain.Artifact
 import de.alexandermora.modsync.domain.Classification
 import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.domain.ModEntry
+import de.alexandermora.modsync.domain.ModProvider
 import de.alexandermora.modsync.domain.ProviderEnvironment
 import de.alexandermora.modsync.domain.PublicationPolicy
+import de.alexandermora.modsync.domain.provider
 import de.alexandermora.modsync.modrinth.Modrinth
 import de.alexandermora.modsync.modrinth.ModrinthUnavailable
 import de.alexandermora.modsync.protocol.OverrideRequest
@@ -54,6 +56,13 @@ sealed interface Resolution {
 
     /** The service could not answer; nothing is known about the file. */
     data object TemporarilyUnavailable : Resolution
+
+    /**
+     * The file could not be identified for a reason an administrator can act on.
+     *
+     * @property reason Shown in the review.
+     */
+    data class Unverified(val reason: String) : Resolution
 }
 
 /** What asking the provider where a project runs established. */
@@ -143,19 +152,18 @@ fun interface ArtifactResolver {
     /**
      * Identifies artifacts in one pass.
      *
-     * @param hashes Exact artifact hashes.
-     * @return A resolution for every given hash.
+     * @param files Scanned files.
+     * @return A resolution for every given file, keyed by its exact hash.
      */
-    fun resolve(hashes: List<String>): Map<String, Resolution>
+    fun resolve(files: List<ModEntry>): Map<String, Resolution>
 }
 
 /**
- * [ArtifactResolver] backed by Modrinth hash identification.
+ * Modrinth hash identification, the first step of [ProviderArtifactResolver].
  *
  * @property modrinth Modrinth API client.
  */
-@Component
-class ModrinthArtifactResolver(private val modrinth: Modrinth) : ArtifactResolver {
+class ModrinthArtifactResolver(private val modrinth: Modrinth) {
     private val logger = KotlinLogging.logger {}
 
     /**
@@ -164,7 +172,7 @@ class ModrinthArtifactResolver(private val modrinth: Modrinth) : ArtifactResolve
      * @param hashes Exact artifact hashes.
      * @return A resolution per hash; temporary when Modrinth could not answer.
      */
-    override fun resolve(hashes: List<String>): Map<String, Resolution> =
+    fun resolve(hashes: List<String>): Map<String, Resolution> =
         runCatching {
             val found = modrinth.artifactResults(hashes)
             hashes.associateWith { hash -> found[hash]?.let { resolution(hash, it) } ?: Resolution.NotFound }
@@ -455,7 +463,7 @@ class AutoPublicationService(
                 .associateBy { it.sha512 }
         val own = userCreated.match(serverId, entries)
         if (own.isNotEmpty()) logger.info { "${own.size} scanned artifacts are user-created and skip external identification" }
-        val external = entries.map { it.sha512 }.filterNot { it in own }
+        val external = entries.filterNot { it.sha512 in own }
         countFiles("user_created", own.size)
         val found = identify(external)
         // What the server decided outlives the manifests: it wins over the latest manifest and survives a new file version.
@@ -491,7 +499,8 @@ class AutoPublicationService(
                 .mapNotNull { (found[it.sha512] as? Resolution.Identified)?.artifact }
                 .filter { trusted[it.projectId]?.takeIf { c -> c != Classification.UNKNOWN } == null }
         if (open.isEmpty()) return InferenceInputs()
-        val declared = environments.lookup(open.map { it.projectId }.toSet())
+        // CurseForge declares nothing about where a mod runs, and its ids mean nothing to Modrinth.
+        val declared = environments.lookup(open.filter { it.provider != ModProvider.CURSEFORGE }.map { it.projectId }.toSet())
         val undecided = open.filter { (declared[it.projectId] as? EnvironmentResolution.Declared)?.environment?.classification() == null }.map { it.sha512 }.toSet()
         val observed =
             if (undecided.isEmpty()) {
@@ -542,7 +551,8 @@ class AutoPublicationService(
             // A file that cannot be judged only for now keeps the retry going, whatever else still needs review.
             val unavailable = decision.reasons.filterValues { it == UNAVAILABLE }.keys
             val others = decision.files.filterNot { it in unavailable }
-            val detail = "Modrinth was unavailable for: ${unavailable.joinToString(", ")}. It is retried automatically." + if (others.isEmpty()) "" else " Needs review: ${others.joinToString(", ")}"
+            val review = if (others.isEmpty()) "" else " Needs review: ${others.joinToString(", ")}"
+            val detail = "A mod provider was unavailable for: ${unavailable.joinToString(", ")}. It is retried automatically.$review"
             return record(attempt, TEMPORARILY_UNAVAILABLE, detail, latest?.revision, unresolved = open)
         }
         return record(attempt, REVIEW_REQUIRED, "Needs review: $files", shadow = shadowNotes(attempt.policy, entries, found, decision), unresolved = open)
@@ -675,10 +685,10 @@ class AutoPublicationService(
     }
 
     /** Answers verified hashes from the knowledge base and asks the resolver only for the others. */
-    private fun identify(hashes: List<String>): Map<String, Resolution> {
+    private fun identify(files: List<ModEntry>): Map<String, Resolution> {
         val sample = Timer.start(meters)
-        val verified: Map<String, Resolution> = knowledge.verified(hashes).mapValues { Resolution.Identified(it.value) }
-        val unknown = hashes.filterNot { it in verified }
+        val verified: Map<String, Resolution> = knowledge.verified(files.map { it.sha512 }).mapValues { Resolution.Identified(it.value) }
+        val unknown = files.filterNot { it.sha512 in verified }
         val resolved = if (unknown.isEmpty()) emptyMap() else resolver.resolve(unknown)
         sample.stop(meters.timer("modsync.publication.resolution"))
         countFiles("verified", verified.size)
@@ -686,7 +696,7 @@ class AutoPublicationService(
             val result =
                 when (it) {
                     is Resolution.Identified -> "identified"
-                    Resolution.NotFound -> "not_found"
+                    Resolution.NotFound, is Resolution.Unverified -> "not_found"
                     Resolution.TemporarilyUnavailable -> "unavailable"
                 }
             countFiles(result, 1)

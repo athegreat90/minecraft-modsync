@@ -83,6 +83,14 @@ class PublicModKnowledgeIntegrationTest {
         assertEquals("Checked", db.queryForObject("SELECT provenance FROM public_mod_identity", String::class.java))
     }
 
+    /** A verified CurseForge file is an identity although it has no download URL. */
+    @Test fun recordsCurseForgeArtifacts() {
+        val hash = "e".repeat(128)
+        publish(server(), artifact("curseforge:7", hash, Classification.BOTH_REQUIRED, null))
+
+        assertEquals("curseforge:7", knowledge.verified(listOf(hash)).getValue(hash).projectId)
+    }
+
     /** Each server keeps one record per hash, and a project collects every recorded classification. */
     @Test fun classificationsAreCollectedAcrossServers() {
         val hash = "c".repeat(128)

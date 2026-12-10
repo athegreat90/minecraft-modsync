@@ -2,6 +2,7 @@ package de.alexandermora.modsync.server.catalog
 
 import de.alexandermora.modsync.modrinth.Modrinth
 import de.alexandermora.modsync.server.inventory.InventoryService
+import de.alexandermora.modsync.server.usercreated.UserCreatedLookup
 import kotlinx.serialization.json.JsonObject
 import org.springframework.stereotype.Service
 
@@ -10,17 +11,21 @@ import org.springframework.stereotype.Service
  *
  * @property modrinth Modrinth API client.
  * @property inventory Inventory service providing the accepted snapshot.
+ * @property userCreated The administrator's own mods, which are never looked up externally.
  */
 @Service
-class CatalogService(private val modrinth: Modrinth, private val inventory: InventoryService) {
+class CatalogService(private val modrinth: Modrinth, private val inventory: InventoryService, private val userCreated: UserCreatedLookup) {
     /**
      * Identifies the projects for the hashes of a server's accepted inventory.
      *
      * @param serverId Server UUID.
-     * @return Modrinth projects keyed by SHA-512 (unknown hashes are absent).
+     * @return Modrinth projects keyed by SHA-512 (unknown and user-created hashes are absent).
      */
-    fun identified(serverId: String): Map<String, JsonObject> =
-        modrinth.identify(inventory.entries(inventory.acceptedSnapshot(serverId)).map { it.sha512 })
+    fun identified(serverId: String): Map<String, JsonObject> {
+        val entries = inventory.entries(inventory.acceptedSnapshot(serverId))
+        val own = userCreated.match(serverId, entries)
+        return modrinth.identify(entries.map { it.sha512 }.filterNot { it in own })
+    }
 
     /**
      * Lists Modrinth versions of a project compatible with a Minecraft version and loader.
