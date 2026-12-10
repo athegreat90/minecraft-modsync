@@ -6,6 +6,14 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-10
+
+No server API or database schema change; nothing to migrate. `auto.json` gains an optional `lastReason` field that older clients ignore.
+
+### Fixed
+
+- **`modsync auto status` did not say why synchronization was pending or failed.** The reason was only printed by `auto run`, which a scheduled task discards. It is now saved and shown on a `reason:` line, and cleared by the next successful pass. A failure before the pass starts (for example, an expired login) is still not saved.
+
 ## [0.16.1] - 2026-12-10
 
 No runtime API, CLI, or database schema change; nothing to migrate.
