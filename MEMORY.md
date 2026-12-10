@@ -771,3 +771,10 @@ Decisions approved by the user:
 - CurseForge artifacts have no download URL: players fetch them from the official page. The CDN needs an API key that the terms forbid sharing.
 - Ships disabled (`CURSEFORGE_ENABLED=false`). The CurseForge API terms (3.1(e)) forbid saving or caching API data and (3.1) competing products; the user must get permission before enabling it.
 - Not verified yet: Minecraft game id 432, class id 6 and a real fingerprint need one live call with an API key. The user's Python updater script is not in this repository.
+
+Status on branch `feature/curseforge-integration`:
+
+- Implemented: agent hashes, shared `ProviderHttp`, `modsync-curseforge`, server identification and verification, suggestions, catalog, metrics, Angular badges and links, client message, docs.
+- The local Sonar gate passed before every commit.
+- Not run: any call to the real CurseForge API, and a real-browser check of the new badges in the Dark and AMOLED themes.
+- Before the feature PR: `main` needs `modsync-curseforge` accepted by `scripts/ci/verify_sonar_run.py`, because the pull request Sonar workflow runs that script from `main`.

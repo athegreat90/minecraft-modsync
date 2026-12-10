@@ -36,7 +36,7 @@ The migration only adds. To roll back, back up the database, deploy the previous
 
 ## Public mod knowledge base (V8)
 
-`public_mod_identity` keeps, per server and exact SHA-512, each Modrinth-verified artifact that server published: project id, version id, classification, provenance, publication time and the Modrinth metadata (JSON, without classification). Manual and user-created artifacts are never recorded. It is not backfilled from earlier manifests.
+`public_mod_identity` keeps, per server and exact SHA-512, each provider-verified artifact that server published: project id, version id, classification, provenance, publication time and the provider metadata (JSON, without classification). CurseForge ids are stored as `curseforge:<id>`; Modrinth ids contain no `:`, so they cannot collide, and CurseForge support needs no migration. Manual and user-created artifacts are never recorded. It is not backfilled from earlier manifests.
 
 The same migration adds the nullable `publication_history.shadow` column, which holds shadow mode notes apart from `detail`.
 
