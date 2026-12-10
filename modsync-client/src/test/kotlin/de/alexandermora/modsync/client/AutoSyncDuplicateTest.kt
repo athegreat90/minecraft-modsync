@@ -145,6 +145,20 @@ class AutoSyncDuplicateTest {
         assertTrue(outcome is AutoOutcome.Pending && "alpha" in outcome.reason, outcome.toString())
     }
 
+    /** The reason of a pending pass is stored for `auto status`, and a later successful pass clears it. */
+    @Test fun pendingReasonIsStoredUntilAPassSucceeds() {
+        val current = jar("alpha-2.0.jar", "alpha", "2.0.0")
+        val old = jar("alpha-1.0.jar", "alpha", "1.0.0")
+        val manifest = manifest(2, artifact(current, "alpha", "2.0.0"))
+        managed(manifest, current)
+        val (_, pending) = runner(Gateway(manifest), SyncPolicy.AUTO_ALL_MANAGED).runOnce()
+        assertTrue("alpha-1.0.jar" in pending.lastReason.orEmpty(), pending.toString())
+        Files.delete(old)
+        val (_, done) = runner(Gateway(manifest), SyncPolicy.AUTO_ALL_MANAGED, pending).runOnce()
+        assertEquals("SUCCESS", done.lastOutcome)
+        assertEquals(null, done.lastReason)
+    }
+
     /** A managed older version is replaced automatically only when the policy allows removals. */
     @Test fun managedOlderVersionIsRemovedOnlyWhenThePolicyAllows() {
         val old = jar("alpha-1.0.jar", "alpha", "1.0.0")

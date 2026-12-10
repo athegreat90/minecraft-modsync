@@ -30,6 +30,7 @@ import java.nio.file.Path
  * @property lastOutcome Short result name of the last pass.
  * @property profileId Personal profile UUID whose client-only mods are kept and installed, or null for none.
  * @property modsFingerprint Fingerprint of the mods folder after the last successful pass; a different folder forces a full pass.
+ * @property lastReason Why the last pass stayed pending or failed, or null.
  */
 @Serializable
 data class AutoSettings(
@@ -42,7 +43,8 @@ data class AutoSettings(
     val lastSequence: Long = 0,
     val lastOutcome: String = "NONE",
     val profileId: String? = null,
-    val modsFingerprint: String? = null
+    val modsFingerprint: String? = null,
+    val lastReason: String? = null
 )
 
 /** Persists [AutoSettings] per instance name in the client state directory. */
