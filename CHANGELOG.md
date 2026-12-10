@@ -16,6 +16,7 @@ CurseForge support, built in steps on this branch; each change is listed here wh
 
 ### Added
 
+- **CurseForge API client (new module `modsync-curseforge`).** Identifies files by fingerprint and accepts a match only when size and SHA-1 also agree; reads project pages, dependencies, compatible files (all pages), changelogs and search results. It never downloads files. Not yet used by the server.
 - **Agent hashes for CurseForge.** The agent now also sends each file's SHA-1 and CurseForge fingerprint (`ModEntry.sha1`, `ModEntry.curseForgeFingerprint`). The inventory digest is unchanged, so after upgrading the agent re-sends an unchanged inventory once. Older agents keep working.
 - **Provider-aware artifacts.** CurseForge ids are namespaced (`curseforge:<id>`), and `Artifact.pageUrl` can carry the official page of a file that has no download URL. Older clients ignore it.
 

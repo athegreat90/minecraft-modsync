@@ -15,6 +15,7 @@ MODULES = (
     "modsync-agent",
     "modsync-client",
     "modsync-client-tui",
+    "modsync-curseforge",
     "modsync-domain",
     "modsync-modrinth",
     "modsync-protocol",

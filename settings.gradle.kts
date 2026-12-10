@@ -3,4 +3,4 @@
 pluginManagement { includeBuild("build-logic"); repositories { System.getenv("MAVEN_MIRROR_URL")?.takeIf { it.isNotBlank() }?.let { maven(it) }; gradlePluginPortal(); mavenCentral() } }
 dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { System.getenv("MAVEN_MIRROR_URL")?.takeIf { it.isNotBlank() }?.let { maven(it) }; mavenCentral() } }
 rootProject.name = "minecraft-modsync"
-include("modsync-domain", "modsync-protocol", "modsync-modrinth", "modsync-scanner", "modsync-resolver", "modsync-agent", "modsync-client", "modsync-client-tui", "modsync-server", "modsync-test-fixtures")
+include("modsync-domain", "modsync-protocol", "modsync-modrinth", "modsync-curseforge", "modsync-scanner", "modsync-resolver", "modsync-agent", "modsync-client", "modsync-client-tui", "modsync-server", "modsync-test-fixtures")

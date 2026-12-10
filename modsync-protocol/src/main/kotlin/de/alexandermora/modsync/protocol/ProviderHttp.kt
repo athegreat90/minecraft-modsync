@@ -44,6 +44,15 @@ open class ProviderUnavailable(
 ) : RuntimeException(message, cause)
 
 /**
+ * Cause of a [ProviderUnavailable] when the provider was still rate limiting at the last attempt.
+ *
+ * @param message What happened.
+ */
+class ProviderRateLimited(
+    message: String
+) : IOException(message)
+
+/**
  * A provider answered with an error status that retrying cannot fix.
  *
  * @property status HTTP status code.
@@ -210,7 +219,8 @@ class ProviderHttp(
                     return wire.parseToJsonElement(reply.body)
                 }
                 reply.retryAfterSeconds?.let { delay = it * MILLIS_PER_SECOND }
-                failure = IOException("$provider HTTP ${reply.status}")
+                val reason = "$provider HTTP ${reply.status}"
+                failure = if (reply.status == TOO_MANY_REQUESTS) ProviderRateLimited(reason) else IOException(reason)
             } catch (error: IOException) {
                 failures.increment()
                 failure = error
