@@ -199,6 +199,8 @@ def validate_and_stage_artifacts(inputs_dir, lcov_dir, repo_dir, expected_head_s
     lcov_dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(lcov_source, lcov_dest)
 
+    # The scanner fails on a module without a directory, and a branch may not have every listed module yet.
+    modules = [module for module in MODULES if (repo_root / module).is_dir()]
     lines = [
         "sonar.projectKey=athegreat90_minecraft-modsync",
         f"sonar.projectBaseDir={repo_root.as_posix()}",
@@ -214,9 +216,9 @@ def validate_and_stage_artifacts(inputs_dir, lcov_dir, repo_dir, expected_head_s
         "sonar.exclusions=frontend/src/app/**/*.spec.ts",
         "sonar.javascript.lcov.reportPaths=frontend/coverage/frontend/lcov.info",
         "sonar.typescript.tsconfigPaths=frontend/tsconfig.json,frontend/tsconfig.app.json,frontend/tsconfig.spec.json",
-        f"sonar.modules={','.join(MODULES)}",
+        f"sonar.modules={','.join(modules)}",
     ]
-    for module in MODULES:
+    for module in modules:
         mod_root = repo_root / module
         lines.append(f"{module}.sonar.sources=src/main/kotlin")
         lines.append(f"{module}.sonar.java.binaries=build/classes/kotlin/main")

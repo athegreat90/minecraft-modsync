@@ -73,7 +73,8 @@ class VerifySonarRunTests(unittest.TestCase):
             lcov = root / "lcov"
             repo = root / "repo"
             out = root / "sonar-project.properties"
-            for mod in vsr.MODULES:
+            # A pull request that predates a module in the allow-list does not have its directory.
+            for mod in (m for m in vsr.MODULES if m != "modsync-curseforge"):
                 (repo / mod / "src" / "main" / "kotlin").mkdir(parents=True)
                 (repo / mod / "src" / "test" / "kotlin").mkdir(parents=True)
             (inputs / "modsync-server" / "build" / "classes" / "kotlin" / "main").mkdir(parents=True)
@@ -98,6 +99,7 @@ class VerifySonarRunTests(unittest.TestCase):
             self.assertIn("sonar.javascript.lcov.reportPaths=frontend/coverage/frontend/lcov.info", props)
             self.assertIn("modsync-server.sonar.coverage.jacoco.xmlReportPaths=build/reports/jacoco/test/jacocoTestReport.xml", props)
             self.assertIn("modsync-test-fixtures.sonar.coverage.exclusions=**/*", props)
+            self.assertNotIn("modsync-curseforge", props)
             self.assertTrue((repo / "frontend" / "coverage" / "frontend" / "lcov.info").is_file())
             self.assertTrue((repo / "modsync-server" / "build" / "classes" / "kotlin" / "main" / "App.class").is_file())
 
@@ -130,9 +132,11 @@ class VerifySonarRunTests(unittest.TestCase):
         server = "modsync-server/build/classes/kotlin/main"
         self.assertTrue(vsr._is_allowed_input(f"{server}/META-INF/de.alexandermora.modsync_modsync-server.kotlin_module"))
         self.assertFalse(vsr._is_allowed_input("build-logic/build/classes/kotlin/main/Modsync_conventionsPlugin.class"))
+        self.assertTrue(vsr._is_allowed_input("modsync-curseforge/build/classes/kotlin/main/CurseForge.class"))
         root = pathlib.Path(__file__).resolve().parents[2]
         included = re.search(r'^include\((.+)\)$', (root / "settings.gradle.kts").read_text(encoding="utf-8"), re.M).group(1)
-        self.assertEqual(set(re.findall(r'"([^"]+)"', included)), set(vsr.MODULES))
+        # Every module of the build must be listed; the list may be ahead of a branch that does not have one yet.
+        self.assertLessEqual(set(re.findall(r'"([^"]+)"', included)), set(vsr.MODULES))
         workflow = (root / ".github" / "workflows" / "ci.yaml").read_text(encoding="utf-8")
         self.assertNotIn("**/build/classes", workflow)
 
