@@ -2,11 +2,17 @@
 """Disposable TLS three-host, independent migration and MariaDB restore drill.
 Requires Docker daemon/build access, JDK keytool and openssl. Never targets a live stack.
 """
-import argparse, hashlib, json, os, pathlib, secrets, shutil, ssl, subprocess, sys, time, urllib.request, uuid, zipfile
+import argparse, hashlib, json, os, pathlib, re, secrets, shutil, ssl, subprocess, sys, time, urllib.request, uuid, zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 WORK=ROOT/'.local/integration'
 # The test images are thrown away, and Maven Central rate-limits shared CI addresses. Set MAVEN_MIRROR_URL empty to use Central only.
 MAVEN_MIRROR=os.environ.get('MAVEN_MIRROR_URL','https://maven-central.storage-download.googleapis.com/maven2/')
+
+
+def find_distribution_zip(src, component):
+    """The versioned release zip of [component]; `modsync-client-*` must never match `modsync-client-tui-*`."""
+    pattern = re.compile(rf'modsync-{component}-v?\d.*\.zip')
+    return next((p for p in sorted(src.rglob('*.zip')) if pattern.fullmatch(p.name)), None)
 
 
 def stage_prebuilt_contexts(prebuilt_dir):
@@ -34,7 +40,7 @@ def stage_prebuilt_contexts(prebuilt_dir):
         if install_dir is not None:
             shutil.copytree(install_dir, dist_dest)
         else:
-            zip_file = next(src.rglob(f'modsync-{component}-*.zip'), None)
+            zip_file = find_distribution_zip(src, component)
             if zip_file is None:
                 raise SystemExit(f'Missing modsync-{component} distribution in prebuilt directory: {src}')
             with zipfile.ZipFile(zip_file) as zf:
