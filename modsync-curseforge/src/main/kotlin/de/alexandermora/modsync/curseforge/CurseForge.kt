@@ -36,6 +36,9 @@ private const val MINECRAFT = 432
 /** CurseForge's class id of Minecraft mods. */
 private const val MODS_CLASS = 6
 
+/** CurseForge's search sort field for popularity. */
+private const val POPULARITY = 2
+
 private const val BATCH = 100
 private const val PAGE = 50
 private const val MAX_RESULTS = 10_000
@@ -211,7 +214,7 @@ class CurseForge(
      * @param minecraft Minecraft version a result must support.
      * @param loader Loader a result must support.
      * @param limit Most results to return, at most 50.
-     * @return Project objects in CurseForge's order of relevance.
+     * @return Matching project objects, most popular first.
      * @throws CurseForgeUnavailable when CurseForge could not answer.
      */
     fun search(
@@ -221,9 +224,10 @@ class CurseForge(
         limit: Int
     ): List<JsonObject> {
         require(query.length in 1..MAX_QUERY && limit in 1..PAGE)
+        // Without a sort field CurseForge puts unrelated projects above the one searched for.
         val path =
             "mods/search?gameId=$MINECRAFT&classId=$MODS_CLASS&gameVersion=${encode(minecraft)}&modLoaderType=${loaderType(loader)}" +
-                "&searchFilter=${encode(query)}&pageSize=$limit"
+                "&searchFilter=${encode(query)}&pageSize=$limit&sortField=$POPULARITY&sortOrder=desc"
         return ask { http.get(path) }.getValue("data").jsonArray.map { it.jsonObject }
     }
 

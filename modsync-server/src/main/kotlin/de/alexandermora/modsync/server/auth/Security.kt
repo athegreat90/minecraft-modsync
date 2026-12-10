@@ -34,7 +34,8 @@ import jakarta.servlet.ServletInputStream
 import jakarta.servlet.http.HttpServletRequestWrapper
 import java.util.concurrent.ConcurrentHashMap
 
-private val logger = KotlinLogging.logger {}
+// Not named `logger`: inside a servlet filter that name is the inherited field, which prints the lambda instead of calling it.
+private val requestLog = KotlinLogging.logger {}
 
 private const val PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=()"
 
@@ -118,7 +119,7 @@ class Guard(private val db: JdbcTemplate, private val maintenance: Boolean, priv
         org.slf4j.MDC.put("correlationId",correlation)
         try { process(req,res,chain) }
         finally {
-            logger.info { "http method=${req.method} status=${res.status} correlationId=$correlation" }
+            requestLog.info { "http method=${req.method} status=${res.status} correlationId=$correlation" }
             org.slf4j.MDC.remove("correlationId")
         }
     }
