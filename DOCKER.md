@@ -16,7 +16,7 @@ Troubleshoot DNS and HTTPS from each host independently, then identity/authentic
 
 ## Dependency mirror (integration test only)
 
-Both Dockerfiles accept an optional `MAVEN_MIRROR_URL` build argument, searched before Maven Central (see `settings.gradle.kts`). Only `scripts/integration/distributed.py` sets it, to `https://maven-central.storage-download.googleapis.com/maven2/`, a Google-hosted mirror that Google does not officially support. Set the environment variable `MAVEN_MIRROR_URL` to empty to run the test against Central only. Do not set it for images you publish or deploy.
+Both Dockerfiles accept an optional `MAVEN_MIRROR_URL` build argument, searched before Maven Central (see `settings.gradle.kts`). Only `scripts/integration/distributed.py` sets it, to `https://maven-central.storage-download.googleapis.com/maven2/`, a Google-hosted mirror that Google does not officially support. Set the environment variable `MAVEN_MIRROR_URL` to empty to run the test against Central only. Do not set it for images you publish or deploy. `release.yaml` also sets it, but only from the second Gradle attempt after a transient Central failure; the jars it builds are checked against `gradle/verification-metadata.xml`, and the published images are built from those jars, not from the mirror.
 
 ## Administration interface
 

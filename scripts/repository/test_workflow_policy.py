@@ -1,5 +1,6 @@
 """Release isolation: the SonarQube pull request scan must never be able to start a release, and main never runs SonarQube."""
 import pathlib
+import re
 import unittest
 
 WORKFLOWS = pathlib.Path(__file__).resolve().parents[2] / ".github" / "workflows"
@@ -23,6 +24,19 @@ class WorkflowPolicyTests(unittest.TestCase):
         release = text("release.yaml")
         self.assertRegex(release, r"(?m)^on:\n  workflow_dispatch:")
         self.assertNotRegex(release, r"(?m)^  (push|pull_request|schedule|workflow_run):")
+
+    def test_release_builds_use_the_maven_mirror_only_after_a_failed_attempt(self):
+        release = text("release.yaml")
+        mirror = re.search(r"(?m)^  FALLBACK_MAVEN_MIRROR: (\S+)$", release).group(1)
+        distributed = (WORKFLOWS.parents[1] / "scripts" / "integration" / "distributed.py").read_text(encoding="utf-8")
+        self.assertIn(mirror, distributed)
+        # MAVEN_MIRROR_URL is the variable the Gradle settings read, so it must never be set for the first attempt.
+        self.assertNotRegex(release, r"(?m)^\s*(env:.*)?MAVEN_MIRROR_URL\s*:")
+        loops = release.count('for attempt in 1 2 3; do')
+        self.assertEqual(loops, 2)
+        guarded = re.findall(r'if \[ "\$attempt" -gt 1 \]; then\s+export MAVEN_MIRROR_URL="\$FALLBACK_MAVEN_MIRROR"', release)
+        self.assertEqual(len(guarded), loops)
+        self.assertEqual(release.count("Received status code (429|50[0-9]) from server"), loops)
 
     def test_no_workflow_builds_untrusted_code_with_privileges(self):
         for path in WORKFLOWS.glob("*.y*ml"):
