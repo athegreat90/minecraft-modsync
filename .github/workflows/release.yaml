@@ -61,7 +61,18 @@ jobs:
         with:
           gradle-version: '${{ needs.version.outputs.gradle }}'
           cache-cleanup: on-success
-      - run: gradle --no-daemon "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m" -PreleaseVersion=${{ needs.version.outputs.version }} -Pspotless.ratchetFrom=HEAD check dokkaGenerate :modsync-server:bootJar :modsync-agent:distZip :modsync-client:distZip :modsync-client-tui:distZip
+      - name: Build, test and package
+        shell: bash
+        env: {RELEASE_VERSION: '${{ needs.version.outputs.version }}'}
+        run: |
+          # Only a rate limit or a network error is retried (Maven Central answers 429 to shared runner addresses); a compile, test or
+          # verification failure stops at once.
+          for attempt in 1 2 3; do
+            if gradle --no-daemon "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m" "-PreleaseVersion=$RELEASE_VERSION" -Pspotless.ratchetFrom=HEAD check dokkaGenerate :modsync-server:bootJar :modsync-agent:distZip :modsync-client:distZip :modsync-client-tui:distZip 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then exit 0; fi
+            grep -q -E 'Received status code (429|50[0-9]) from server|Read timed out|Connect timed out|Connection reset' "$RUNNER_TEMP/gradle.log" || exit 1
+            echo "::warning::Transient repository error on attempt $attempt, retrying in 60 s"; sleep 60
+          done
+          exit 1
       - name: Run Python policy and contract checks
         run: |
           python3 scripts/check-architecture.py
@@ -119,8 +130,18 @@ jobs:
         with:
           gradle-version: '${{ needs.version.outputs.gradle }}'
           cache-cleanup: on-success
-      - shell: bash
-        run: gradle --no-daemon "-PreleaseVersion=${{ needs.version.outputs.version }}" :modsync-client:nativeCompile :modsync-agent:nativeCompile
+      - name: Compile native executables
+        shell: bash
+        env: {RELEASE_VERSION: '${{ needs.version.outputs.version }}'}
+        run: |
+          # Only a rate limit or a network error is retried (Maven Central answers 429 to shared runner addresses); a compile, test or
+          # verification failure stops at once.
+          for attempt in 1 2 3; do
+            if gradle --no-daemon "-PreleaseVersion=$RELEASE_VERSION" :modsync-client:nativeCompile :modsync-agent:nativeCompile 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then exit 0; fi
+            grep -q -E 'Received status code (429|50[0-9]) from server|Read timed out|Connect timed out|Connection reset' "$RUNNER_TEMP/gradle.log" || exit 1
+            echo "::warning::Transient repository error on attempt $attempt, retrying in 60 s"; sleep 60
+          done
+          exit 1
       - shell: bash
         run: |
           mkdir -p artifacts

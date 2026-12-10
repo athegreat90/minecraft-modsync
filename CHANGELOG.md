@@ -6,6 +6,11 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+### Fixed
+
+- **Release integration check (`scripts/integration/distributed.py`)** picked the client distribution with `modsync-client-*.zip`, which also matches `modsync-client-tui-*.zip`; depending on the directory order of the runner the client image could ship the TUI and fail with `/opt/modsync/bin/modsync-client: not found` (release `ef1bd5ca`, passed on retry). The selection is now exact and covered by `scripts/integration/test_distributed.py`, which `validate` runs.
+- **Release builds (`release.yaml`)** retry the Gradle `check` and native steps up to three times, 60 s apart, but only when the log shows a repository rate limit, a 5xx or a network timeout (Maven Central answered `429` to three release runs on 2026-12-09). Compile, test and verification failures still stop at once.
+
 ## [0.15.2] - 2026-12-09
 
 No runtime API, CLI, or database schema change; nothing to migrate.
