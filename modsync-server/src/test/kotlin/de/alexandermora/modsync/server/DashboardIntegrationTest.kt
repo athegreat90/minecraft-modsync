@@ -166,7 +166,7 @@ class DashboardIntegrationTest {
         assertTrue(page().contains("\"reviewState\":\"AWAITING_EVALUATION\""), "newer snapshot not evaluated")
     }
 
-    /** The server page says which files Modrinth verified and which approvals automatic publication recorded. */
+    /** The server page says which provider verified a file and which approvals automatic publication recorded. */
     private fun assertResolutionMarks(
         browser: TestBrowser,
         server: String
@@ -176,11 +176,11 @@ class DashboardIntegrationTest {
         fun page() = browser.json("GET", "/ui/api/servers/$server").body()
         db.update("DELETE FROM public_mod_identity")
         db.update("INSERT INTO classification_overrides (server_id, sha512, classification, reason) VALUES (?,?,?,?)", server, hash, "SERVER_ONLY", "Checked by hand")
-        listOf("\"modrinthVerified\":false", "\"autoResolved\":false").forEach { assertTrue(page().contains(it), it) }
+        listOf("\"provider\":null", "\"autoResolved\":false", "\"curseForgeStatus\":\"DISABLED\"").forEach { assertTrue(page().contains(it), it) }
 
-        db.update("INSERT INTO public_mod_identity (sha512, server_id, project_id, version_id, classification, provenance, artifact, verified_at) VALUES (?,?,?,?,?,?,?,?)", hash, server, "proj", "ver", "SERVER_ONLY", "test", "{}", java.sql.Timestamp.from(java.time.Instant.now()))
+        db.update("INSERT INTO public_mod_identity (sha512, server_id, project_id, version_id, classification, provenance, artifact, verified_at) VALUES (?,?,?,?,?,?,?,?)", hash, server, "proj", "ver", "SERVER_ONLY", "test", """{"projectId":"proj","versionId":"ver","fileName":"c.jar","sha512":"$hash","size":1,"url":"https://cdn.modrinth.com/data/proj/c.jar","minecraftVersions":[],"loaders":[],"classification":"UNKNOWN"}""", java.sql.Timestamp.from(java.time.Instant.now()))
         db.update("UPDATE classification_overrides SET reason=? WHERE server_id=?", "Automatically inherited from trusted project proj", server)
-        listOf("\"modrinthVerified\":true", "\"autoResolved\":true").forEach { assertTrue(page().contains(it), it) }
+        listOf("\"provider\":\"MODRINTH\"", "\"projectUrl\":\"https://modrinth.com/mod/proj\"", "\"autoResolved\":true").forEach { assertTrue(page().contains(it), it) }
         db.update("DELETE FROM classification_overrides WHERE server_id=?", server)
         db.update("DELETE FROM public_mod_identity WHERE server_id=?", server)
     }

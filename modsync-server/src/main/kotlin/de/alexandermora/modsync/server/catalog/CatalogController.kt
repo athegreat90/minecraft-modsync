@@ -8,9 +8,9 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 
 /**
- * REST endpoints exposing Modrinth catalog data.
+ * REST endpoints exposing catalog data of the mod providers.
  *
- * @property catalog Service that queries Modrinth.
+ * @property catalog Service that queries them.
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -33,10 +33,10 @@ class CatalogController(private val catalog: CatalogService) {
      *
      * Requires the CLIENT or ADMIN role.
      *
-     * @param project Modrinth project id or slug (path).
+     * @param project Modrinth project id or slug, or `curseforge:<id>` (path).
      * @param minecraft Minecraft version (query).
      * @param loader Mod loader name (query).
-     * @return Modrinth version objects.
+     * @return The provider's version objects.
      */
     @GetMapping("/mods/{project}/updates")
     fun updates(

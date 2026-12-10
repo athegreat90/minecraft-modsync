@@ -1,10 +1,15 @@
 package de.alexandermora.modsync.server.suggestion
 
+import de.alexandermora.modsync.curseforge.CurseForgeUnavailable
+import de.alexandermora.modsync.domain.CURSEFORGE_ID_PREFIX
 import de.alexandermora.modsync.domain.ModEntry
+import de.alexandermora.modsync.domain.ModProvider
 import de.alexandermora.modsync.modrinth.Modrinth
 import de.alexandermora.modsync.modrinth.ModrinthUnavailable
 import de.alexandermora.modsync.server.common.AuditService
+import de.alexandermora.modsync.server.config.CurseForgeProvider
 import de.alexandermora.modsync.server.inventory.InventoryService
+import de.alexandermora.modsync.server.inventory.MinecraftServer
 import de.alexandermora.modsync.server.knowledge.PublicModKnowledge
 import de.alexandermora.modsync.server.ui.api.UiProblem
 import de.alexandermora.modsync.server.usercreated.UserCreatedService
@@ -20,39 +25,50 @@ private const val CANDIDATES = 5
 private const val QUERIES = 3
 private const val TEXT_LIMIT = 300
 private val SLUG = Regex("[A-Za-z0-9_-]{1,64}")
+private const val CURSEFORGE_SITE = "https://www.curseforge.com/"
 private val VERSION_SUFFIX = Regex("[-_+ ](v?\\d|mc\\d).*", RegexOption.IGNORE_CASE)
 
 /**
- * A Modrinth project that may be an unidentified file. It is a hint for a person, never an identification.
+ * A project that may be an unidentified file. It is a hint for a person, never an identification.
  *
- * @property slug Project slug.
+ * @property slug Project slug; a CurseForge one starts with `curseforge:`.
  * @property title Project title.
  * @property description Project summary, shortened.
- * @property url Project page on Modrinth.
+ * @property url Project page on the provider's official site.
  * @property matchesModId Whether the slug equals a mod id the file declares.
  * @property exactFile Whether Modrinth identified this exact file as a file of the project.
+ * @property provider `MODRINTH` or `CURSEFORGE`.
  */
 @Serializable
-data class Candidate(val slug: String, val title: String, val description: String, val url: String, val matchesModId: Boolean, val exactFile: Boolean = false)
+data class Candidate(
+    val slug: String,
+    val title: String,
+    val description: String,
+    val url: String,
+    val matchesModId: Boolean,
+    val exactFile: Boolean = false,
+    val provider: String = ModProvider.MODRINTH.name
+)
 
 /**
  * Hints for one file.
  *
- * @property candidates At most five projects, those matching a mod id first.
+ * @property candidates At most five projects per provider, those matching a mod id first.
  * @property advisorEnabled Whether Claude can be asked to compare them.
  */
 @Serializable
 data class Suggestions(val candidates: List<Candidate>, val advisorEnabled: Boolean)
 
 /**
- * Looks for likely Modrinth projects of files nothing identified. Nothing here approves, publishes or records a file.
+ * Looks for likely projects of files nothing identified. Nothing here approves, publishes or records a file.
  *
  * @property inventory Accepted inventories.
  * @property registry User-created registrations, which are excluded from external lookups.
- * @property knowledge Files Modrinth already verified.
+ * @property knowledge Files a provider already verified.
  * @property modrinth Modrinth client.
  * @property advisor Optional Claude advisor.
  * @property audit Audit trail.
+ * @property curseForge The optional CurseForge integration.
  */
 @Service
 class SuggestionService(
@@ -61,16 +77,17 @@ class SuggestionService(
     private val knowledge: PublicModKnowledge,
     private val modrinth: Modrinth,
     private val advisor: ClaudeAdvisor,
-    private val audit: AuditService
+    private val audit: AuditService,
+    private val curseForge: CurseForgeProvider
 ) {
     /**
-     * Searches Modrinth for one file.
+     * Searches Modrinth, and CurseForge when enabled, for one file.
      *
      * @param server Server UUID.
      * @param sha512 Hash of a file in its accepted inventory.
      * @return The candidates.
-     * @throws UiProblem 404 for an unknown file, 409 for a verified or user-created one, 503 when a Modrinth search failed
-     * and the others found nothing.
+     * @throws UiProblem 404 for an unknown file, 409 for a verified or user-created one, 503 when a search failed and
+     * the others found nothing.
      */
     fun suggestions(server: String, sha512: String): Suggestions = Suggestions(find(server, sha512).second, advisor.enabled)
 
@@ -86,7 +103,7 @@ class SuggestionService(
     fun advise(actor: String, server: String, sha512: String): Advice {
         if (!advisor.enabled) throw UiProblem(HttpStatus.CONFLICT, "ADVISOR_DISABLED", "The Claude advisor is not configured")
         val (entry, candidates) = find(server, sha512)
-        if (candidates.isEmpty()) return Advice(null, "Modrinth returned no candidate to compare")
+        if (candidates.isEmpty()) return Advice(null, "No candidate to compare was found")
         candidates.singleOrNull { it.exactFile }?.let { return Advice(it.slug, "Modrinth knows this exact file") }
         return advisor.advise(entry, candidates) { audit.record(actor, "suggestion-advised", "sha512:$sha512") }
     }
@@ -99,7 +116,7 @@ class SuggestionService(
                 .orEmpty()
                 .firstOrNull { it.sha512 == sha512 }
                 ?: throw UiProblem(HttpStatus.NOT_FOUND, "NOT_FOUND", "The file is not in the accepted inventory")
-        if (sha512 in knowledge.verifiedHashes(listOf(sha512))) refuse("Modrinth already verified this exact file")
+        if (sha512 in knowledge.verifiedHashes(listOf(sha512))) refuse("A mod provider already verified this exact file")
         if (registry.describe(host, listOf(entry)).isNotEmpty()) refuse("User-created files are excluded from external lookups")
         exactFile(sha512)?.let { return entry to listOf(it) }
         val ids = declaredModIds(entry)
@@ -133,12 +150,52 @@ class SuggestionService(
             searches = listOf(search(name))
             candidates = hints(searches)
         }
+        val elsewhere = curseForgeHints(host, (ids.take(1) + name).filter { it.isNotBlank() }.distinct(), wanted)
+        val all = (candidates.take(CANDIDATES) + elsewhere.orEmpty()).sortedByDescending { it.matchesModId }
         // An empty list must not read as "no such project" when a search never answered.
-        if (candidates.isEmpty() && null in searches) {
-            throw UiProblem(HttpStatus.SERVICE_UNAVAILABLE, "MODRINTH_UNAVAILABLE", "Modrinth is temporarily unavailable; try again later")
-        }
-        return entry to candidates.take(CANDIDATES)
+        if (all.isEmpty() && null in searches) unavailable("MODRINTH_UNAVAILABLE", "Modrinth")
+        if (all.isEmpty() && elsewhere == null) unavailable("CURSEFORGE_UNAVAILABLE", "CurseForge")
+        return entry to all
     }
+
+    /** CurseForge projects matching the queries; none while CurseForge is off, null when it could not answer. */
+    private fun curseForgeHints(
+        host: MinecraftServer,
+        queries: List<String>,
+        wanted: Set<String>
+    ): List<Candidate>? {
+        val client = curseForge.client ?: return emptyList()
+        return try {
+            queries
+                .flatMap { client.search(it.take(128), host.minecraftVersion, host.loader.lowercase(), CANDIDATES) }
+                .mapNotNull { curseForgeCandidate(it, wanted) }
+                .distinctBy { it.slug }
+                .take(CANDIDATES)
+        } catch (_: CurseForgeUnavailable) {
+            null
+        }
+    }
+
+    /** A CurseForge search result as a candidate; one without a usable slug or official page is dropped. */
+    private fun curseForgeCandidate(
+        hit: JsonObject,
+        wanted: Set<String>
+    ): Candidate? {
+        fun JsonObject.text(key: String) = this[key]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val slug = hit.text("slug").takeIf(SLUG::matches) ?: return null
+        val page = (hit["links"] as? JsonObject)?.text("websiteUrl")?.takeIf { it.startsWith(CURSEFORGE_SITE) } ?: return null
+        return Candidate(
+            CURSEFORGE_ID_PREFIX + slug,
+            hit.text("name").take(TEXT_LIMIT),
+            hit.text("summary").take(TEXT_LIMIT),
+            page,
+            comparable(slug) in wanted,
+            provider = ModProvider.CURSEFORGE.name
+        )
+    }
+
+    private fun unavailable(code: String, provider: String): Nothing =
+        throw UiProblem(HttpStatus.SERVICE_UNAVAILABLE, code, "$provider is temporarily unavailable; try again later")
 
     /** The project Modrinth says this exact file belongs to, or null when it does not know the file, cannot answer or refuses the project. */
     private fun exactFile(sha512: String): Candidate? =
