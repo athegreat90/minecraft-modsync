@@ -6,6 +6,10 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-10
+
+CurseForge support, built in steps on this branch; each change is listed here when it lands.
+
 ### Fixed
 
 - **Release integration check (`scripts/integration/distributed.py`)** picked the client distribution with `modsync-client-*.zip`, which also matches `modsync-client-tui-*.zip`; depending on the directory order of the runner the client image could ship the TUI and fail with `/opt/modsync/bin/modsync-client: not found` (release `ef1bd5ca`, passed on retry). The selection is now exact and covered by `scripts/integration/test_distributed.py`, which `validate` runs.
