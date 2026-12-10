@@ -1,11 +1,11 @@
 <div class="mb-3">
-  <button class="btn btn-outline-secondary" type="button" msLoading msLoadingLabel="Searching…" [msPending]="state()?.busy === true && state()?.kind === 'search'" [disabled]="state()?.busy === true" (click)="search()">Find on Modrinth</button>
+  <button class="btn btn-outline-secondary" type="button" msLoading msLoadingLabel="Searching…" [msPending]="state()?.busy === true && state()?.kind === 'search'" [disabled]="state()?.busy === true" (click)="search()">Find project</button>
   @if (state(); as s) {
     @if (s.busy) { <p class="text-body-secondary mt-2 mb-0" role="status">Looking…</p> }
     @if (s.error) { <p class="alert alert-danger mt-2 mb-0" role="alert">{{ s.error }}</p> }
     @if (s.found; as found) {
       @if (found.candidates.length === 0) {
-        <p class="mt-2 mb-0" role="status">Modrinth returned no likely project.</p>
+        <p class="mt-2 mb-0" role="status">No likely project was found.</p>
       } @else {
         @if (found.candidates[0].exactFile) {
           <p class="text-body-secondary mt-2">Modrinth knows this exact file. Classify and approve it; the next publication can publish it.</p>
@@ -17,6 +17,7 @@
             <li class="mb-2 text-break">
               <a [href]="c.url" target="_blank" rel="noopener noreferrer">{{ c.title || c.slug }}</a>
               <code class="ms-1">{{ c.slug }}</code>
+              <span class="badge border text-body ms-1">{{ c.provider === 'CURSEFORGE' ? 'CurseForge' : 'Modrinth' }}</span>
               @if (c.exactFile) { <span class="badge text-bg-success ms-1">Exact file on Modrinth</span> }
               @if (c.matchesModId) { <span class="badge border text-body ms-1">Matches mod id</span> }
               @if (s.advice?.slug === c.slug) { <span class="badge text-bg-success ms-1">Claude's pick</span> }
@@ -32,7 +33,7 @@
               @if (advice.slug === null) {
                 Claude picked none.
               } @else if (!lists(found, advice.slug)) {
-                Claude's pick: <a [href]="'https://modrinth.com/mod/' + advice.slug" target="_blank" rel="noopener noreferrer">{{ advice.slug }}</a> (not in the list above).
+                Claude's pick: <a [href]="page(advice.slug)" target="_blank" rel="noopener noreferrer">{{ advice.slug }}</a> (not in the list above).
               }
               {{ advice.reason }}
             </p>

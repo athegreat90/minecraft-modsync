@@ -38,7 +38,7 @@
             </button>
           </p>
           @if (p.history[0]?.outcome === 'TEMPORARILY_UNAVAILABLE' && p.history[0].revision === p.manifestRevision) {
-            <p><span class="badge text-bg-warning">Temporary failure</span> Modrinth was unavailable at the last attempt.</p>
+            <p><span class="badge text-bg-warning">Temporary failure</span> A mod provider was unavailable at the last attempt.</p>
           }
           @if (p.history.length > 0) {
             <table class="table ms-table-stack align-middle mb-0">
@@ -97,6 +97,13 @@
         @if (p.pending > 0) { {{ p.pending }} waiting for automatic classification. }
         @if (userCreatedCount() > 0) { {{ userCreatedCount() }} user-created. }
       </p>
+      @if (p.curseForgeStatus === 'DISABLED') {
+        <p id="curseforge-status" class="text-body-secondary">CurseForge is disabled, so only Modrinth identifies files.</p>
+      } @else if (p.curseForgeStatus === 'UNAUTHORIZED') {
+        <p id="curseforge-status" class="alert alert-warning" role="alert">CurseForge rejected the API key. Modrinth keeps working.</p>
+      } @else if (p.curseForgeStatus === 'RATE_LIMITED' || p.curseForgeStatus === 'UNAVAILABLE') {
+        <p id="curseforge-status" class="alert alert-warning" role="status">CurseForge is unavailable right now. Modrinth keeps working.</p>
+      }
       @if (marking(); as files) {
         <ms-mark-panel [serverId]="id()" [loader]="p.info.loader" [files]="files" (saved)="marked($event)" (cancelled)="marking.set(null)" />
       } @else if (chosenEntries().length > 0) {
@@ -108,9 +115,9 @@
       @if (selected(); as entry) {
         <form id="classify-form" class="mb-4" [formGroup]="classifyForm" (ngSubmit)="saveClassification()">
           <h3 class="h5 text-break">Classify {{ entry.fileName }}</h3>
-          @if (!entry.modrinthVerified && !entry.userCreated) {
+          @if (!entry.provider && !entry.userCreated) {
             <p class="text-body-secondary">
-              Classifying alone does not publish a file Modrinth does not know. If it stays in review after re-evaluating,
+              Classifying alone does not publish a file no provider knows. If it stays in review after re-evaluating,
               @if (canMark(entry)) { use <strong>Mark as mine</strong> if you wrote it, or publish a manifest by hand. }
               @else { publish a manifest by hand. }
             </p>
@@ -172,6 +179,9 @@
                       }
                       {{ e.fileName }}
                     </span>
+                    @if (e.projectUrl) {
+                      <a class="d-block small" [href]="e.projectUrl" target="_blank" rel="noopener noreferrer" [attr.aria-label]="'Project page of ' + e.fileName">Project page</a>
+                    }
                   </td>
                   <td data-label="Hash"><code>{{ e.shortHash }}</code></td>
                   <td data-label="Classification">
@@ -179,12 +189,19 @@
                     @if (e.classification) { <span class="badge text-bg-success">{{ e.classification | msLabel }}</span> }
                     @else {
                       @switch (e.reviewState) {
-                        @case ('PENDING_PROVIDER') { <span class="badge border text-body">Waiting for Modrinth</span> }
+                        @case ('PENDING_PROVIDER') { <span class="badge border text-body">Provider unavailable</span> }
                         @case ('AWAITING_EVALUATION') { <span class="badge border text-body">Waiting for automatic classification</span> }
                         @default { <span class="badge text-bg-warning">Unreviewed</span> }
                       }
                     }
-                    @if (e.modrinthVerified) { <span class="badge border text-body">Modrinth verified</span> }
+                    @switch (e.provider) {
+                      @case ('MODRINTH') { <span class="badge border text-body">Modrinth verified</span> }
+                      @case ('CURSEFORGE') {
+                        <span class="badge border text-body">CurseForge verified</span>
+                        <span class="badge text-bg-warning">Manual download required</span>
+                      }
+                      @default { @if (!e.userCreated) { <span class="badge border text-body">Unknown provider</span> } }
+                    }
                     @if (e.autoResolved) { <span class="badge border text-body">Auto-resolved</span> }
                     @if (e.userCreated; as mine) {
                       @switch (mine.status) {
@@ -246,7 +263,11 @@
               @for (m of p.manifest; track m.fileName) {
                 <tr>
                   <td data-label="File" class="text-break">{{ m.fileName }}</td>
-                  <td data-label="Project" class="text-break">{{ m.projectId }}</td>
+                  <td data-label="Project" class="text-break">
+                    @if (m.projectUrl) { <a [href]="m.projectUrl" target="_blank" rel="noopener noreferrer">{{ m.projectId }}</a> }
+                    @else { {{ m.projectId }} }
+                    @if (m.manualDownload) { <span class="badge text-bg-warning ms-1">Manual download required</span> }
+                  </td>
                   <td data-label="Version" class="text-break">{{ m.versionId }}</td>
                   <td data-label="Classification"><span class="badge border text-body">{{ m.classification | msLabel }}</span></td>
                 </tr>

@@ -16,7 +16,7 @@ interface Lookup {
   readonly advice: Advice | null;
 }
 
-/** Likely Modrinth projects of one unidentified file, and Claude's pick among them on request. Hints only. */
+/** Likely projects of one unidentified file, and Claude's pick among them on request. Hints only. */
 @Component({
   selector: 'ms-suggestions',
   imports: [LoadingButton],
@@ -44,6 +44,12 @@ export class SuggestionsPanel {
   /** Asking searches again, so the pick can be a project the shown list lacks. */
   protected lists(found: Suggestions, slug: string): boolean {
     return found.candidates.some((c) => c.slug === slug);
+  }
+
+  /** Official page of a pick the shown list lacks. */
+  protected page(slug: string): string {
+    const [first, rest] = slug.split(':', 2);
+    return first === 'curseforge' ? `https://www.curseforge.com/minecraft/mc-mods/${encodeURIComponent(rest)}` : `https://modrinth.com/mod/${slug}`;
   }
 
   protected ask(): void {
