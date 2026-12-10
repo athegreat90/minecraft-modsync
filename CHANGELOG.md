@@ -10,6 +10,10 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 CurseForge support, built in steps on this branch; each change is listed here when it lands. No database migration and no protocol change: every new field is optional.
 
+### Changed
+
+- The retry, rate-limit and cache handling of the Modrinth client moved to a shared `ProviderHttp` (`modsync-protocol`) so every mod provider behaves the same. No behaviour change.
+
 ### Added
 
 - **Agent hashes for CurseForge.** The agent now also sends each file's SHA-1 and CurseForge fingerprint (`ModEntry.sha1`, `ModEntry.curseForgeFingerprint`). The inventory digest is unchanged, so after upgrading the agent re-sends an unchanged inventory once. Older agents keep working.
