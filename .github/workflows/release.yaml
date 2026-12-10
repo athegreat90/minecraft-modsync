@@ -9,6 +9,10 @@ on:
         type: string
 permissions:
   contents: read
+env:
+  # Used only from the second Gradle attempt on (see the retry loops); Central stays the first choice. Dependency verification
+  # (gradle/verification-metadata.xml) still checks every artifact. Same mirror as scripts/integration/distributed.py.
+  FALLBACK_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2/
 concurrency:
   group: release-${{ inputs.sha }}
   cancel-in-progress: false
@@ -66,11 +70,18 @@ jobs:
         env: {RELEASE_VERSION: '${{ needs.version.outputs.version }}'}
         run: |
           # Only a rate limit or a network error is retried (Maven Central answers 429 to shared runner addresses); a compile, test or
-          # verification failure stops at once.
+          # verification failure stops at once. Attempts 2 and 3 resolve through the fallback mirror, because a retry from the same
+          # throttled address does not help.
           for attempt in 1 2 3; do
+            if [ "$attempt" -gt 1 ]; then
+              export MAVEN_MIRROR_URL="$FALLBACK_MAVEN_MIRROR"
+              echo "::warning::Attempt $attempt resolves dependencies through the fallback Maven mirror"
+            fi
             if gradle --no-daemon "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m" "-PreleaseVersion=$RELEASE_VERSION" -Pspotless.ratchetFrom=HEAD check dokkaGenerate :modsync-server:bootJar :modsync-agent:distZip :modsync-client:distZip :modsync-client-tui:distZip 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then exit 0; fi
             grep -q -E 'Received status code (429|50[0-9]) from server|Read timed out|Connect timed out|Connection reset' "$RUNNER_TEMP/gradle.log" || exit 1
-            echo "::warning::Transient repository error on attempt $attempt, retrying in 60 s"; sleep 60
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::Transient repository error on attempt $attempt, retrying in 60 s"; sleep 60
+            fi
           done
           exit 1
       - name: Run Python policy and contract checks
@@ -135,11 +146,18 @@ jobs:
         env: {RELEASE_VERSION: '${{ needs.version.outputs.version }}'}
         run: |
           # Only a rate limit or a network error is retried (Maven Central answers 429 to shared runner addresses); a compile, test or
-          # verification failure stops at once.
+          # verification failure stops at once. Attempts 2 and 3 resolve through the fallback mirror, because a retry from the same
+          # throttled address does not help.
           for attempt in 1 2 3; do
+            if [ "$attempt" -gt 1 ]; then
+              export MAVEN_MIRROR_URL="$FALLBACK_MAVEN_MIRROR"
+              echo "::warning::Attempt $attempt resolves dependencies through the fallback Maven mirror"
+            fi
             if gradle --no-daemon "-PreleaseVersion=$RELEASE_VERSION" :modsync-client:nativeCompile :modsync-agent:nativeCompile 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then exit 0; fi
             grep -q -E 'Received status code (429|50[0-9]) from server|Read timed out|Connect timed out|Connection reset' "$RUNNER_TEMP/gradle.log" || exit 1
-            echo "::warning::Transient repository error on attempt $attempt, retrying in 60 s"; sleep 60
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::Transient repository error on attempt $attempt, retrying in 60 s"; sleep 60
+            fi
           done
           exit 1
       - shell: bash
