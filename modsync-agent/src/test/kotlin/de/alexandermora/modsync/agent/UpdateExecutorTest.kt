@@ -308,6 +308,23 @@ class UpdateExecutorTest {
     }
 
     @Test
+    fun `backups of a job that needs a person survive later updates`() {
+        val broken = claim()
+        onReport = { if (it.state == APPLYING) Files.writeString(mods.resolve("alpha-2.jar"), "somebody else") }
+        run(broken)
+        assertEquals(MANUAL_INTERVENTION_REQUIRED, reports.last().state)
+        // The administrator repairs the folder by hand and updates again.
+        onReport = {}
+        Files.delete(mods.resolve("alpha-2.jar"))
+        Fixtures.jar(mods.resolve("alpha-1.jar"), "alpha")
+
+        run(claim())
+
+        assertEquals(COMPLETED, reports.last().state)
+        assertTrue(Files.exists(journals.resolve(broken.jobId).resolve("backup").resolve("alpha-1.jar")))
+    }
+
+    @Test
     fun `a lost progress report does not fail the job`() {
         var lost = false
         onReport = {

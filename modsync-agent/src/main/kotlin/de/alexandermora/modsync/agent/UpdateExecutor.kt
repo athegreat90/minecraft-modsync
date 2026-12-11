@@ -229,6 +229,8 @@ class UpdateExecutor(
         }
         told.getOrThrow()
         report(claim, ROLLED_BACK, reason)
+        // The originals are back and the server knows it, so the copies are no longer needed.
+        delete(folder(claim.jobId))
         rescan(journal.serverId)
     }
 
@@ -276,17 +278,12 @@ class UpdateExecutor(
     }
 
     /**
-     * Keeps the backups of the newest applied updates of a server and deletes older ones, along with what failed
-     * attempts left behind. Only called once a job is complete, so no other job of the server is unfinished.
+     * Keeps the backups of the newest applied updates of a server and deletes older ones. A job that ended needing a
+     * person is never applied, so its backups, possibly the only copy of the originals, are left alone.
      */
     private fun prune(serverId: String) {
-        val folders = Files.list(journals).use { it.toList() }
-        val (applied, abandoned) =
-            folders
-                .mapNotNull { folder -> journal(folder)?.takeIf { it.serverId == serverId }?.let { folder to it.applied } }
-                .partition { it.second }
-        val old = applied.map { it.first }.sortedByDescending { Files.getLastModifiedTime(it.resolve("journal.json")) }.drop(KEPT_BACKUPS)
-        (old + abandoned.map { it.first }).forEach(::delete)
+        val applied = Files.list(journals).use { it.toList() }.filter { folder -> journal(folder)?.let { it.serverId == serverId && it.applied } == true }
+        applied.sortedByDescending { Files.getLastModifiedTime(it.resolve("journal.json")) }.drop(KEPT_BACKUPS).forEach(::delete)
     }
 
     private fun report(
