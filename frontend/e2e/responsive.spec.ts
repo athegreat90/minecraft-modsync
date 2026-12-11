@@ -9,6 +9,7 @@ const PAGES = [
   { name: 'login', path: '/ui/login' },
   { name: 'overview', path: '/ui/' },
   { name: 'server', path: '/ui/servers/s1' },
+  { name: 'mod-updates', path: '/ui/servers/s1/updates' },
   { name: 'my-mods', path: '/ui/user-created?edit=1' },
   { name: 'users', path: '/ui/users' },
   { name: 'user-new', path: '/ui/users/new' },

@@ -43,7 +43,7 @@
   @if (v.entries.length > 0) {
     <dl id="summary" class="row row-cols-2 row-cols-md-3 row-cols-xl-6 g-2 mb-3">
       @for (item of summary(); track item.label) {
-        <div class="col"><div class="card card-body py-2"><dt class="small text-body-secondary">{{ item.label }}</dt><dd class="h4 mb-0">{{ item.value }}</dd></div></div>
+        <div class="col"><dt class="small text-body-secondary">{{ item.label }}</dt><dd class="h4 mb-0">{{ item.value }}</dd></div>
       }
     </dl>
 
@@ -73,7 +73,7 @@
           </div>
         </div>
         <div class="d-flex flex-wrap gap-2 mb-3">
-          <button class="btn btn-outline-primary" type="button" [disabled]="stableCount() === 0 || v.stale" (click)="chooseAllStable()">Select all stable updates ({{ stableCount() }})</button>
+          <button class="btn btn-outline-secondary" type="button" [disabled]="stableCount() === 0 || v.stale" (click)="chooseAllStable()">Select all stable updates ({{ stableCount() }})</button>
           <button class="btn btn-primary" type="button" msLoading msLoadingLabel="Previewing…" [msPending]="commands.for('preview').pending()" [disabled]="selection().size === 0 || v.stale" (click)="showPreview()">
             Preview {{ selection().size }} {{ selection().size === 1 ? 'update' : 'updates' }}
           </button>
@@ -135,10 +135,10 @@
                           }
                           @if (release.type !== 'RELEASE') { <span class="badge text-bg-warning">{{ release.type | msLabel }}</span> }
                           @if (release.pageUrl) {
-                            <a class="d-block small" [href]="release.pageUrl" target="_blank" rel="noopener noreferrer" [attr.aria-label]="'Provider page of ' + e.name + ' ' + (release.version ?? '')">Provider page</a>
+                            <a class="d-table small py-1" [href]="release.pageUrl" target="_blank" rel="noopener noreferrer" [attr.aria-label]="'Provider page of ' + e.name + ' ' + (release.version ?? '')">Provider page</a>
                           }
                           @if (release.changelog) {
-                            <details class="small"><summary>Changelog</summary><pre class="text-wrap text-break mb-0">{{ release.changelog }}</pre></details>
+                            <details class="small"><summary class="py-1">Changelog</summary><pre class="text-wrap text-break mb-0">{{ release.changelog }}</pre></details>
                           }
                         </div>
                       }
