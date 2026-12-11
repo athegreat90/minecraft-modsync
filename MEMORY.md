@@ -786,3 +786,10 @@ Status on branch `feature/curseforge-integration`:
 - 0.16.2: to find why auto sync is pending, run `sync plan` and read the `MANUAL_ACTION_REQUIRED` lines. Comparing the mods folder with the manifest misleads, because the manifest also lists files the client skips.
 - 0.16.2: policy `AUTO_APPROVED_INSTALL` leaves every mod update pending; only `AUTO_APPROVED_UPDATE` or `AUTO_ALL_MANAGED` apply updates.
 - When IntelliJ locks the `build` folders on Windows, run Gradle with an init script (`-I`) that moves `layout.buildDirectory` outside the repository. The local Sonar run also needs Docker for the server tests.
+
+## Maven 429 resilience and Nexus evaluation (branch ci/nexus-first-dependency-resilience, 2026-12-11)
+
+- `ci.yaml` and `release.yaml` run Gradle through `scripts/ci/gradle_retry.py`: public repositories first, Google mirror on attempts 2-3, retry only for repository download failures. Release copies the helper from `github.sha` so historical SHAs still build. Policy tests pin this.
+- Nexus was benchmarked on the LAN and not adopted: ~6 % faster when warm, 30 % slower when cold, and an unreachable Nexus fails the build. Numbers, configuration and rollback: `docs/development/DEPENDENCY_RESOLUTION.md`.
+- Pre-existing, unrelated: 2 tests in `scripts/backup` fail on Windows (backslash paths).
+- Not verified: a live GitHub Actions run of the new workflows.

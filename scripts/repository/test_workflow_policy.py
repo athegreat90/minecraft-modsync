@@ -25,18 +25,26 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertRegex(release, r"(?m)^on:\n  workflow_dispatch:")
         self.assertNotRegex(release, r"(?m)^  (push|pull_request|schedule|workflow_run):")
 
-    def test_release_builds_use_the_maven_mirror_only_after_a_failed_attempt(self):
-        release = text("release.yaml")
-        mirror = re.search(r"(?m)^  FALLBACK_MAVEN_MIRROR: (\S+)$", release).group(1)
+    def test_gradle_builds_reach_the_maven_mirror_only_through_the_retry_helper(self):
         distributed = (WORKFLOWS.parents[1] / "scripts" / "integration" / "distributed.py").read_text(encoding="utf-8")
-        self.assertIn(mirror, distributed)
-        # MAVEN_MIRROR_URL is the variable the Gradle settings read, so it must never be set for the first attempt.
-        self.assertNotRegex(release, r"(?m)^\s*(env:.*)?MAVEN_MIRROR_URL\s*:")
-        loops = release.count('for attempt in 1 2 3; do')
-        self.assertEqual(loops, 2)
-        guarded = re.findall(r'if \[ "\$attempt" -gt 1 \]; then\s+export MAVEN_MIRROR_URL="\$FALLBACK_MAVEN_MIRROR"', release)
-        self.assertEqual(len(guarded), loops)
-        self.assertEqual(release.count("Received status code (429|50[0-9]) from server"), loops)
+        ci, release = text("ci.yaml"), text("release.yaml")
+        for content in (ci, release):
+            mirror = re.search(r"(?m)^  FALLBACK_MAVEN_MIRROR: (\S+)$", content).group(1)
+            self.assertIn(mirror, distributed)
+            # MAVEN_MIRROR_URL is the variable the Gradle settings read; only the helper may set it, after a failed attempt.
+            self.assertNotRegex(content, r"(?<!FALLBACK_)MAVEN_MIRROR_URL")
+            # Every Gradle build goes through the helper.
+            self.assertNotRegex(content, r"(?m)^\s*(- run: |if )?gradle --no-daemon")
+        self.assertEqual(ci.count("python3 scripts/ci/gradle_retry.py -- gradle "), 1)
+        self.assertEqual(release.count('python3 "$RUNNER_TEMP/ci-tools/gradle_retry.py" -- gradle '), 2)
+
+    def test_release_takes_the_retry_helper_from_the_trusted_workflow_commit(self):
+        release = text("release.yaml")
+        # The released commit may predate the helper, so it is copied from the workflow's own commit before the source checkout.
+        trusted = re.findall(
+            r"ref: '\$\{\{ github\.sha \}\}'.*\n(?:.*\n){0,3}?.*cp scripts/ci/gradle_retry\.py \"\$RUNNER_TEMP/ci-tools/\""
+            r"(?:.*\n){1,3}?.*ref: '\$\{\{ inputs\.sha \}\}'", release)
+        self.assertEqual(len(trusted), 2)
 
     def test_no_workflow_builds_untrusted_code_with_privileges(self):
         for path in WORKFLOWS.glob("*.y*ml"):

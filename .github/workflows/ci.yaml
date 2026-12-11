@@ -6,6 +6,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  # Used only from the second Gradle attempt on (see scripts/ci/gradle_retry.py); Central stays the first choice.
+  FALLBACK_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2/
 concurrency:
   group: validate-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -38,7 +41,7 @@ jobs:
           else
             echo "dokka=" >> "$GITHUB_OUTPUT"
           fi
-      - run: gradle --no-daemon "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m" ${{ steps.scope.outputs.dokka }} check :modsync-server:bootJar :modsync-agent:installDist :modsync-client:installDist :modsync-client-tui:installDist
+      - run: python3 scripts/ci/gradle_retry.py -- gradle --no-daemon "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m" ${{ steps.scope.outputs.dokka }} check :modsync-server:bootJar :modsync-agent:installDist :modsync-client:installDist :modsync-client-tui:installDist
       - name: Run Python policy, contract and documentation checks
         run: |
           python3 scripts/check-architecture.py
