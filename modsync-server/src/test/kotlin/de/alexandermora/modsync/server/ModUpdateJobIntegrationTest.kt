@@ -245,6 +245,36 @@ class ModUpdateJobIntegrationTest {
         )
     }
 
+    @Test fun anOlderUpdateIsRolledBackOnlyWhenNoLaterJobTouchedFiles() {
+        val fixture = Fixture()
+        fixture.ready()
+
+        fun run(vararg states: UpdateJobState): String {
+            val job = fixture.job(fixture.approve(assertNotNull(fixture.preview().plan).id))
+            val claim = assertNotNull(fixture.claim())
+            states.forEach { assertEquals(200, fixture.report(claim, it)) }
+            return job
+        }
+        val first = run(UpdateJobState.PREPARING, UpdateJobState.APPLYING, UpdateJobState.RECONCILING, UpdateJobState.COMPLETED)
+        run(UpdateJobState.PREPARING, UpdateJobState.FAILED)
+        assertEquals(
+            listOf(first),
+            fixture
+                .jobs()
+                .jobs
+                .filter { it.rollbackable }
+                .map { it.id },
+            "the failed job changed nothing"
+        )
+
+        val broken = run(UpdateJobState.PREPARING, UpdateJobState.APPLYING, UpdateJobState.MANUAL_INTERVENTION_REQUIRED)
+        assertEquals(200, browser.call("POST", "${fixture.path}/jobs/$broken/close").statusCode())
+
+        assertTrue(fixture.jobs().jobs.none { it.rollbackable }, "the closed job may have changed files")
+        val rollback = browser.call("POST", "${fixture.path}/jobs/$first/rollback", """{"idempotencyKey":"${UUID.randomUUID()}"}""")
+        assertEquals(409, rollback.statusCode())
+    }
+
     @Test fun revokingTheAgentCancelsAJobThatChangedNothing() {
         val fixture = Fixture()
         fixture.ready()

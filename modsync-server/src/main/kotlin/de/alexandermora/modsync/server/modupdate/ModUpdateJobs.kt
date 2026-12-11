@@ -404,8 +404,18 @@ class ModUpdateJobs(
     /** The one job that may be rolled back: the newest that changed files, if it is a completed update. */
     private fun rollbackCandidate(history: List<UpdateJob>): UpdateJob? =
         history
-            .firstOrNull { it.state != UpdateJobState.CANCELLED && it.state != UpdateJobState.FAILED && it.state != UpdateJobState.ROLLED_BACK }
+            .firstOrNull { it.state != UpdateJobState.ROLLED_BACK && !leftFilesAlone(it) }
             ?.takeIf { it.kind == UpdateJobKind.UPDATE && it.state == UpdateJobState.COMPLETED }
+
+    /**
+     * Whether a cancelled or failed job ended before touching any file. A job closed by hand is also FAILED, so the
+     * agent's last report decides: anything past preparation may have changed the directory.
+     */
+    private fun leftFilesAlone(job: UpdateJob): Boolean {
+        if (job.state != UpdateJobState.CANCELLED && job.state != UpdateJobState.FAILED) return false
+        val reached = job.report?.state
+        return reached == null || reached == UpdateJobState.FAILED || reached in CANCELLABLE_STATES
+    }
 
     private fun finish(
         job: UpdateJob,
