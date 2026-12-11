@@ -311,7 +311,7 @@ Automatic synchronization (`auto run`) never removes files you installed yoursel
 
 ### 5.3a Automatic synchronization (opt-in, per instance)
 
-Automatic mode needs explicit consent for each instance and never runs while Minecraft is using it.
+Automatic mode needs explicit consent for each instance and never runs while Minecraft is using it. When the last pass stayed pending or failed, `auto status` also prints a `reason:` line.
 
 ```
 modsync auto enable --instance main --server <server-uuid> --policy AUTO_APPROVED_INSTALL --yes

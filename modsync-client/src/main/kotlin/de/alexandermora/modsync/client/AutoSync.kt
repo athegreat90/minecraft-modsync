@@ -182,7 +182,7 @@ class AutoSyncRunner(
         return runCatching { synchronize(gateway.manifest(settings.serverId), now) }
             .getOrElse {
                 logger.warn(it) { "Automatic pass for $instanceName failed against published revision $published" }
-                AutoOutcome.Failed(it.javaClass.simpleName) to settings.copy(lastOutcome = FAILED)
+                AutoOutcome.Failed(it.javaClass.simpleName) to settings.copy(lastOutcome = FAILED, lastReason = it.javaClass.simpleName)
             }
     }
 
@@ -293,7 +293,13 @@ class AutoSyncRunner(
                 lastRevision = if (success) manifest.revision else settings.lastRevision,
                 lastFullCheckEpoch = if (success) now else settings.lastFullCheckEpoch,
                 lastOutcome = if (success) SUCCESS else outcome.javaClass.simpleName.uppercase(),
-                modsFingerprint = if (success) directoryFingerprint(installer.mods) else settings.modsFingerprint
+                modsFingerprint = if (success) directoryFingerprint(installer.mods) else settings.modsFingerprint,
+                lastReason =
+                    when (outcome) {
+                        is AutoOutcome.Pending -> outcome.reason
+                        is AutoOutcome.Failed -> outcome.reason
+                        else -> null
+                    }
             )
         runCatching { gateway.reportInventory(inventoryReport(manifest, activity, sequence, applied ?: installer.state().manifest?.revision)) }
         return outcome to updated

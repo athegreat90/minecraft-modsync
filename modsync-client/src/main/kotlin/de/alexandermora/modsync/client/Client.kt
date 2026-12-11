@@ -410,7 +410,10 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
     /** Prints the automatic synchronization state of every enabled instance. */
     @Command(name="status") fun status() {
         val all=store.load(); if (all.isEmpty()) println("No instance has automatic synchronization enabled")
-        all.forEach { (name, s) -> println("$name server=${s.serverId} policy=${s.policy} lastRevision=${s.lastRevision ?: "none"} lastOutcome=${s.lastOutcome}") }
+        all.forEach { (name, s) ->
+            println("$name server=${s.serverId} policy=${s.policy} lastRevision=${s.lastRevision ?: "none"} lastOutcome=${s.lastOutcome}")
+            s.lastReason?.let { println("  reason: $it") }
+        }
     }
     /**
      * Runs automatic synchronization once or periodically.
