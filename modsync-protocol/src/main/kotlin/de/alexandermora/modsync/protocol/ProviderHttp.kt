@@ -177,9 +177,13 @@ class ProviderHttp(
      * A GET answered from the cache for one hour. Failures are never cached.
      *
      * @param path Path relative to the endpoint.
+     * @param fresh Ask the provider even when the response is cached, and cache the new answer.
      * @return The parsed response.
      */
-    fun get(path: String): JsonElement = cached(path) ?: send(path).also { responses.put(path, it) }
+    fun get(
+        path: String,
+        fresh: Boolean = false
+    ): JsonElement = cached(path).takeUnless { fresh } ?: send(path).also { responses.put(path, it) }
 
     /**
      * Sends one request, retrying what may pass.
