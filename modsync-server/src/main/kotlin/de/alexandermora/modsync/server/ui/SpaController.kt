@@ -18,7 +18,17 @@ class SpaController {
      * @return The forward to `index.html`, which the static resource handler serves.
      */
     @Suppress("FunctionOnlyReturningConstant") // Spring MVC handler: the view name is the response
-    @GetMapping("/ui", "/ui/", "/ui/login", "/ui/account", "/ui/servers/{id}", "/ui/users", "/ui/users/new", "/ui/users/{id}")
+    @GetMapping(
+        "/ui",
+        "/ui/",
+        "/ui/login",
+        "/ui/account",
+        "/ui/servers/{id}",
+        "/ui/servers/{id}/updates",
+        "/ui/users",
+        "/ui/users/new",
+        "/ui/users/{id}"
+    )
     fun shell(): String = "forward:/ui/index.html"
 
     /**

@@ -1,0 +1,216 @@
+<p><a [routerLink]="['/servers', id()]">Back to the server</a></p>
+<h1>Mod updates</h1>
+@if (error()) {
+  <p class="alert alert-danger" role="alert">{{ error() }}</p>
+}
+@if (notice()) {
+  <p class="alert alert-success" role="status">{{ notice() }}</p>
+}
+@if (view(); as v) {
+  <p class="text-body-secondary">
+    Minecraft {{ v.minecraftVersion }}, {{ v.loader }} {{ v.loaderVersion }}
+    · last checked {{ v.checkedAt ? (v.checkedAt | msTimestamp) : 'never' }}
+  </p>
+  <div class="d-flex flex-wrap gap-2 mb-3">
+    <button class="btn btn-primary" type="button" msLoading msLoadingLabel="Checking…" [msPending]="v.checking || commands.for('check').pending()" (click)="check(false)">Check for updates</button>
+    <button class="btn btn-outline-secondary" type="button" msLoading msLoadingLabel="Refreshing…" [msPending]="commands.for('force').pending()" [disabled]="v.checking" (click)="check(true)">Check again without cache</button>
+  </div>
+  @if (v.failed) {
+    <p class="alert alert-danger" role="alert">The last check failed. The results below are from an earlier one.</p>
+  }
+  @if (v.stale) {
+    <p class="alert alert-warning" role="status">The mods changed since the last check. Check again before updating.</p>
+  }
+  @if (incomplete()) {
+    <p class="alert alert-warning" role="status">This check is incomplete: some mods could not be checked.</p>
+  }
+
+  @if (jobs(); as j) {
+    <section class="card mb-3" aria-labelledby="writing">
+      <div class="card-body">
+        <h2 id="writing" class="h5">Applying updates</h2>
+        @if (!j.agentCanUpdate) {
+          <p>The assigned agent is read-only. It has to be configured to modify mods before an update can be approved.</p>
+        }
+        <p>{{ j.allowed ? 'Updates are enabled for this server.' : 'Updates are disabled for this server.' }}</p>
+        <button class="btn btn-outline-secondary" type="button" msLoading msLoadingLabel="Saving…" [msPending]="commands.for('allow').pending()" (click)="allow(!j.allowed)">
+          {{ j.allowed ? 'Disable updates' : 'Enable updates' }}
+        </button>
+      </div>
+    </section>
+  }
+
+  @if (v.entries.length > 0) {
+    <dl id="summary" class="row row-cols-2 row-cols-md-3 row-cols-xl-6 g-2 mb-3">
+      @for (item of summary(); track item.label) {
+        <div class="col"><div class="card card-body py-2"><dt class="small text-body-secondary">{{ item.label }}</dt><dd class="h4 mb-0">{{ item.value }}</dd></div></div>
+      }
+    </dl>
+
+    <section class="card mb-3" aria-labelledby="mods">
+      <div class="card-body">
+        <h2 id="mods" class="h4">Mods</h2>
+        <div class="row g-3 align-items-end mb-3" role="search">
+          <div class="col-12 col-md-5">
+            <label class="form-label" for="updates-filter">Search mods</label>
+            <input class="form-control" id="updates-filter" type="search" [value]="filterText()" (input)="setFilter($event)" />
+          </div>
+          <div class="col-6 col-md-4">
+            <label class="form-label" for="updates-status">Status</label>
+            <select class="form-select" id="updates-status" (change)="setStatus($event)">
+              <option value="">All</option>
+              @for (status of statuses(); track status) {
+                <option [value]="status">{{ status | msLabel }}</option>
+              }
+            </select>
+          </div>
+          <div class="col-6 col-md-3">
+            <label class="form-label" for="updates-sort">Sort by</label>
+            <select class="form-select" id="updates-sort" (change)="setSort($event)">
+              <option value="status">Updates first</option>
+              <option value="name">Name</option>
+            </select>
+          </div>
+        </div>
+        <div class="d-flex flex-wrap gap-2 mb-3">
+          <button class="btn btn-outline-primary" type="button" [disabled]="stableCount() === 0 || v.stale" (click)="chooseAllStable()">Select all stable updates ({{ stableCount() }})</button>
+          <button class="btn btn-primary" type="button" msLoading msLoadingLabel="Previewing…" [msPending]="commands.for('preview').pending()" [disabled]="selection().size === 0 || v.stale" (click)="showPreview()">
+            Preview {{ selection().size }} {{ selection().size === 1 ? 'update' : 'updates' }}
+          </button>
+        </div>
+
+        @if (preview(); as p) {
+          <section id="preview" class="border rounded p-3 mb-3" aria-labelledby="preview-title">
+            <h3 id="preview-title" class="h5">Preview</h3>
+            @if (p.plan; as plan) {
+              <ul>
+                @for (op of plan.operations; track op.fileName) {
+                  <li class="text-break">{{ op.replaces ? 'Replace ' + op.replaces + ' with ' + op.fileName : 'Add ' + op.fileName }}</li>
+                }
+              </ul>
+              <p>Replaced files are backed up and can be restored. That does not restore the world, so back up the world first.</p>
+              <button class="btn btn-primary me-2" type="button" msLoading msLoadingLabel="Approving…" [msPending]="commands.for('approve').pending()" [disabled]="!jobs()?.allowed || !jobs()?.agentCanUpdate" (click)="approve()">Approve and apply</button>
+            } @else {
+              <ul class="text-danger" role="alert">
+                @for (problem of p.problems; track problem) {
+                  <li class="text-break">{{ problem }}</li>
+                }
+              </ul>
+            }
+            <button class="btn btn-outline-secondary" type="button" (click)="preview.set(null)">Close preview</button>
+          </section>
+        }
+
+        @if (filtered().length === 0) {
+          <p class="text-body-secondary">No mods match.</p>
+        } @else {
+          <table id="updates-table" class="table ms-table-stack align-middle">
+            <thead><tr><th>Mod</th><th>Status</th><th>Installed</th><th>Available</th></tr></thead>
+            <tbody>
+              @for (e of visible(); track e.sha512) {
+                <tr>
+                  <td data-label="Mod" class="text-break">{{ e.name }}<span class="d-block small text-body-secondary">{{ e.fileName }}</span></td>
+                  <td data-label="Status">
+                    @switch (e.status) {
+                      @case ('UP_TO_DATE') { <span class="badge text-bg-success">{{ e.status | msLabel }}</span> }
+                      @case ('UPDATE_AVAILABLE') { <span class="badge text-bg-primary">{{ e.status | msLabel }}</span> }
+                      @default { <span class="badge border text-body">{{ e.status | msLabel }}</span> }
+                    }
+                    @for (warning of e.warnings; track warning) {
+                      <span class="d-block small text-break">{{ warning }}</span>
+                    }
+                  </td>
+                  <td data-label="Installed" class="text-break">{{ e.installedVersion ?? '—' }}</td>
+                  <td data-label="Available">
+                    @for (release of [e.stable, e.prerelease]; track $index) {
+                      @if (release) {
+                        <div class="mb-1">
+                          @if (e.status === 'UPDATE_AVAILABLE') {
+                            <label class="form-check mb-0">
+                              <input class="form-check-input" type="checkbox" [attr.aria-label]="'Update ' + e.name + ' to ' + (release.version ?? release.fileName)" [checked]="isChosen(e, release)" [disabled]="v.stale" (change)="choose(e, release, $event)" />
+                              <span class="form-check-label text-break">{{ release.version ?? release.fileName }}</span>
+                            </label>
+                          } @else {
+                            <span class="text-break">{{ release.version ?? release.fileName }}</span>
+                          }
+                          @if (release.type !== 'RELEASE') { <span class="badge text-bg-warning">{{ release.type | msLabel }}</span> }
+                          @if (release.pageUrl) {
+                            <a class="d-block small" [href]="release.pageUrl" target="_blank" rel="noopener noreferrer" [attr.aria-label]="'Provider page of ' + e.name + ' ' + (release.version ?? '')">Provider page</a>
+                          }
+                          @if (release.changelog) {
+                            <details class="small"><summary>Changelog</summary><pre class="text-wrap text-break mb-0">{{ release.changelog }}</pre></details>
+                          }
+                        </div>
+                      }
+                    }
+                    @if (!e.stable && !e.prerelease) { — }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+          @if (pageCount() > 1) {
+            <nav class="d-flex flex-wrap align-items-center gap-2" aria-label="Pages">
+              <button class="btn btn-outline-secondary" type="button" [disabled]="pageIndex() === 0" (click)="go(pageIndex() - 1)">Previous</button>
+              <span>Page {{ pageIndex() + 1 }} of {{ pageCount() }}</span>
+              <button class="btn btn-outline-secondary" type="button" [disabled]="pageIndex() + 1 >= pageCount()" (click)="go(pageIndex() + 1)">Next</button>
+            </nav>
+          }
+        }
+      </div>
+    </section>
+  } @else if (!v.checking) {
+    <p class="text-body-secondary">No results yet. Check for updates to see them.</p>
+  }
+
+  @if (jobs()?.jobs?.length) {
+    <section class="card" aria-labelledby="history">
+      <div class="card-body">
+        <h2 id="history" class="h4">Update history</h2>
+        @if (confirming(); as c) {
+          <div class="alert alert-warning" role="alert">
+            @switch (c.action) {
+              @case ('rollback') { <p>Restore the mod files this update replaced? The world is not restored.</p> }
+              @case ('cancel') { <p>Cancel this job? No file has been changed yet.</p> }
+              @case ('close') { <p>Close this job only after checking the mods folder yourself. Nothing is repaired automatically.</p> }
+            }
+            <button class="btn btn-danger me-2" type="button" msLoading msLoadingLabel="Sending…" [msPending]="commands.for('job').pending()" (click)="confirm()">Confirm</button>
+            <button class="btn btn-outline-secondary" type="button" (click)="confirming.set(null)">Keep</button>
+          </div>
+        }
+        <table id="jobs-table" class="table ms-table-stack align-middle mb-0">
+          <thead><tr><th>Approved</th><th>Job</th><th>State</th><th>Files</th><th><span class="visually-hidden">Action</span></th></tr></thead>
+          <tbody>
+            @for (job of jobs()!.jobs; track job.id) {
+              <tr>
+                <td data-label="Approved">{{ job.createdAt | msTimestamp }}<span class="d-block small text-body-secondary">{{ job.actor }}</span></td>
+                <td data-label="Job">{{ job.kind | msLabel }}</td>
+                <td data-label="State">
+                  <span class="badge border text-body">{{ job.state | msLabel }}</span>
+                  @if (job.total > 0 && !job.completedAt) { <span class="d-block small">{{ job.completed }} of {{ job.total }} files {{ job.currentFile }}</span> }
+                  @if (job.detail) { <span class="d-block small text-break">{{ job.detail }}</span> }
+                  @if (!job.completedAt && !job.agentResponding && job.state !== 'QUEUED') { <span class="d-block small">The agent is not responding.</span> }
+                  @if (job.publication) { <span class="d-block small">Publication: {{ job.publication | msLabel }}</span> }
+                </td>
+                <td data-label="Files" class="text-break">
+                  @for (op of job.operations; track op.fileName) { <span class="d-block small">{{ op.fileName }}</span> }
+                </td>
+                <td data-label="Action">
+                  <div class="d-flex flex-wrap gap-2">
+                    @if (job.cancellable) { <button class="btn btn-outline-secondary" type="button" (click)="ask(job, 'cancel')">Cancel job</button> }
+                    @if (job.rollbackable) { <button class="btn btn-outline-danger" type="button" (click)="ask(job, 'rollback')">Roll back</button> }
+                    @if (job.state === 'MANUAL_INTERVENTION_REQUIRED' || (!job.completedAt && !job.agentResponding && !job.cancellable)) {
+                      <button class="btn btn-outline-danger" type="button" (click)="ask(job, 'close')">Close job</button>
+                    }
+                  </div>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  }
+} @else if (!error()) {
+  <p class="text-body-secondary" role="status">Loading updates…</p>
+}

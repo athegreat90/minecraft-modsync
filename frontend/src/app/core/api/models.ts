@@ -246,3 +246,116 @@ export interface UpdateUserCreated {
   readonly notes?: string;
   readonly enabled?: boolean;
 }
+
+export type UpdateStatus =
+  | 'UPDATE_AVAILABLE'
+  | 'UP_TO_DATE'
+  | 'NO_COMPATIBLE_VERSION'
+  | 'PROVIDER_NOT_FOUND'
+  | 'PROVIDER_UNAVAILABLE'
+  | 'PROVIDER_DISABLED'
+  | 'PROVIDER_UNAUTHORIZED'
+  | 'PROVIDER_RATE_LIMITED'
+  | 'MANUAL_DOWNLOAD_REQUIRED'
+  | 'USER_CREATED_EXCLUDED'
+  | 'DEPENDENCY_CONFLICT'
+  | 'DOWNGRADE_BLOCKED'
+  | 'STALE_INVENTORY'
+  | 'AGENT_UNSUPPORTED'
+  | 'MANUAL_REVIEW_REQUIRED'
+  | 'ERROR';
+
+export type ReleaseChannel = 'STABLE_ONLY' | 'STABLE_AND_BETA' | 'ALL_COMPATIBLE';
+
+/** A version a provider offers. The changelog is untrusted provider text. */
+export interface ModRelease {
+  readonly versionId: string;
+  readonly version?: string;
+  readonly type: 'RELEASE' | 'BETA' | 'ALPHA';
+  readonly publishedAt: string;
+  readonly fileName: string;
+  readonly size: number;
+  readonly pageUrl?: string;
+  readonly changelog?: string;
+}
+
+/** The server omits fields that are empty. */
+export interface ModUpdateEntry {
+  readonly fileName: string;
+  readonly sha512: string;
+  readonly name: string;
+  readonly status: UpdateStatus;
+  readonly provider?: string;
+  readonly installedVersion?: string;
+  readonly stable?: ModRelease;
+  readonly prerelease?: ModRelease;
+  readonly warnings?: readonly string[];
+}
+
+export interface ModUpdateView {
+  readonly serverId: string;
+  readonly minecraftVersion: string;
+  readonly loader: string;
+  readonly loaderVersion: string | null;
+  readonly checking: boolean;
+  readonly checkedAt: string | null;
+  readonly stale: boolean;
+  readonly failed: boolean;
+  readonly entries: readonly ModUpdateEntry[];
+}
+
+export interface UpdateChoice {
+  readonly sha512: string;
+  readonly versionId: string;
+}
+
+/** One file change of a plan; `replaces` is absent when a dependency is added. */
+export interface UpdateOperation {
+  readonly fileName: string;
+  readonly size: number;
+  readonly replaces?: string;
+}
+
+export interface ModUpdatePreview {
+  readonly plan?: { readonly id: string; readonly operations: readonly UpdateOperation[] };
+  readonly problems?: readonly string[];
+}
+
+export type UpdateJobState =
+  | 'QUEUED'
+  | 'WAITING_FOR_SERVER_STOP'
+  | 'PREPARING'
+  | 'APPLYING'
+  | 'RECONCILING'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'ROLLING_BACK'
+  | 'ROLLED_BACK'
+  | 'MANUAL_INTERVENTION_REQUIRED';
+
+export type JobAction = 'cancel' | 'close' | 'rollback';
+
+export interface ModUpdateJob {
+  readonly id: string;
+  readonly kind: 'UPDATE' | 'ROLLBACK';
+  readonly state: UpdateJobState;
+  readonly actor: string;
+  readonly createdAt: string;
+  readonly completedAt: string | null;
+  readonly completed: number;
+  readonly total: number;
+  readonly currentFile: string | null;
+  readonly detail: string | null;
+  readonly operations: readonly UpdateOperation[];
+  readonly agentResponding: boolean;
+  readonly cancellable: boolean;
+  readonly rollbackable: boolean;
+  readonly publication: string | null;
+}
+
+export interface ModUpdateJobs {
+  readonly allowed: boolean;
+  readonly agentCanUpdate: boolean;
+  readonly jobs: readonly ModUpdateJob[];
+}
