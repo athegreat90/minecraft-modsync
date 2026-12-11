@@ -201,6 +201,34 @@ interface MinecraftServerRepository : JpaRepository<MinecraftServer, String> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = "UPDATE minecraft_servers s JOIN inventory_snapshots i ON s.snapshot_id=i.id SET s.inventory_at=CURRENT_TIMESTAMP(6) WHERE s.id=:server AND s.agent_id=:agent AND s.generation=:generation AND i.digest=:digest", nativeQuery = true)
     fun markSeen(server: String, agent: String, generation: Long, digest: String): Int
+
+    /**
+     * Counts the unfinished mod update jobs of a server.
+     *
+     * @param server Server UUID.
+     * @return 0 or 1.
+     */
+    @Query(value = "SELECT COUNT(*) FROM mod_update_job WHERE active_server=:server", nativeQuery = true)
+    fun activeUpdateJobs(server: String): Long
+
+    /**
+     * Ends the unfinished update jobs of a revoked agent. A job that had not touched any file is cancelled; any other
+     * one needs a person to look at the directory and keeps blocking the server.
+     *
+     * @param agent Agent UUID.
+     * @return Number of jobs changed.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+        value =
+            "UPDATE mod_update_job SET " +
+                "completed_at=IF(state IN ('QUEUED','WAITING_FOR_SERVER_STOP','PREPARING'),CURRENT_TIMESTAMP(6),NULL), " +
+                "active_server=IF(state IN ('QUEUED','WAITING_FOR_SERVER_STOP','PREPARING'),NULL,active_server), " +
+                "state=IF(state IN ('QUEUED','WAITING_FOR_SERVER_STOP','PREPARING'),'CANCELLED','MANUAL_INTERVENTION_REQUIRED') " +
+                "WHERE agent_id=:agent AND active_server IS NOT NULL",
+        nativeQuery = true
+    )
+    fun endUpdateJobsOf(agent: String): Int
 }
 
 /** Repository of [InventorySnapshot] rows. */

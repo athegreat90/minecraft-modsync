@@ -230,4 +230,17 @@ class ModUpdateDiscoveryTest {
         provider = CurseForgeProvider(null)
         assertEquals(UpdateStatus.PROVIDER_DISABLED, discover(entry('a')).single().status)
     }
+
+    @Test
+    fun `a required dependency is added from its newest stable Modrinth release only`() {
+        lists("library", version("v1", "1.0.0", 10), version("v2", "1.1.0", 11), version("v3", "2.0.0", 12, "beta"))
+        lists("unreleased", version("v1", "1.0.0", 10, "alpha"))
+        Mockito.`when`(modrinth.compatibleVersions("down", "1.21.1", "neoforge", false)).thenThrow(ModrinthUnavailable("down"))
+        val discovery = ModUpdateDiscovery(modrinth, provider, { _, _ -> own }, knowledge) { emptyMap() }
+
+        assertEquals("v2", discovery.newestStable("library", target)?.versionId)
+        assertNull(discovery.newestStable("unreleased", target))
+        assertNull(discovery.newestStable("down", target))
+        assertNull(discovery.newestStable("curseforge:7", target))
+    }
 }

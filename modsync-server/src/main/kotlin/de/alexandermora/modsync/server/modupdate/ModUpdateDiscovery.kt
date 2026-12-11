@@ -36,6 +36,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.springframework.stereotype.Component
+import java.time.Instant
 
 private const val MAX_CHANGELOG = 4000
 private const val NOT_FOUND = 404
@@ -134,6 +135,29 @@ class ModUpdateDiscovery(
         }
     }
 
+    /**
+     * Finds the release to add when a selected update requires a project that is not installed.
+     *
+     * @param projectId Provider-qualified project id.
+     * @param target Minecraft version and loader of the server.
+     * @return The newest stable release, or null when there is none, the provider does not answer, or the project is
+     * on CurseForge and has to be downloaded by hand.
+     */
+    fun newestStable(
+        projectId: String,
+        target: UpdateTarget
+    ): ModRelease? {
+        if (projectId.startsWith(CURSEFORGE_ID_PREFIX)) return null
+        return runCatching {
+            modrinth
+                .compatibleVersions(projectId, target.minecraftVersion, target.loader, false)
+                .mapNotNull { modrinthRelease(projectId, it) }
+                .filter { it.type == ReleaseType.RELEASE }
+                .maxByOrNull { Instant.parse(it.publishedAt) }
+        }.onFailure { logger.warn(it) { "Dependency lookup failed for project $projectId" } }
+            .getOrNull()
+    }
+
     private fun blank(entry: ModEntry) =
         ModUpdateEntry(
             fileName = entry.fileName,
@@ -194,7 +218,7 @@ class ModUpdateDiscovery(
         run: Run
     ): ModUpdateEntry {
         val provider = if (artifact.projectId.startsWith(CURSEFORGE_ID_PREFIX)) ModProvider.CURSEFORGE else ModProvider.MODRINTH
-        val known = blank.copy(provider = provider.name, projectId = artifact.projectId)
+        val known = blank.copy(provider = provider.name, projectId = artifact.projectId, installedVersionId = artifact.versionId)
         run.down[provider]?.let { return known.copy(status = it) }
         return runCatching {
             if (provider == ModProvider.CURSEFORGE) curseForgeUpdate(known, artifact, run) else modrinthUpdate(known, artifact, run)

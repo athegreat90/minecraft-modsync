@@ -9,6 +9,7 @@ import de.alexandermora.modsync.protocol.Heartbeat
 import de.alexandermora.modsync.protocol.Transfer
 import de.alexandermora.modsync.server.common.acknowledged
 import de.alexandermora.modsync.server.common.actor
+import de.alexandermora.modsync.server.modupdate.ModUpdateJobs
 import kotlinx.serialization.Serializable
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -35,10 +36,14 @@ data class AgentView(val id: String, val heartbeatAt: String, val stale: String)
  * checks are enforced by the security filter chain.
  *
  * @property agents Service holding the enrollment and assignment logic.
+ * @property updates Records what each agent is allowed to modify.
  */
 @RestController
 @RequestMapping("/api/v1")
-class AgentController(private val agents: AgentService) {
+class AgentController(
+    private val agents: AgentService,
+    private val updates: ModUpdateJobs
+) {
     /**
      * Redeems a single-use enrollment token for agent credentials.
      *
@@ -139,7 +144,10 @@ class AgentController(private val agents: AgentService) {
     fun heartbeat(
         @RequestBody heartbeat: Heartbeat
     ): Boolean =
-        acknowledged { agents.heartbeat(actor(), heartbeat) }
+        acknowledged {
+            agents.heartbeat(actor(), heartbeat)
+            updates.reportCapabilities(actor(), heartbeat.capabilities)
+        }
 
     /**
      * Replaces the authenticated agent's credentials.

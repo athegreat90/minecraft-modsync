@@ -14,6 +14,7 @@ import kotlinx.serialization.Serializable
  * @property provider `MODRINTH` or `CURSEFORGE` once the file is identified.
  * @property projectId Provider-qualified project id.
  * @property installedVersion Version the JAR declares.
+ * @property installedVersionId Provider version id of the installed file.
  * @property stable Newest stable update.
  * @property prerelease Newest alpha or beta that is newer than [stable].
  * @property warnings Things the administrator should read before selecting the update.
@@ -27,6 +28,7 @@ data class ModUpdateEntry(
     val provider: String? = null,
     val projectId: String? = null,
     val installedVersion: String? = null,
+    val installedVersionId: String? = null,
     val stable: ModRelease? = null,
     val prerelease: ModRelease? = null,
     val warnings: List<String> = emptyList()
@@ -66,4 +68,46 @@ data class ModUpdateView(
 @Serializable
 data class ModUpdateCheckRequest(
     val force: Boolean = false
+)
+
+/**
+ * Allows or forbids updates of a server.
+ *
+ * @property enabled New setting.
+ */
+@Serializable
+data class ModUpdateEnableRequest(
+    val enabled: Boolean
+)
+
+/**
+ * Approves a previewed plan.
+ *
+ * @property planId Plan from the preview.
+ * @property idempotencyKey Chosen by the caller; repeating it returns the same job.
+ */
+@Serializable
+data class ModUpdateJobRequest(
+    val planId: String,
+    val idempotencyKey: String
+)
+
+/**
+ * Asks to undo an update.
+ *
+ * @property idempotencyKey Chosen by the caller; repeating it returns the same job.
+ */
+@Serializable
+data class ModUpdateRollbackRequest(
+    val idempotencyKey: String
+)
+
+/**
+ * A job that was created.
+ *
+ * @property jobId Job UUID.
+ */
+@Serializable
+data class ModUpdateJobCreated(
+    val jobId: String
 )

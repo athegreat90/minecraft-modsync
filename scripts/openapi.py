@@ -89,6 +89,8 @@ def build():
         ('GET','agent/assignments',None,'List<Assignment>','AGENT'),
         ('POST','agent/heartbeat','Heartbeat','Boolean','AGENT'),
         ('POST','agent/credentials/rotate',None,'Credentials','AGENT'),
+        ('POST','agent/update-jobs/claim',None,'UpdateClaimResponse','AGENT'),
+        ('POST','agent/update-jobs/{id}/reports','UpdateReport','Boolean','AGENT'),
         ('POST','agent/snapshots','SnapshotBegin','SnapshotBegin','AGENT'),
         ('PUT','agent/snapshots/{id}/batches','SnapshotBatch','Boolean','AGENT'),
         ('POST','agent/snapshots/{id}/commit',None,'SnapshotAck','AGENT'),

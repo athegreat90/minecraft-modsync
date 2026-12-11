@@ -66,7 +66,7 @@ fun versionAtLeast(actual: String, minimum: String): Boolean {
 /** Agent statement that it holds an unchanged scan of a server, avoiding a re-upload. */
 @Serializable data class ScanConfirmation(val serverId: String, val generation: Long, val digest: String)
 /** Periodic agent liveness message carrying scan confirmations. */
-@Serializable data class Heartbeat(val protocol: Int = PROTOCOL, val scans: List<ScanConfirmation> = emptyList())
+@Serializable data class Heartbeat(val protocol: Int = PROTOCOL, val scans: List<ScanConfirmation> = emptyList(), val capabilities: Map<String, Set<AgentCapability>> = emptyMap())
 /** Admin request to override the classification of the artifact with the given hash. */
 @Serializable data class OverrideRequest(val sha512: String, val classification: Classification, val reason: String)
 /** Admin request to preview or publish a manifest from a snapshot and its classified artifacts. */
@@ -94,3 +94,68 @@ fun versionAtLeast(actual: String, minimum: String): Boolean {
 @Serializable data class PublicationRecord(val id: Long, val scanId: String, val policy: PublicationPolicy, val outcome: String, val revision: Long? = null, val detail: String, val actor: String, val createdAt: String)
 /** Outcome of installing a manifest revision on a client. */
 @Serializable data class SyncReport(val serverId: String, val revision: Long, val status: String)
+/** What an agent is locally configured to do for one assigned server. */
+@Serializable enum class AgentCapability { INVENTORY, MOD_UPDATE, MOD_ROLLBACK }
+/** Whether a job installs approved updates or restores the files an earlier job replaced. */
+@Serializable enum class UpdateJobKind { UPDATE, ROLLBACK }
+/** State of an update job. */
+@Serializable enum class UpdateJobState {
+    QUEUED,
+    WAITING_FOR_SERVER_STOP,
+    PREPARING,
+    APPLYING,
+    RECONCILING,
+    COMPLETED,
+    FAILED,
+    CANCELLED,
+    ROLLING_BACK,
+    ROLLED_BACK,
+    MANUAL_INTERVENTION_REQUIRED
+}
+/** One approved file change: the file named by replaces is removed (null when nothing is replaced) and fileName is installed. */
+@Serializable data class UpdateOperation(
+    val fileName: String,
+    val sha512: String,
+    val size: Long,
+    val url: String,
+    val projectId: String,
+    val versionId: String,
+    val replaces: String? = null,
+    val replacesSha512: String? = null
+)
+/** Immutable approved update of one server, valid only for the inventory and assignment it was made from. */
+@Serializable data class UpdatePlan(
+    val id: String,
+    val serverId: String,
+    val scanId: String,
+    val digest: String,
+    val generation: Long,
+    val minecraftVersion: String,
+    val loader: String,
+    val operations: List<UpdateOperation>,
+    val createdAt: String,
+    val expiresAt: String,
+    val loaderVersion: String? = null
+)
+/** Work handed to the assigned agent; fence must be repeated in every report about it. */
+@Serializable data class UpdateClaim(
+    val jobId: String,
+    val kind: UpdateJobKind,
+    val state: UpdateJobState,
+    val fence: Long,
+    val plan: UpdatePlan,
+    val sourceJobId: String? = null
+)
+/** Answer to a claim; job is null when there is nothing to do. */
+@Serializable data class UpdateClaimResponse(val job: UpdateClaim? = null)
+/** Progress report of the agent about a claimed job. */
+@Serializable data class UpdateReport(
+    val fence: Long,
+    val generation: Long,
+    val state: UpdateJobState,
+    val completed: Int = 0,
+    val total: Int = 0,
+    val currentFile: String? = null,
+    val detail: String? = null,
+    val scanId: String? = null
+)

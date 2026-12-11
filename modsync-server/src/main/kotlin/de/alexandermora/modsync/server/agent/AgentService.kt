@@ -146,6 +146,7 @@ class AgentService(
     @Transactional fun revoke(actor: String, id: String) {
         agents.revoke(uuid(id))
         credentials.deleteBySubject(id)
+        servers.endUpdateJobsOf(id)
         audit.record(actor, "agent-revoked", id)
     }
 
@@ -205,6 +206,7 @@ class AgentService(
         require(transfer.mapping.matches(MAPPING_PATTERN))
         val server = servers.lockById(uuid(serverId)) ?: notFound()
         found(agents.existsByIdAndRevokedFalse(uuid(transfer.agentId)))
+        requireState(servers.activeUpdateJobs(server.id) == 0L, "A mod update of this server is unfinished")
         server.agentId = transfer.agentId
         server.mappingName = transfer.mapping
         server.generation += 1
