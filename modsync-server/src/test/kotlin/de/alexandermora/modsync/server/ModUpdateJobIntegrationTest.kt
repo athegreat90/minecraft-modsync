@@ -82,11 +82,13 @@ class ModUpdateJobIntegrationTest {
     }
 
     /** A server with an enrolled agent, one installed mod and a stored check offering an update for it. */
-    private inner class Fixture {
+    private inner class Fixture(
+        sharing: Fixture? = null
+    ) {
         val agents: AgentService = context.getBean(AgentService::class.java)
         private val inventory = context.getBean(InventoryService::class.java)
-        val agent = UUID.randomUUID().toString()
-        val token = agents.enroll(Enrollment(agents.createEnrollment("test", 600).token, agent)).token
+        val agent: String = sharing?.agent ?: UUID.randomUUID().toString()
+        val token: String = sharing?.token ?: agents.enroll(Enrollment(agents.createEnrollment("test", 600).token, agent)).token
         val server = inventory.registerServer("test", ServerRegistration("job-${UUID.randomUUID()}", "1.21.1"))
         val generation = agents.transfer("test", server, Transfer(agent, "main")).generation
         val path = "/ui/api/servers/$server/mod-updates"
@@ -176,6 +178,7 @@ class ModUpdateJobIntegrationTest {
         assertEquals(UpdateJobState.APPLYING, resumed.state)
         assertEquals(409, fixture.report(resumed, UpdateJobState.RECONCILING, claim.fence), "the earlier claim is silenced")
         listOf(UpdateJobState.RECONCILING, UpdateJobState.COMPLETED).forEach { assertEquals(200, fixture.report(resumed, it)) }
+        assertEquals(200, fixture.report(resumed, UpdateJobState.COMPLETED), "a repeated final report is accepted")
         assertNull(fixture.claim())
 
         val finished = fixture.jobs().jobs.single()
@@ -273,6 +276,49 @@ class ModUpdateJobIntegrationTest {
         assertTrue(fixture.jobs().jobs.none { it.rollbackable }, "the closed job may have changed files")
         val rollback = browser.call("POST", "${fixture.path}/jobs/$first/rollback", """{"idempotencyKey":"${UUID.randomUUID()}"}""")
         assertEquals(409, rollback.statusCode())
+    }
+
+    @Test fun reassigningAServerWithdrawsThePermissionToUpdateIt() {
+        val fixture = Fixture()
+        fixture.ready()
+
+        fixture.agents.transfer("test", fixture.server, Transfer(fixture.agent, "other"))
+
+        assertEquals(false, fixture.jobs().allowed)
+        assertEquals(false, fixture.jobs().agentCanUpdate)
+    }
+
+    @Test fun aServerThatStaysRunningDoesNotHoldBackAnother() {
+        val first = Fixture()
+        val second = Fixture(first)
+        val both = setOf(AgentCapability.MOD_UPDATE)
+        val heartbeat = Heartbeat(capabilities = mapOf(first.server to both, second.server to both))
+        assertEquals(200, first.api("heartbeat", wire.encodeToString(heartbeat)).statusCode())
+        val jobs =
+            listOf(first, second).map {
+                browser.call("PUT", "${it.path}/enabled", """{"enabled":true}""")
+                it.job(it.approve(assertNotNull(it.preview().plan).id))
+            }
+
+        val claim = assertNotNull(first.claim())
+        assertEquals(jobs[0], claim.jobId)
+        assertEquals(200, first.report(claim, UpdateJobState.WAITING_FOR_SERVER_STOP))
+
+        assertEquals(jobs[1], assertNotNull(first.claim()).jobId)
+    }
+
+    @Test fun revokingTheAgentWhileItAppliesNeedsAPerson() {
+        val fixture = Fixture()
+        fixture.ready()
+        fixture.job(fixture.approve(assertNotNull(fixture.preview().plan).id))
+        val claim = assertNotNull(fixture.claim())
+        listOf(UpdateJobState.PREPARING, UpdateJobState.APPLYING).forEach { assertEquals(200, fixture.report(claim, it)) }
+
+        fixture.agents.revoke("test", fixture.agent)
+
+        val job = fixture.jobs().jobs.single()
+        assertEquals(UpdateJobState.MANUAL_INTERVENTION_REQUIRED, job.state)
+        assertNull(job.completedAt)
     }
 
     @Test fun revokingTheAgentCancelsAJobThatChangedNothing() {

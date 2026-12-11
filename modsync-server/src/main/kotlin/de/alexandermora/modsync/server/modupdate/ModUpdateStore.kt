@@ -211,10 +211,15 @@ class ModUpdateStore(
     /** The unfinished job of a server, row-locked, or null. */
     fun lockActiveJob(serverId: String): UpdateJob? = jobs("WHERE active_server=? FOR UPDATE", serverId).firstOrNull()
 
-    /** The oldest job an agent can work on, row-locked, or null. Jobs waiting for a person are not handed out. */
+    /**
+     * The next job an agent can work on, row-locked, or null. A job that may be halfway through its files comes first;
+     * otherwise the one not claimed for the longest, so a server that never stops does not hold back the others. Jobs
+     * waiting for a person are not handed out.
+     */
     fun lockClaimable(agentId: String): UpdateJob? =
         jobs(
-            "WHERE agent_id=? AND active_server IS NOT NULL AND state<>'MANUAL_INTERVENTION_REQUIRED' ORDER BY created_at LIMIT 1 FOR UPDATE",
+            "WHERE agent_id=? AND active_server IS NOT NULL AND state<>'MANUAL_INTERVENTION_REQUIRED' " +
+                "ORDER BY state IN ('APPLYING','RECONCILING','ROLLING_BACK') DESC, lease_until, created_at LIMIT 1 FOR UPDATE",
             agentId
         ).firstOrNull()
 

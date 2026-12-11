@@ -86,7 +86,7 @@ class ModUpdatePlansTest {
         val result = preview(installed('a', release("a-2.jar", dependencies = arrayOf(Dependency("library", null, DependencyKind.REQUIRED)))))
 
         assertNull(result.plan)
-        assertEquals(listOf("Required project library has no stable release that can be installed automatically"), result.problems)
+        assertEquals(listOf("Required project library could not be added automatically. It may have no stable Modrinth release, or Modrinth did not answer; try again later"), result.problems)
     }
 
     @Test

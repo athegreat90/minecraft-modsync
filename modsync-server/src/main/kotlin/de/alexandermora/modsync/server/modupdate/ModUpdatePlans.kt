@@ -98,6 +98,8 @@ class ModUpdatePlans(
         request: ModUpdatePlanRequest
     ): ModUpdatePreview {
         require(request.choices.size in 1..MAX_SELECTIONS && request.choices.distinctBy { it.sha512 }.size == request.choices.size)
+        // Read before the check result, so the plan can never name a newer inventory than the one it was built from.
+        val scan = inventory.acceptedSnapshot(serverId)
         val view = updates.view(serverId)
         if (view.checkedAt == null || view.stale) return ModUpdatePreview(problems = listOf("The inventory changed; check for updates again"))
         val problems = mutableListOf<String>()
@@ -106,7 +108,7 @@ class ModUpdatePlans(
         val changes = withDependencies(target, view.entries, selected, problems)
         checkResult(view.entries, changes, problems)
         if (problems.isNotEmpty()) return ModUpdatePreview(problems = problems.distinct())
-        return ModUpdatePreview(store(actor, serverId, view, changes))
+        return ModUpdatePreview(store(actor, scan, view, changes))
     }
 
     private fun select(
@@ -141,7 +143,8 @@ class ModUpdatePlans(
                 present += dependency.projectId
                 val release = if (changes.size - selected.size < MAX_ADDITIONS) discovery.newestStable(dependency.projectId, target) else null
                 if (release == null) {
-                    problems += "Required project ${dependency.projectId} has no stable release that can be installed automatically"
+                    problems += "Required project ${dependency.projectId} could not be added automatically. " +
+                        "It may have no stable Modrinth release, or Modrinth did not answer; try again later"
                 } else {
                     changes += Change(dependency.projectId, release, null)
                 }
@@ -211,12 +214,13 @@ class ModUpdatePlans(
 
     private fun store(
         actor: String,
-        serverId: String,
+        scan: String,
         view: ModUpdateView,
         changes: List<Change>
     ): UpdatePlan {
+        val serverId = view.serverId
         val server = inventory.server(serverId)
-        val snapshot = inventory.committedSnapshot(inventory.acceptedSnapshot(serverId))
+        val snapshot = inventory.committedSnapshot(scan)
         val now = Instant.now().truncatedTo(ChronoUnit.MICROS)
         val plan =
             UpdatePlan(

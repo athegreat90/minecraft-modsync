@@ -269,6 +269,8 @@ class ModUpdateJobs(
     ) {
         val job = store.lockJob(uuid(jobId))?.takeIf { it.agentId == agentId } ?: notFound()
         requireState(report.fence == job.fence && report.generation == job.generation, "This claim is no longer current")
+        // The agent repeats a final report whose answer it never received.
+        if (report.state == job.state && job.report?.state == report.state && job.state !in TRANSITIONS) return
         requireState(report.state in TRANSITIONS[job.state].orEmpty(), "A ${job.state} job cannot become ${report.state}")
         val finished = report.state in FINISHED_STATES
         val trimmed = report.copy(detail = report.detail?.take(MAX_DETAIL), currentFile = report.currentFile?.take(MAX_DETAIL))

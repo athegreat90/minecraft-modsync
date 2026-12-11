@@ -212,6 +212,16 @@ interface MinecraftServerRepository : JpaRepository<MinecraftServer, String> {
     fun activeUpdateJobs(server: String): Long
 
     /**
+     * Withdraws the permission to update a server and forgets what its previous agent could do.
+     *
+     * @param server Server UUID.
+     * @return Number of rows changed.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE minecraft_servers SET updates_allowed=FALSE, agent_capabilities=NULL WHERE id=:server", nativeQuery = true)
+    fun resetUpdatePermission(server: String): Int
+
+    /**
      * Ends the unfinished update jobs of a revoked agent. A job that had not touched any file is cancelled; any other
      * one needs a person to look at the directory and keeps blocking the server.
      *
