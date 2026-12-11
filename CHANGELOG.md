@@ -6,6 +6,12 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+CI only; no application change.
+
+### Fixed
+
+- **A Maven Central HTTP 429 failed pull request validation** until someone re-ran it. Validation now retries through the Google Maven mirror, as releases already did. Both use `scripts/ci/gradle_retry.py`, which retries only when Gradle could not download from a repository, never for compile, test, formatting or dependency verification failures. See `docs/development/DEPENDENCY_RESOLUTION.md`.
+
 ## [0.16.2] - 2026-12-10
 
 No server API or database schema change; nothing to migrate. `auto.json` gains an optional `lastReason` field that older clients ignore.
