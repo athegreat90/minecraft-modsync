@@ -41,7 +41,7 @@ class AgentScanTest {
     private lateinit var server: TestHttpsServer
     private lateinit var state: Path
     private lateinit var mods: Path
-    private val controlPlane = UUID.randomUUID().toString()
+    private var controlPlane = UUID.randomUUID().toString()
     private val agentId = UUID.randomUUID().toString()
     private val serverId = UUID.randomUUID().toString()
     private var generation = 1L
@@ -156,9 +156,19 @@ class AgentScanTest {
         assertEquals(0, cli("update").first)
         assertTrue("FAILED" in bodies.single { it.first == "/api/v1/agent/update-jobs/$jobId/reports" }.second)
 
+        // Trusting another control plane does not carry the permission to change files over to it.
+        assertEquals(0, cli("setup", "--server-url", server.endpoint, "--trust-server-id", controlPlane).first)
+        assertEquals(setOf("main"), allowedAliases())
+        controlPlane = UUID.randomUUID().toString()
+        assertEquals(0, cli("setup", "--server-url", server.endpoint, "--trust-server-id", controlPlane).first)
+        assertEquals(emptySet(), allowedAliases())
+
+        assertEquals(0, cli("map", "main", mods.toString(), "--allow-updates", "--world", world.toString()).first)
         assertEquals(0, cli("map", "main", mods.toString()).first)
-        assertFalse("world" in Files.readString(state.resolve("config.json")).substringAfter("\"worlds\"", ""))
+        assertEquals(emptySet(), allowedAliases())
     }
+
+    private fun allowedAliases() = wire.decodeFromString(AgentConfig.serializer(), Files.readString(state.resolve("config.json"))).worlds.keys
 
     /** A first scan uploads and commits the inventory, and an unchanged second scan only confirms it. */
     @Test

@@ -112,7 +112,8 @@ class Agent : Runnable {
     /**
      * Configures the endpoint after the server identity was explicitly trusted.
      *
-     * An existing agent identity and mappings are kept; credentials are kept only when the control-plane identity is unchanged.
+     * An existing agent identity and mappings are kept; credentials and the permission to update mods are kept only when
+     * the control-plane identity is unchanged.
      *
      * @param endpoint Base HTTPS URL of the server.
      * @param trust Control-plane UUID verified out of band.
@@ -125,9 +126,10 @@ class Agent : Runnable {
         val capabilities = Api(endpoint, component = "agent").capabilities()
         require(capabilities.controlPlaneId == uuid(trust)) { "Server identity does not match explicit trust" }
         val old = if (Files.exists(configFile)) config() else null
-        val credentials = old?.takeIf { it.controlPlaneId == capabilities.controlPlaneId }?.credentials
+        // Credentials and the permission to change files were given to one control plane; another one must get them again.
+        val same = old?.takeIf { it.controlPlaneId == capabilities.controlPlaneId }
         val agentId = old?.agentId ?: UUID.randomUUID().toString()
-        save(AgentConfig(endpoint.trimEnd('/'), capabilities.controlPlaneId, agentId, credentials, old?.mappings.orEmpty(), old?.worlds.orEmpty()))
+        save(AgentConfig(endpoint.trimEnd('/'), capabilities.controlPlaneId, agentId, same?.credentials, old?.mappings.orEmpty(), same?.worlds.orEmpty()))
         println("Endpoint configured; identity preserved")
     }
 

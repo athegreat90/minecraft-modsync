@@ -35,7 +35,7 @@ docker compose --env-file .env -f compose.yaml -f compose.updates.yaml up -d
 
 4. In the web interface, open the server, go to **Mod updates** and enable updates.
 
-While Minecraft runs, an approved job waits. The agent detects this through the lock the server holds on `world/session.lock`, and holds a shared lock on it while changing files, so a server started during an update exits with "already locked" and can be started again afterwards. If the lock file is missing, unreadable or on a network file system, nothing is changed. Rolling back restores mod files only, not the world: back up the world before updating.
+While Minecraft runs, an approved job waits. The agent detects this through the lock the server holds on `world/session.lock`, and holds a shared lock on it from the first download until the new inventory is uploaded, so a server started during an update exits with "already locked" and can be started again afterwards. Do not start the server while a job is in progress: Minecraft loads its mods before it takes the world lock, so a server that is just starting is not yet detected. If the lock file is missing, unreadable or on a network file system, nothing is changed. Rolling back restores mod files only, not the world: back up the world before updating.
 
 To switch it off, run `map survival /minecraft/SERVER_DIRECTORY/mods` without the flags and start the agent without the override.
 

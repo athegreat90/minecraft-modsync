@@ -285,6 +285,44 @@ class UpdateExecutorTest {
         assertEquals(3, Files.list(journals).use { it.count() })
     }
 
+    @Test
+    fun `failed attempts do not push out the backups of successful updates`() {
+        val first = claim()
+        run(first)
+        download = bytesOf(ModInfo("alpha", "3"))
+        repeat(3) {
+            // Rolled back automatically because the staged file disappears.
+            onReport = { report ->
+                if (report.state == APPLYING) Files.walk(mods.resolve(".modsync-staging")).use { all -> all.filter(Files::isRegularFile).forEach(Files::delete) }
+            }
+            run(claim(plan("alpha-2.jar", "alpha-3.jar")))
+            assertEquals(ROLLED_BACK, reports.last().state)
+        }
+        onReport = {}
+
+        run(claim(plan("alpha-2.jar", "alpha-3.jar")))
+
+        assertEquals(COMPLETED, reports.last().state)
+        assertTrue(Files.exists(journals.resolve(first.jobId).resolve("journal.json")))
+        assertEquals(2, Files.list(journals).use { it.count() })
+    }
+
+    @Test
+    fun `a lost progress report does not fail the job`() {
+        var lost = false
+        onReport = {
+            if (it.currentFile != null && !lost) {
+                lost = true
+                error("connection reset")
+            }
+        }
+
+        run(claim())
+
+        assertTrue(lost)
+        assertEquals(COMPLETED, reports.last().state)
+    }
+
     private fun plan(
         replaces: String = "alpha-1.jar",
         fileName: String = "alpha-2.jar"

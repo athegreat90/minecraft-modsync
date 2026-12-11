@@ -185,7 +185,8 @@ class UpdateExecutor(
         Files.createDirectories(work.resolve("backup"))
         val current = checkDirectory(plan, changes, target.mods, work)
         plan.operations.forEachIndexed { index, op ->
-            send(claim.jobId, UpdateReport(claim.fence, plan.generation, PREPARING, index, plan.operations.size, op.fileName))
+            // Progress only: a lost report must not fail the job, and a cancelled job is still refused at APPLYING.
+            runCatching { send(claim.jobId, UpdateReport(claim.fence, plan.generation, PREPARING, index, plan.operations.size, op.fileName)) }
             downloadMod(newHttp(), ExpectedDownload(op.url, op.size, op.sha512), staging.resolve(op.fileName))
         }
         checkDownloads(plan, changes, current, staging)
@@ -274,14 +275,18 @@ class UpdateExecutor(
         if (claim.kind == UpdateJobKind.UPDATE) prune(claim.plan.serverId)
     }
 
-    /** Keeps the backups of the newest updates of a server and deletes older ones. */
+    /**
+     * Keeps the backups of the newest applied updates of a server and deletes older ones, along with what failed
+     * attempts left behind. Only called once a job is complete, so no other job of the server is unfinished.
+     */
     private fun prune(serverId: String) {
         val folders = Files.list(journals).use { it.toList() }
-        folders
-            .filter { journal(it)?.serverId == serverId }
-            .sortedByDescending { Files.getLastModifiedTime(it.resolve("journal.json")) }
-            .drop(KEPT_BACKUPS)
-            .forEach(::delete)
+        val (applied, abandoned) =
+            folders
+                .mapNotNull { folder -> journal(folder)?.takeIf { it.serverId == serverId }?.let { folder to it.applied } }
+                .partition { it.second }
+        val old = applied.map { it.first }.sortedByDescending { Files.getLastModifiedTime(it.resolve("journal.json")) }.drop(KEPT_BACKUPS)
+        (old + abandoned.map { it.first }).forEach(::delete)
     }
 
     private fun report(
