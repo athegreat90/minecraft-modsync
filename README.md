@@ -76,6 +76,10 @@ Offline scans and diagnostics do not authenticate or claim current synchronizati
 
 Players can opt in per instance with `modsync auto enable` (see [usage](docs/USAGE.md)); the client then installs approved changes only while Minecraft is closed, keeps personal and unmanaged mods, and reports its verified inventory to Host B. Administrators see server mods, client coverage and publication history in the Angular administration interface at `/ui` on Host B (responsive for desktop and phone; sign in with a password, or with Google/GitHub after linking, see the [SSO setup guide](docs/security/SSO_SETUP.md)) and can choose an automatic publication policy per server. They also manage CLIENT accounts at `/ui/users`: create, search, disable or enable, reset a password and revoke sessions or devices. The interface is set in Roboto (SIL OFL 1.1), served by Host B itself, so the font needs no internet access and no font request ever goes to Google (see [provenance](frontend/src/styles/fonts/roboto/README.md)). Quality tooling (Detekt, Spotless, Dokka, JaCoCo, SonarQube) is described in [code quality](docs/development/CODE_QUALITY.md) and [SonarQube](docs/development/SONARQUBE.md).
 
+## Mod updates
+
+The web interface can check each server for compatible mod updates, preview the file changes and, if you opt the server's agent in, apply them with backups and rollback. Agents are read-only by default. Setup: [docker/agent/README.md](docker/agent/README.md#applying-mod-updates-optional).
+
 ## Documentation
 
 [**Project guide**](docs/GUIDE.md) · [**Command runbook**](docs/USAGE.md) · [Architecture](ARCHITECTURE.md) · [Distributed topology](DISTRIBUTED_ARCHITECTURE.md) · [Networking](NETWORKING.md) · [Migration](HOST_MIGRATION.md) · [Database](DATABASE.md) · [Docker](DOCKER.md) · [Security](SECURITY.md) · [Release process](RELEASES.md) · [Performance](CLIENT_PERFORMANCE.md) · [Repository strategy](REPOSITORY_STRATEGY.md) · [API](docs/architecture/API.md) · [Kotlin guidelines](docs/development/KOTLIN_GUIDELINES.md) · [Frontend](docs/development/FRONTEND.md) · [SSO setup](docs/security/SSO_SETUP.md)

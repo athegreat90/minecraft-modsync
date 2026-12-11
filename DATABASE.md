@@ -22,6 +22,15 @@ Restoration validation must check Flyway history, control-plane UUID, user login
 
 Keep major-version upgrades separate from relocation. Roll back by stopping destination writers before restoring routing to the original database/application pair. If destination writes occurred, reconcile or restore those changes first; never let two unfenced control planes accept writes independently.
 
+## Mod updates (V11, V12)
+
+- `mod_update_check` (V11): the last check of each server (the snapshot it was made from and the results as JSON).
+- `mod_update_plan` (V12): immutable previews, valid for 30 minutes.
+- `mod_update_job` (V12): jobs with state, fence, lease and last report. `idempotency_key` is unique, and the unique `active_server` column enforces one unfinished job per server.
+- `minecraft_servers.updates_allowed` and `agent_capabilities` (V12): the administrator's switch and what the assigned agent says it can do.
+
+Both migrations only add tables and columns, so the previous application version keeps working against the migrated schema.
+
 ## Unresolved files of an evaluation (V10)
 
 `publication_history.unresolved` (nullable `TEXT`) holds, as a JSON object of file name to `NEEDS_REVIEW` or `PENDING_PROVIDER`, the files an evaluation could not judge and why. The server page reads it for the newest evaluation of the accepted snapshot to tell a file only a person can classify from one automatic publication is still settling. Rows written before the migration have none, which reads as "not known". The migration only adds a column; to roll back, back up the database, deploy the previous server image, drop the column and delete the version 10 row from `flyway_schema_history`.

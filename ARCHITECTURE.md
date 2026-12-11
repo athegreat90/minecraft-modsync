@@ -41,6 +41,12 @@ Instance registration requires explicit game/loader metadata, checked against ma
 
 Modrinth (`modsync-modrinth`) and the optional CurseForge (`modsync-curseforge`) share the HTTP, retry and cache rules of `ProviderHttp` in `modsync-protocol`. The provider of an artifact is derived, not serialized: ids starting with `curseforge:` are CurseForge, any other artifact with a download URL is Modrinth, and the rest are unknown. So neither the protocol nor the database changed. A CurseForge artifact has no download URL, only `pageUrl`, which makes it a manual install on clients. A CurseForge dependency is satisfied by a Modrinth artifact only when CurseForge confirms that exact file belongs to the project.
 
+## Mod updates
+
+`server/modupdate` discovers updates (`ModUpdateDiscovery`, using the same provider resolution as publication), turns a selection into an immutable `UpdatePlan` bound to one inventory snapshot (`ModUpdatePlans`) and runs the job lifecycle (`ModUpdateJobs`). The pure rule for "is this candidate newer" is `domain/ModUpdate.kt`: a later publish date and a higher parsed version, otherwise manual review.
+
+The agent polls for jobs; the server never connects to it. `UpdateExecutor` orders the work so that it can always be undone: download and verify into `mods/.modsync-staging`, back up originals into the agent state, write a journal, have the server accept `APPLYING`, then swap files. `ModDirectoryTransaction` (in `modsync-scanner`) holds those file operations for both the agent and the client installer. `ServerStoppedGuard` holds a shared lock on the world's `session.lock`, which a running Minecraft server locks exclusively.
+
 ## User-created mods
 
 `usercreated/` is the registry of personally developed mods. `AutoPublicationService` asks it (the `UserCreatedLookup` port) before any external identification: a scanned file whose loader and mod id set match an enabled registration is never sent to Modrinth and becomes a manual artifact (`user-created:<id>`, no download URL). Under `TRUSTED_AUTO` the registration classification applies and is recorded as a per-file approval; `REVIEW_UNKNOWN` still needs the approval of the exact hash; `MANUAL` is unchanged. A declared Minecraft range that excludes the server version keeps the file in review; a jar declaring none (Fabric) is accepted. The server page reads the same matching through `describe`, which records nothing; the screens are `features/user-created` in the Angular app.

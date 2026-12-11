@@ -528,6 +528,26 @@ Notes:
 - `MODSYNC_CLIENT` overrides the client launcher used by phase 2.
 - The scripts were syntax-checked (zsh `-n`, PowerShell parser) and their `--help`/argument validation exercised, but a live end-to-end deployment has not been run.
 
+## Mod updates
+
+Open a server in the dashboard and choose **Mod updates**.
+
+1. **Check for updates.** Results are stored and marked stale when the server's inventory changes. *Check again without cache* asks the providers again.
+2. **Select** stable updates (all at once or one by one). Pre-releases have to be ticked individually.
+3. **Preview.** Shows what is replaced and what is added (required dependencies), or why the selection cannot be installed. Nothing changes.
+4. **Approve and apply.** Needs *Enable updates* on that page and an agent configured to write ([docker/agent/README.md](../docker/agent/README.md#applying-mod-updates-optional)). The job waits until Minecraft is stopped; stop it yourself and start it again when the job says *Completed*.
+5. **Roll back** restores the mod files of the latest completed update. It does not restore the world, so back up the world before updating.
+
+| Job state | Meaning | What you can do |
+|---|---|---|
+| Queued, Waiting for server stop, Preparing | No file has changed | Cancel |
+| Applying, Reconciling | Files are changing or the new inventory is uploading | Wait; do not start Minecraft |
+| Completed | Installed; the *Publication* line says whether clients got it | Roll back |
+| Rolled back | The originals are in place | Preview again |
+| Manual intervention required | The agent could not finish or undo safely | Check the `mods` folder, then *Close job* |
+
+Whether clients receive an update follows the server's publication policy, as for any inventory change.
+
 ## Administration dashboard
 
 Host B serves the Angular administration interface at `https://<host-b>/ui` (sign in at `/ui/login` with an `ADMIN` account such as the bootstrap admin, or with Google/GitHub after linking the provider on the Account page; see [SSO setup](security/SSO_SETUP.md)). It works on phones as well as desktops. It shows servers, inventory freshness, scanned mods and their approval state (including `Modrinth verified` or `CurseForge verified` for exact files a publication already verified, `Unknown provider` for the others, `Auto-resolved` for approvals automatic publication recorded, and `Temporary failure` when the last attempt could not reach a mod provider and nothing was published since), the latest manifest, the client coverage matrix and publication history. Administrators can change a server's publication policy, approve a mod's classification with a reason, and request re-evaluation of automatic publication. A publication that failed only because a mod provider was unavailable is retried automatically (after 5 minutes, doubling up to once an hour), unless a manifest has been published since the failed attempt began. Manifest preview and publish remain API operations. The interface runs no commands.
