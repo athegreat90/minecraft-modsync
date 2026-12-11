@@ -4,12 +4,14 @@ import de.alexandermora.modsync.domain.Artifact
 import de.alexandermora.modsync.domain.Classification
 import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.domain.sha512
+import de.alexandermora.modsync.fixtures.FakeHttpClient
 import de.alexandermora.modsync.fixtures.Fixtures
 import de.alexandermora.modsync.protocol.secureWrite
 import de.alexandermora.modsync.protocol.wire
 import de.alexandermora.modsync.resolver.Resolver
 import de.alexandermora.modsync.scanner.Scanner
 import de.alexandermora.modsync.scanner.fileHash
+import de.alexandermora.modsync.scanner.validateArchive
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
