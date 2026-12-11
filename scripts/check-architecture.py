@@ -11,6 +11,8 @@ for name in ('agent','client'):
     source=(root/f'docker/{name}/compose.yaml').read_text() if name=='agent' else ''
     assert 'docker.sock' not in source
     if name=='agent': assert ':ro' in source and 'ports:' not in source
+updates=(root/'docker/agent/compose.updates.yaml').read_text()
+assert not any(word in updates for word in ('ports:','docker.sock','privileged','cap_add','user:','read_only: false'))
 server=(root/'docker/server/compose.yaml').read_text()
 assert '5432' not in server and 'mariadb:11.4.14' in server
 # YAML splits an unquoted flow item at its commas, which turns tmpfs options into extra mount paths.

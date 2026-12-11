@@ -14,6 +14,7 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
 import java.time.Duration
+import java.util.UUID
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -110,8 +111,9 @@ class ModDirectoryTransaction(
             if (it.before == null) {
                 Files.deleteIfExists(file)
             } else {
-                val temp = Files.createTempFile(mods, ".rollback-", ".tmp")
-                Files.copy(backups.resolve(it.fileName), temp, REPLACE_EXISTING)
+                // Not createTempFile: it makes owner-only files, which a Minecraft server running as another user cannot read.
+                val temp = mods.resolve(".rollback-${UUID.randomUUID()}.tmp")
+                Files.copy(backups.resolve(it.fileName), temp)
                 Files.move(temp, file, ATOMIC_MOVE, REPLACE_EXISTING)
             }
         }

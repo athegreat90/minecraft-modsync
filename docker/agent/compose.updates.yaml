@@ -1,0 +1,11 @@
+# Opt-in override that lets the agent apply approved mod updates to ONE server:
+#   docker compose --env-file .env -f compose.yaml -f compose.updates.yaml up -d
+# Everything else stays as in compose.yaml: non-root, read-only root filesystem, no capabilities, no ports.
+services:
+  agent:
+    # Group that owns the Minecraft files, for write access to mods and read access to the world lock.
+    group_add:
+      - ${MINECRAFT_GID:?Set the group id that owns the Minecraft server files}
+    volumes:
+      # Both paths are relative to MINECRAFT_SERVERS_PATH, for example "survival".
+      - ${MINECRAFT_SERVERS_PATH:?}/${MODSYNC_UPDATE_SERVER:?Set the server directory to allow updates for}/mods:/minecraft/${MODSYNC_UPDATE_SERVER}/mods:rw

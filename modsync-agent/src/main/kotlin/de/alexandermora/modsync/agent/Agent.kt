@@ -16,6 +16,8 @@ import java.util.UUID
 import kotlin.random.Random
 import kotlin.system.exitProcess
 
+private const val UPDATE_POLL_MS = 30_000L
+
 private val logger =
     run {
         System.setProperty("kotlin-logging.logStartupMessage", "false") // keep CLI stderr free of the library banner
@@ -30,8 +32,16 @@ private val logger =
  * @property agentId Stable agent UUID presented at enrollment.
  * @property credentials Issued agent credentials, or null before enrollment.
  * @property mappings Local `mods` directory real paths keyed by server-assigned alias.
+ * @property worlds World directory real paths of the aliases whose mods this agent may change; empty keeps it read-only.
  */
-@Serializable data class AgentConfig(val endpoint: String, val controlPlaneId: String, val agentId: String, val credentials: Credentials? = null, val mappings: Map<String, String> = emptyMap())
+@Serializable data class AgentConfig(
+    val endpoint: String,
+    val controlPlaneId: String,
+    val agentId: String,
+    val credentials: Credentials? = null,
+    val mappings: Map<String, String> = emptyMap(),
+    val worlds: Map<String, String> = emptyMap()
+)
 
 /**
  * Snapshot persisted before delivery so a failed upload is retried with the identical inventory.
@@ -56,8 +66,8 @@ private val logger =
 /**
  * Picocli root command of the outbound-only agent; its subcommands are the annotated member functions.
  *
- * The agent only reads the local `mods` directories (never executing or extracting JARs, refusing
- * symlinks) and only makes outbound HTTPS calls to the server.
+ * The agent never executes or extracts JARs, refuses symlinks and only makes outbound HTTPS calls. It only reads the
+ * local `mods` directories, except those explicitly mapped with `--allow-updates`.
  */
 @Command(name = "modsync-agent", mixinStandardHelpOptions = true, description = ["Outbound-only Minecraft inventory scanner"])
 class Agent : Runnable {
@@ -115,7 +125,9 @@ class Agent : Runnable {
         val capabilities = Api(endpoint, component = "agent").capabilities()
         require(capabilities.controlPlaneId == uuid(trust)) { "Server identity does not match explicit trust" }
         val old = if (Files.exists(configFile)) config() else null
-        save(AgentConfig(endpoint.trimEnd('/'), capabilities.controlPlaneId, old?.agentId ?: UUID.randomUUID().toString(), old?.takeIf { it.controlPlaneId == capabilities.controlPlaneId }?.credentials, old?.mappings ?: emptyMap()))
+        val credentials = old?.takeIf { it.controlPlaneId == capabilities.controlPlaneId }?.credentials
+        val agentId = old?.agentId ?: UUID.randomUUID().toString()
+        save(AgentConfig(endpoint.trimEnd('/'), capabilities.controlPlaneId, agentId, credentials, old?.mappings.orEmpty(), old?.worlds.orEmpty()))
         println("Endpoint configured; identity preserved")
     }
 
@@ -145,17 +157,54 @@ class Agent : Runnable {
      *
      * @param alias Mapping name matching `[A-Za-z0-9_-]{1,100}`.
      * @param mods Existing local mods directory.
+     * @param allowUpdates Let approved update jobs change this directory; needs [world]. Omitting it makes the mapping read-only.
+     * @param world World directory of that server, used to make sure it is stopped before any file changes.
      */
     @Command(name = "map")
     fun map(
         @Parameters(index = "0") alias: String,
-        @Parameters(index = "1") mods: Path
+        @Parameters(index = "1") mods: Path,
+        @Option(names = ["--allow-updates"]) allowUpdates: Boolean = false,
+        @Option(names = ["--world"]) world: Path? = null
     ) {
         require(alias.matches(Regex("[A-Za-z0-9_-]{1,100}")))
         require(Files.isDirectory(mods) && !Files.isSymbolicLink(mods))
+        require(allowUpdates == (world != null)) { "--allow-updates and --world go together" }
+        require(world == null || (Files.isDirectory(world) && !Files.isSymbolicLink(world)))
         val c = config()
-        save(c.copy(mappings = c.mappings + (alias to mods.toRealPath().toString())))
-        println("Local mapping configured")
+        val worlds = if (world == null) c.worlds - alias else c.worlds + (alias to world.toRealPath().toString())
+        save(c.copy(mappings = c.mappings + (alias to mods.toRealPath().toString()), worlds = worlds))
+        println(if (world == null) "Local mapping configured (read-only)" else "Local mapping configured; updates allowed")
+    }
+
+    /** Applies the pending update job of this agent, if there is one, then returns. */
+    @Command(name = "update")
+    fun update() {
+        exclusively { updateUnlocked() }
+    }
+
+    /** Claims and runs an update job; does nothing, not even a request, while no mapping allows updates. The caller holds the lock. */
+    private fun updateUnlocked() {
+        val c = config()
+        if (c.worlds.isEmpty()) return
+        val api = api(c)
+        val claim = wire.decodeFromString<UpdateClaimResponse>(api.request("/api/v1/agent/update-jobs/claim", "POST")).job ?: return
+        val assignments = wire.decodeFromString<List<Assignment>>(api.request("/api/v1/agent/assignments"))
+        val assignment = assignments.find { it.serverId == claim.plan.serverId && it.generation == claim.plan.generation }
+        val target =
+            assignment?.mapping?.let { alias ->
+                val mods = c.mappings[alias]
+                val world = c.worlds[alias]
+                if (mods != null && world != null) UpdateTarget(Path.of(mods), Path.of(world)) else null
+            }
+        val executor =
+            UpdateExecutor(
+                stateDir.resolve("updates"),
+                { jobId, report -> api.request("/api/v1/agent/update-jobs/${uuid(jobId)}/reports", "POST", wire.encodeToString(report)) },
+                { serverId -> scanUnlocked(serverId)[serverId] }
+            )
+        Files.createDirectories(stateDir.resolve("updates"))
+        executor.run(claim, target)
     }
 
     /**
@@ -173,17 +222,22 @@ class Agent : Runnable {
     /**
      * Runs one scan pass while holding an exclusive lock file in the state directory.
      *
-     * The lock file is opened without following symlinks, and a second concurrent scan fails immediately.
+     * The lock file is opened without following symlinks, and a second concurrent run fails immediately.
      *
      * @param serverId Restrict the pass to one assigned server; all assignments otherwise.
      */
     private fun scanOnce(serverId: String?) {
+        exclusively { scanUnlocked(serverId) }
+    }
+
+    /** Runs an action while holding the agent lock, so a scan never sees a half-applied update. */
+    private fun exclusively(action: () -> Unit) {
         Files.createDirectories(stateDir)
         val lockPath = stateDir.resolve("agent.lock")
         require(!Files.isSymbolicLink(lockPath))
         java.nio.channels.FileChannel.open(lockPath, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE, java.nio.file.LinkOption.NOFOLLOW_LINKS).use { channel ->
-            val lock = channel.tryLock() ?: error("Another scan is running")
-            lock.use { scanUnlocked(serverId) }
+            val lock = channel.tryLock() ?: error("Another scan or update is running")
+            lock.use { action() }
         }
     }
 
@@ -195,8 +249,9 @@ class Agent : Runnable {
      * acknowledged the matching digest. Local files are only read, never executed or modified.
      *
      * @param serverId Restrict the pass to one assigned server; all assignments otherwise.
+     * @return Scan ids uploaded in this pass, by server; unchanged inventories are absent.
      */
-    private fun scanUnlocked(serverId: String?) {
+    private fun scanUnlocked(serverId: String?): Map<String, String> {
         var c = config()
         var api = api(c)
         if (Instant.parse(checkNotNull(c.credentials) { "Agent credentials are missing" }.expiresAt).isBefore(Instant.now().plusSeconds(86400))) {
@@ -205,8 +260,11 @@ class Agent : Runnable {
             save(c)
             api = api(c)
         }
-        api.request("/api/v1/agent/heartbeat", "POST", wire.encodeToString(Heartbeat()))
         val assignments = wire.decodeFromString<List<Assignment>>(api.request("/api/v1/agent/assignments"))
+        // The server replaces what it knows with every heartbeat, so both carry the capabilities.
+        val capabilities = assignments.filter { it.mapping in c.worlds }.associate { it.serverId to AgentCapability.entries.toSet() }
+        api.request("/api/v1/agent/heartbeat", "POST", wire.encodeToString(Heartbeat(capabilities = capabilities)))
+        val uploaded = mutableMapOf<String, String>()
         if (serverId != null) require(assignments.any { it.serverId == uuid(serverId) }) { "Server not assigned" }
         val confirmations = mutableListOf<ScanConfirmation>()
         for (assignment in assignments.filter { serverId == null || it.serverId == serverId }) {
@@ -251,17 +309,20 @@ class Agent : Runnable {
             secureWrite(progressFile, wire.encodeToString(AgentProgress(assignment.generation, ack.sequence, ack.digest, ack.committedAt, hashed)))
             confirmations += ScanConfirmation(assignment.serverId, assignment.generation, ack.digest)
             Files.deleteIfExists(pendingFile)
+            uploaded[assignment.serverId] = delivery.begin.scanId
             logger.info { "Committed inventory: ${assignment.serverId} revision ${ack.sequence}" }
         }
-        api.request("/api/v1/agent/heartbeat", "POST", wire.encodeToString(Heartbeat(scans = confirmations)))
+        api.request("/api/v1/agent/heartbeat", "POST", wire.encodeToString(Heartbeat(scans = confirmations, capabilities = capabilities)))
         secureWrite(stateDir.resolve("healthy-at"), Instant.now().toString())
+        return uploaded
     }
 
     /**
      * Scans repeatedly until interrupted, retrying failed passes with capped exponential backoff and jitter.
      *
      * Pending inventories stay persisted between attempts, so retries re-deliver the same snapshot.
-     * Gives up after eight consecutive failures so a supervisor can surface the problem.
+     * Gives up after eight consecutive failures so a supervisor can surface the problem. Between passes, update jobs are
+     * picked up every 30 seconds when a mapping allows updates.
      *
      * @param interval Seconds between successful passes, within 30..86400.
      */
@@ -285,7 +346,23 @@ class Agent : Runnable {
             }
             if (failures >= 8) error("Retry budget exhausted; inspect credentials and connectivity before restarting")
             val delay = if (failures == 0) interval * 1000 else minOf(300000L, 1000L shl failures)
-            Thread.sleep(delay + Random.nextLong(0, maxOf(1L, delay / 10)))
+            pause(delay + Random.nextLong(0, maxOf(1L, delay / 10)))
+        }
+    }
+
+    /** Waits until the next scan, looking for update jobs on the way. A failed update is retried; it never stops the loop. */
+    private fun pause(millis: Long) {
+        var left = millis
+        while (left > 0) {
+            try {
+                exclusively { updateUnlocked() }
+            } catch (e: Exception) {
+                if (e is InterruptedException) throw e
+                logger.warn { "Update job could not be processed (${e.javaClass.simpleName})" }
+            }
+            val slice = minOf(left, UPDATE_POLL_MS)
+            Thread.sleep(slice)
+            left -= slice
         }
     }
 
