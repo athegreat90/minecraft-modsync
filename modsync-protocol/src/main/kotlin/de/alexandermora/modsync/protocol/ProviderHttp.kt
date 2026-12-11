@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.LongAdder
 import kotlin.random.Random
 
 /** User agent ModSync identifies itself with to mod providers. */
-const val PROVIDER_USER_AGENT = "Minecraft-ModSync/0.16.2 (self-hosted mod inventory)"
+const val PROVIDER_USER_AGENT = "Minecraft-ModSync/0.17.0 (self-hosted mod inventory)"
 
 /** How long a provider answer is reused. */
 const val PROVIDER_CACHE_MILLIS = 3_600_000L
@@ -177,9 +177,13 @@ class ProviderHttp(
      * A GET answered from the cache for one hour. Failures are never cached.
      *
      * @param path Path relative to the endpoint.
+     * @param fresh Ask the provider even when the response is cached, and cache the new answer.
      * @return The parsed response.
      */
-    fun get(path: String): JsonElement = cached(path) ?: send(path).also { responses.put(path, it) }
+    fun get(
+        path: String,
+        fresh: Boolean = false
+    ): JsonElement = cached(path).takeUnless { fresh } ?: send(path).also { responses.put(path, it) }
 
     /**
      * Sends one request, retrying what may pass.

@@ -146,6 +146,7 @@ class AgentService(
     @Transactional fun revoke(actor: String, id: String) {
         agents.revoke(uuid(id))
         credentials.deleteBySubject(id)
+        servers.endUpdateJobsOf(id)
         audit.record(actor, "agent-revoked", id)
     }
 
@@ -195,6 +196,7 @@ class AgentService(
      *
      * Locks the server and increments its generation and resets the sequence, which fences off in-flight uploads
      * of the previous agent (see InventoryService.ownership). Lock order: server first, matching snapshot begin.
+     * Mod updates are switched off again, because they were allowed for the previous agent's directory.
      *
      * @param actor Administrator recorded in the audit log.
      * @param serverId Server UUID.
@@ -205,11 +207,13 @@ class AgentService(
         require(transfer.mapping.matches(MAPPING_PATTERN))
         val server = servers.lockById(uuid(serverId)) ?: notFound()
         found(agents.existsByIdAndRevokedFalse(uuid(transfer.agentId)))
+        requireState(servers.activeUpdateJobs(server.id) == 0L, "A mod update of this server is unfinished")
         server.agentId = transfer.agentId
         server.mappingName = transfer.mapping
         server.generation += 1
         server.sequenceNo = 0
         servers.saveAndFlush(server)
+        servers.resetUpdatePermission(serverId)
         audit.record(actor, "assignment-transferred", serverId)
         return Assignment(serverId, transfer.agentId, server.generation, transfer.mapping)
     }

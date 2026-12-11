@@ -432,6 +432,14 @@ class PublicationIntegrationTest : PublicationFixture() {
         val manifests = FakeManifests(Manifest(server, 1, "1.21.1", "neoforge", null, listOf(artifact("p", hashA, Classification.CLIENT_REQUIRED)), "t", "d"))
         assertEquals("PUBLISHED", evaluate(service(manifests), scan))
         assertEquals(2L, manifests.published.single().revision)
+        // The replaced version is gone, so clients never end up with both.
+        assertEquals(
+            listOf(hashB),
+            manifests.published
+                .single()
+                .artifacts
+                .map { it.sha512 }
+        )
         assertEquals(Classification.CLIENT_REQUIRED.name, inventory.overridesFor(server).getValue(hashB).classification)
         val record = persistence.history(server, 10).single()
         assertEquals("system:auto-publish", record.actor)

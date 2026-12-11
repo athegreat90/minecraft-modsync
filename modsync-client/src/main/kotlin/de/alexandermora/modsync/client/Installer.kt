@@ -13,12 +13,9 @@ import java.nio.file.*
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption.*
-import java.net.URI
 import java.net.http.*
 import java.time.Duration
 import java.util.UUID
-import java.util.zip.ZipFile
-import java.util.zip.CRC32
 
 /**
  * Explicit game/loader target of an instance, stored in `.modsync/instance.json`.
@@ -167,22 +164,14 @@ class Installer(
         val changes=plan.operations.filter { it.kind in FILE_CHANGES }
         val id=UUID.randomUUID().toString(); val session=stateDir.resolve(id); directory(session); val backups=session.resolve("backup"); directory(backups)
         val journal=InstallJournal(id, changes.map { JournalEntry(it.fileName, before.find { e -> e.fileName == it.fileName }?.sha512, it.artifact?.sha512) }, old)
-        changes.forEach { op -> op.artifact?.let { download(it, session.resolve(op.fileName)) } }
+        changes.forEach { op -> op.artifact?.let { downloadMod(newHttp(), ExpectedDownload(it.url, it.size, it.sha512), session.resolve(op.fileName)) } }
         require(inventoryDigest(Scanner().scan(mods)) == plan.localDigest) { "Inventory changed during downloads" }
         requireNoDuplicateMods(session, before, changes)
-        changes.forEach { operation ->
-            val entry=journal.entries.first { it.fileName == operation.fileName }
-            if (entry.before != null) { Files.copy(path(entry.fileName), backups.resolve(entry.fileName)); require(fileHash(backups.resolve(entry.fileName)) == entry.before) }
-        }
+        val transaction=ModDirectoryTransaction(mods, session, backups)
+        transaction.backUp(journal.fileChanges())
         secureWrite(journalPath, wire.encodeToString(journal))
         runCatching {
-            changes.forEach { operation ->
-                val p=path(operation.fileName)
-                val oldHash=journal.entries.first { it.fileName == operation.fileName }.before
-                require(if (oldHash == null) !Files.exists(p, NOFOLLOW_LINKS) else Files.exists(p, NOFOLLOW_LINKS) && fileHash(p) == oldHash) { "File changed during apply" }
-                if (operation.kind in REMOVALS) Files.delete(p)
-                else Files.move(session.resolve(operation.fileName), p, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            }
+            transaction.apply(journal.fileChanges())
             val verified=plan.operations.filter { it.kind in setOf(OperationKind.KEEP, OperationKind.INSTALL, OperationKind.UPDATE) }
             val expected=verified.associate { it.fileName to requireNotNull(it.artifact) { "Missing artifact for ${it.fileName}" }.sha512 }
             expected.forEach { (name, sha512) -> require(fileHash(path(name)) == sha512); validateArchive(path(name)) }
@@ -235,23 +224,8 @@ class Installer(
      */
     private fun rollbackLocked() {
         require(!Files.isSymbolicLink(journalPath)); val journal=wire.decodeFromString<InstallJournal>(Files.readString(journalPath)); uuid(journal.id)
-        val backup=stateDir.resolve(journal.id).resolve("backup"); require(!Files.isSymbolicLink(backup) && !Files.isSymbolicLink(backup.parent))
-        // Validate every target before changing any file; never overwrite a later local edit.
-        journal.entries.forEach { entry ->
-            val target=path(entry.fileName)
-            val hash=if (Files.exists(target, NOFOLLOW_LINKS)) fileHash(target) else null
-            require(hash == null || hash == entry.before || hash == entry.after) { "Rollback would overwrite a locally modified file" }
-            if (entry.before != null) require(!Files.isSymbolicLink(backup.resolve(entry.fileName)) && fileHash(backup.resolve(entry.fileName)) == entry.before) { "Backup integrity failure" }
-        }
-        journal.entries.forEach { entry ->
-            val target=path(entry.fileName)
-            if (entry.before == null) Files.deleteIfExists(target)
-            else {
-                val temp=Files.createTempFile(mods, ".rollback-", ".tmp")
-                Files.copy(backup.resolve(entry.fileName), temp, StandardCopyOption.REPLACE_EXISTING)
-                Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            }
-        }
+        val session=stateDir.resolve(journal.id); require(!Files.isSymbolicLink(session))
+        ModDirectoryTransaction(mods, session, session.resolve("backup")).restore(journal.fileChanges())
         secureWrite(stateDir.resolve("managed.json"), wire.encodeToString(journal.previous)); Files.delete(journalPath)
     }
 /**
@@ -260,57 +234,9 @@ class Installer(
  * @return True when all files match; offline, so it does not prove the manifest is current.
  */
     fun verify(): Boolean = locked { val state=state(); require(state.manifest != null) { "No recorded synchronization" }; validateTarget(state.manifest); state.verifiedHashes.all { (name, hash) -> Files.exists(path(name), NOFOLLOW_LINKS) && fileHash(path(name)) == hash } }
-    /**
-     * Downloads an artifact from the official Modrinth CDN into a new file and validates it.
-     *
-     * Accepts only HTTPS without redirects, enforces the declared size, and checks the SHA-512 and
-     * archive integrity; the downloaded JAR is never executed.
-     *
-     * @param artifact Artifact with its URL, size and expected SHA-512.
-     * @param target File to create; it must not exist.
-     */
-    private fun download(artifact: Artifact, target: Path) {
-        val uri=URI(artifact.url ?: error("Manual artifact required"))
-        require(uri.scheme == "https" && uri.host == "cdn.modrinth.com" && uri.userInfo == null && uri.port in setOf(-1,443) && uri.path.startsWith("/data/")) { "Download must use official HTTPS Modrinth CDN" }
-        require(artifact.size in 1..536870912 && validHash(artifact.sha512))
-        val client=newHttp()
-        val response=client.send(HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(5)).header("User-Agent","Minecraft-ModSync/0.16.2").build(), HttpResponse.BodyHandlers.ofInputStream())
-        response.body().use { input ->
-            require(response.statusCode() == 200) { "Download failed: HTTP ${response.statusCode()}" }
-            Files.newOutputStream(target, CREATE_NEW, WRITE).use { output ->
-                val buffer=ByteArray(65536); var total=0L
-                while (true) { val n=input.read(buffer); if (n < 0) break; total += n; require(total <= artifact.size); output.write(buffer,0,n) }
-                require(total == artifact.size) { "Truncated artifact" }
-            }
-        }
-        require(fileHash(target) == artifact.sha512) { "Artifact hash mismatch" }
-        validateArchive(target)
-    }
 }
-/**
- * Checks that a downloaded file is an intact ZIP/JAR without extracting or executing it.
- *
- * Bounds the entry count and expanded size, and compares each entry size and CRC-32 against its header.
- *
- * @param path ZIP/JAR file to check.
- * @throws IllegalArgumentException when a limit is exceeded or integrity fails.
- */
-fun validateArchive(path: Path) {
-    ZipFile(path.toFile()).use { zip ->
-        require(zip.size() <= 100000); var expanded=0L
-        val entries=zip.entries()
-        while (entries.hasMoreElements()) {
-            val entry=entries.nextElement(); if (entry.isDirectory) continue
-            require(entry.size in 0..1073741824)
-            val crc=CRC32(); var size=0L
-            zip.getInputStream(entry).use { input ->
-                val buffer=ByteArray(65536)
-                while (true) { val n=input.read(buffer); if (n<0) break; size+=n; expanded+=n; require(expanded<=1073741824); crc.update(buffer,0,n) }
-            }
-            require(size == entry.size && crc.value == entry.crc) { "Archive integrity failure" }
-        }
-    }
-}
+
+private fun InstallJournal.fileChanges() = entries.map { FileChange(it.fileName, it.before, it.after) }
 
 private val REMOVALS = setOf(OperationKind.REMOVE_MANAGED, OperationKind.QUARANTINE_DUPLICATE)
 private val FILE_CHANGES = REMOVALS + setOf(OperationKind.INSTALL, OperationKind.UPDATE)

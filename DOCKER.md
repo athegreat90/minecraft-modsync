@@ -14,6 +14,10 @@ A conventional dev include exists at `docker/dev/compose.yaml`; the meaningful d
 
 Troubleshoot DNS and HTTPS from each host independently, then identity/authentication, mapping permissions and database readiness. Never solve a permission failure by mounting the Docker socket or making all Minecraft files writable.
 
+## Writable agent (opt-in)
+
+`docker/agent/compose.yaml` mounts the Minecraft directory read-only. `compose.updates.yaml` adds one writable mount, the `mods` directory of one server, and the group that owns it. Everything else is unchanged: non-root, read-only root filesystem, no capabilities, no ports, no Docker socket.
+
 ## Dependency mirror (integration test only)
 
 Both Dockerfiles accept an optional `MAVEN_MIRROR_URL` build argument, searched before Maven Central (see `settings.gradle.kts`). Only `scripts/integration/distributed.py` sets it, to `https://maven-central.storage-download.googleapis.com/maven2/`, a Google-hosted mirror that Google does not officially support. Set the environment variable `MAVEN_MIRROR_URL` to empty to run the test against Central only. Do not set it for images you publish or deploy. `release.yaml` also sets it, but only from the second Gradle attempt after a transient Central failure; the jars it builds are checked against `gradle/verification-metadata.xml`, and the published images are built from those jars, not from the mirror.

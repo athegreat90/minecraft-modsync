@@ -6,7 +6,16 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
-CI only; no application change.
+## [0.17.0] - 2026-12-11
+
+Database migrations `V11` and `V12` are additive and run on server start. Protocol stays 1: older agents keep scanning and older servers ignore the new heartbeat field. Agents stay read-only unless you opt a server in.
+
+### Added
+
+- **Mod updates in the web interface.** Each server has a *Mod updates* page that checks Modrinth (and CurseForge when enabled) for versions compatible with the server's Minecraft and loader version. Stable and pre-release versions are shown separately, and a check that could not reach a provider says so instead of reporting "up to date". Registered user-created mods are never sent to a provider.
+- **Preview, approve, follow and roll back.** A preview lists the exact file changes, including required dependencies, without touching anything. Approved updates are persistent jobs with progress and history; the latest completed update can be rolled back.
+- **Optional writing agent.** `map ... --allow-updates --world <dir>` plus `docker/agent/compose.updates.yaml` let the agent apply approved updates: every download is verified, originals are backed up, files change only while Minecraft is stopped, and an interrupted job is finished or undone. The agent never stops or starts the server.
+- CurseForge files are never downloaded automatically; the page links to the provider so you can install them by hand.
 
 ### Fixed
 

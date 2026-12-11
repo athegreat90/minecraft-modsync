@@ -103,12 +103,16 @@ class Modrinth(endpoint: URI = URI("https://api.modrinth.com/v2/")) {
      * @param project Project id or slug.
      * @param minecraft Minecraft version that must be listed.
      * @param loader Loader that must be listed.
+     * @param fresh Ask Modrinth even when the list is cached.
      * @return Matching versions, in the order Modrinth returns them.
      */
-    fun compatibleVersions(project: String, minecraft: String, loader: String): List<JsonObject> =
-        http.get("project/${component(project)}/version").jsonArray.map { it.jsonObject }.filter { v ->
+    fun compatibleVersions(project: String, minecraft: String, loader: String, fresh: Boolean = false): List<JsonObject> {
+        // Filtered by Modrinth so a project with thousands of files stays under the response limit; checked again here.
+        fun only(value: String) = URLEncoder.encode(JsonArray(listOf(JsonPrimitive(value))).toString(), Charsets.UTF_8)
+        return http.get("project/${component(project)}/version?loaders=${only(loader)}&game_versions=${only(minecraft)}", fresh).jsonArray.map { it.jsonObject }.filter { v ->
             v.getValue("game_versions").jsonArray.any { it.jsonPrimitive.content == minecraft } && v.getValue("loaders").jsonArray.any { it.jsonPrimitive.content == loader }
         }
+    }
     /**
      * Searches mod projects by text, restricted to one loader and Minecraft version.
      *

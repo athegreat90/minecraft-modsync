@@ -30,6 +30,14 @@ The Angular application (`frontend/`) is served by the server under `/ui`; the s
 - The session cookie is `HttpOnly`, `SameSite=Lax` and `Secure` by default; set `MODSYNC_SESSION_COOKIE_SECURE=false` only for a plain-HTTP test setup. `Lax` replaced `Strict` in 0.5.0 because the browser returns from Google/GitHub in a cross-site redirect and `Strict` would drop the session cookie that holds the OAuth `state`; CSRF tokens still protect every write. Sessions time out after 30 minutes and are tracked in an in-memory registry (lost on restart, like the sessions themselves).
 - Static files (`/ui/*.js`, `/ui/*.css`, `index.html`), the self-hosted fonts and their license (`/ui/media/*.woff2`, `/ui/media/*.txt`) and `/ui/login` are public; everything else under `/ui` needs an administrator session. Client-side routes are served by an explicit allow-list (`SpaController`), so the fallback never captures `/ui/api/**`.
 
+## Mod updates
+
+Writing is off unless two independent switches are on: the operator maps the directory with `--allow-updates` on the agent host and mounts it writable, and an administrator enables updates for the server. Browser requests need the ADMIN role and CSRF protection; the agent only sees jobs bound to its own identity and assignment generation.
+
+The server sends the agent file names, hashes, sizes and download URLs, never paths or commands. The agent accepts only plain `.jar` names, downloads only from the official Modrinth CDN without redirects, checks size, SHA-512 and archive integrity, never executes a JAR, and never overwrites a file whose content is not what the plan expects. Provider changelogs are shown as plain text. Trusting a different control plane on the agent removes its permission to change files.
+
+Limit: Minecraft reads its mods before it locks the world, so a server started while a job is already applying is not detected until it reaches the lock.
+
 ## User-created mods
 
 Registering a mod is a discovery policy, not a trust bypass. Only an administrator can do it (session and CSRF token, rejected during maintenance); mod ids, loader and hash come from the stored inventory, nothing is registered automatically, and the server never executes or distributes the file. The artifact has no download URL, so clients must already hold the exact file. Identity is the declared mod id set: a different jar that claims the same ids on a covered server inherits the registration, so prefer server scope and disable registrations you no longer need. `sourceRepository` is informational and not verified. A per-file approval is recorded only for a hash a registration request names, or by a `TRUSTED_AUTO` evaluation; editing a registration approves nothing, so under `REVIEW_UNKNOWN` a rebuilt file waits until it is registered or classified by its hash.

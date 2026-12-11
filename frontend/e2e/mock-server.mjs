@@ -56,6 +56,25 @@ const api = {
       { id: 'h2', createdAt: '2026-11-13T10:00:00Z', outcome: 'HELD', revision: null, detail: 'Two mods are unreviewed', actor: 'system' },
     ],
   },
+  '/ui/api/servers/s1/mod-updates': {
+    serverId: 's1', minecraftVersion: '1.21.1', loader: 'neoforge', loaderVersion: '21.1.77', checking: false, checkedAt: '2026-01-02T10:00:00Z', stale: false, failed: false,
+    entries: [
+      { fileName: 'create-1.21.1-6.0.4-with-a-very-long-file-name.jar', sha512: 'a', name: 'Create', status: 'UPDATE_AVAILABLE', installedVersion: '6.0.4',
+        stable: { versionId: 'v2', version: '6.0.6', type: 'RELEASE', publishedAt: '2026-01-01', fileName: 'create-6.0.6.jar', size: 1, pageUrl: 'https://modrinth.com/mod/create', changelog: 'Fixed trains.' },
+        prerelease: { versionId: 'v3', version: '6.1.0-beta', type: 'BETA', publishedAt: '2026-01-02', fileName: 'create-6.1.0.jar', size: 1 } },
+      { fileName: 'jei.jar', sha512: 'b', name: 'JEI', status: 'UP_TO_DATE', installedVersion: '19.2' },
+      { fileName: 'manual.jar', sha512: 'c', name: 'Manual mod', status: 'MANUAL_DOWNLOAD_REQUIRED', warnings: ['Download it from the provider page.'] },
+      { fileName: 'mine.jar', sha512: 'd', name: 'mine', status: 'USER_CREATED_EXCLUDED' },
+      { fileName: 'down.jar', sha512: 'e', name: 'down', status: 'PROVIDER_UNAVAILABLE' },
+    ],
+  },
+  '/ui/api/servers/s1/mod-updates/jobs': {
+    allowed: false, agentCanUpdate: false,
+    jobs: [
+      { id: 'j1', kind: 'UPDATE', state: 'COMPLETED', actor: 'admin', createdAt: '2026-01-01T10:00:00Z', completedAt: '2026-01-01T10:05:00Z', completed: 1, total: 1, currentFile: null, detail: null,
+        operations: [{ fileName: 'create-6.0.4.jar', size: 1, replaces: 'create-6.0.3.jar' }], agentResponding: false, cancellable: false, rollbackable: true, publication: 'PUBLISHED' },
+    ],
+  },
   '/ui/api/users': { users: [user, { ...user, id: 'u2', username: 'ann', enabled: false }, { ...user, id: 'u3', username: 'root', role: 'ADMIN', manageable: false }], page: 0, totalPages: 2, total: 30 },
   '/ui/api/users/u1': { user, activeDevices: 2 },
   '/ui/api/user-created-mods': [registration, { ...registration, id: 2, serverId: null, displayName: 'Drill cart', modIds: ['drill'], classification: null, enabled: false, lastSeenAt: null }],

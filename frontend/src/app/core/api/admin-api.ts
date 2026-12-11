@@ -7,14 +7,20 @@ import {
   BulkResult,
   Classification,
   IdentitiesView,
+  JobAction,
   LinkStart,
+  ModUpdateJobs,
+  ModUpdatePreview,
+  ModUpdateView,
   Problem,
   ProvidersView,
   PublicationPolicy,
   RegisterUserCreated,
+  ReleaseChannel,
   ServerPage,
   ServerRow,
   Suggestions,
+  UpdateChoice,
   UpdateUserCreated,
   UserCreatedFilter,
   UserCreatedMod,
@@ -77,6 +83,46 @@ export class AdminApi {
   /** Requests re-evaluation of automatic publication. */
   reevaluate(id: string): Observable<unknown> {
     return this.http.post(`${BASE}/servers/${encodeURIComponent(id)}/reevaluate`, {});
+  }
+
+  /** Result of the last update check of a server; no mod provider is contacted. */
+  modUpdates(id: string): Observable<ModUpdateView> {
+    return this.http.get<ModUpdateView>(this.updatesUrl(id));
+  }
+
+  /** Starts an update check in the background; `force` ignores cached provider answers. */
+  checkModUpdates(id: string, force: boolean): Observable<unknown> {
+    return this.http.post(`${this.updatesUrl(id)}/check`, { force });
+  }
+
+  /** Dry run of a selection; no Minecraft file is touched. */
+  previewModUpdates(id: string, choices: readonly UpdateChoice[], channel: ReleaseChannel): Observable<ModUpdatePreview> {
+    return this.http.post<ModUpdatePreview>(`${this.updatesUrl(id)}/plans`, { choices, channel });
+  }
+
+  /** Update jobs of a server and whether it accepts new ones. */
+  modUpdateJobs(id: string): Observable<ModUpdateJobs> {
+    return this.http.get<ModUpdateJobs>(`${this.updatesUrl(id)}/jobs`);
+  }
+
+  /** Allows or forbids changing the mods of a server. */
+  allowModUpdates(id: string, enabled: boolean): Observable<unknown> {
+    return this.http.put(`${this.updatesUrl(id)}/enabled`, { enabled });
+  }
+
+  /** Approves a previewed plan; repeating the same key never creates a second job. */
+  approveModUpdate(id: string, planId: string, idempotencyKey: string): Observable<unknown> {
+    return this.http.post(`${this.updatesUrl(id)}/jobs`, { planId, idempotencyKey });
+  }
+
+  /** Cancels a job, closes one that needs a person, or restores the files it replaced. */
+  modUpdateJobAction(id: string, jobId: string, action: JobAction, idempotencyKey: string): Observable<unknown> {
+    const body = action === 'rollback' ? { idempotencyKey } : {};
+    return this.http.post(`${this.updatesUrl(id)}/jobs/${encodeURIComponent(jobId)}/${action}`, body);
+  }
+
+  private updatesUrl(id: string): string {
+    return `${BASE}/servers/${encodeURIComponent(id)}/mod-updates`;
   }
 
   /** Searches the user list. */

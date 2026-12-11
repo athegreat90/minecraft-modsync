@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Minecraft ModSync API",
-    "version": "0.16.2",
+    "version": "0.17.0",
     "description": "Protocol 1; staged snapshots and immutable manifests. Administrator/user/agent scopes are described per operation."
   },
   "paths": {
@@ -1079,6 +1079,169 @@
             }
           }
         ]
+      }
+    },
+    "/api/v1/agent/update-jobs/claim": {
+      "post": {
+        "operationId": "post_agent_update_jobs_claim",
+        "x-authority": "AGENT",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateClaimResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Authentication required or invalid"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "404": {
+            "description": "Resource not found"
+          },
+          "409": {
+            "description": "Conflict, stale ownership, snapshot or manifest"
+          },
+          "413": {
+            "description": "Request exceeds limit"
+          },
+          "426": {
+            "description": "Protocol or minimum version incompatible"
+          },
+          "429": {
+            "description": "Rate limit exceeded"
+          },
+          "503": {
+            "description": "Maintenance or dependency unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-ModSync-Protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                1
+              ]
+            }
+          },
+          {
+            "name": "X-ModSync-Version",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "0.2.0"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/agent/update-jobs/{id}/reports": {
+      "post": {
+        "operationId": "post_agent_update_jobs_id_reports",
+        "x-authority": "AGENT",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Authentication required or invalid"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "404": {
+            "description": "Resource not found"
+          },
+          "409": {
+            "description": "Conflict, stale ownership, snapshot or manifest"
+          },
+          "413": {
+            "description": "Request exceeds limit"
+          },
+          "426": {
+            "description": "Protocol or minimum version incompatible"
+          },
+          "429": {
+            "description": "Rate limit exceeded"
+          },
+          "503": {
+            "description": "Maintenance or dependency unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-ModSync-Protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                1
+              ]
+            }
+          },
+          {
+            "name": "X-ModSync-Version",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "0.2.0"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateReport"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/agent/snapshots": {
@@ -3307,6 +3470,37 @@
           "localDigest"
         ]
       },
+      "AgentCapability": {
+        "type": "string",
+        "enum": [
+          "INVENTORY",
+          "MOD_UPDATE",
+          "MOD_ROLLBACK"
+        ]
+      },
+      "UpdateJobKind": {
+        "type": "string",
+        "enum": [
+          "UPDATE",
+          "ROLLBACK"
+        ]
+      },
+      "UpdateJobState": {
+        "type": "string",
+        "enum": [
+          "QUEUED",
+          "WAITING_FOR_SERVER_STOP",
+          "PREPARING",
+          "APPLYING",
+          "RECONCILING",
+          "COMPLETED",
+          "FAILED",
+          "CANCELLED",
+          "ROLLING_BACK",
+          "ROLLED_BACK",
+          "MANUAL_INTERVENTION_REQUIRED"
+        ]
+      },
       "Capabilities": {
         "type": "object",
         "properties": {
@@ -3688,6 +3882,16 @@
             "items": {
               "$ref": "#/components/schemas/ScanConfirmation"
             }
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/AgentCapability"
+              },
+              "uniqueItems": true
+            }
           }
         }
       },
@@ -4062,6 +4266,231 @@
           "serverId",
           "revision",
           "status"
+        ]
+      },
+      "UpdateOperation": {
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string"
+          },
+          "sha512": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "url": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "versionId": {
+            "type": "string"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replacesSha512": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "fileName",
+          "sha512",
+          "size",
+          "url",
+          "projectId",
+          "versionId"
+        ]
+      },
+      "UpdatePlan": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "serverId": {
+            "type": "string"
+          },
+          "scanId": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "minecraftVersion": {
+            "type": "string"
+          },
+          "loader": {
+            "type": "string"
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UpdateOperation"
+            }
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "loaderVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "serverId",
+          "scanId",
+          "digest",
+          "generation",
+          "minecraftVersion",
+          "loader",
+          "operations",
+          "createdAt",
+          "expiresAt"
+        ]
+      },
+      "UpdateClaim": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/UpdateJobKind"
+          },
+          "state": {
+            "$ref": "#/components/schemas/UpdateJobState"
+          },
+          "fence": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/UpdatePlan"
+          },
+          "sourceJobId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "jobId",
+          "kind",
+          "state",
+          "fence",
+          "plan"
+        ]
+      },
+      "UpdateClaimResponse": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UpdateClaim"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "UpdateReport": {
+        "type": "object",
+        "properties": {
+          "fence": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "generation": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "$ref": "#/components/schemas/UpdateJobState"
+          },
+          "completed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "currentFile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scanId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "fence",
+          "generation",
+          "state"
         ]
       }
     }

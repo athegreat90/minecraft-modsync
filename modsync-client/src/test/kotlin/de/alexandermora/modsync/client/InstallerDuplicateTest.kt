@@ -6,6 +6,7 @@ import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.domain.ModInfo
 import de.alexandermora.modsync.domain.OperationKind
 import de.alexandermora.modsync.domain.SyncPlan
+import de.alexandermora.modsync.fixtures.FakeHttpClient
 import de.alexandermora.modsync.fixtures.Fixtures
 import de.alexandermora.modsync.resolver.Resolver
 import de.alexandermora.modsync.scanner.Scanner

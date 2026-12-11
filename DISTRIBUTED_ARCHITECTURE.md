@@ -22,6 +22,10 @@ Client devices belong to users. Profiles belong to users, not devices. New clien
 
 The deterministic integration harness uses separate A-B and C-B networks and separate filesystems. It provides a trusted fixture CA, synthetic Modrinth API/CDN, independent MariaDB restore target and replacement backend. The harness is implemented but has not executed in the current sandbox.
 
+## Update jobs
+
+Jobs flow server to agent by polling only: the agent claims (`POST /api/v1/agent/update-jobs/claim`, every 30 s when updates are enabled locally) and reports (`POST /api/v1/agent/update-jobs/{id}/reports`). Each claim gets a new fence; reports with an old fence or assignment generation are refused. One job per server can be unfinished, a job never moves to another agent, and neither side holds a database transaction across downloads. The resulting inventory goes through the normal snapshot commit, so publication and client sync need nothing new.
+
 ## Inventory feedback loop
 
 Host A uploads server snapshots; Host B can publish a new manifest automatically under the server's policy; Host C polls the published revision, installs approved changes into the registered instance and uploads its own verified inventory (`POST /api/v1/client/inventory`); Host B computes coverage from that stored state only. A and C still never talk to each other, and neither touches MariaDB. The integration harness ends with this loop: an approved client-required mod appears on Host A, is published automatically, is installed by the Host C client into its instance and shows as `UP_TO_DATE` in the Host B coverage matrix.

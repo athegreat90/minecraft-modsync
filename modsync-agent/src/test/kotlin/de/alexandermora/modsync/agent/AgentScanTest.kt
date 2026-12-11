@@ -9,6 +9,11 @@ import de.alexandermora.modsync.protocol.Credentials
 import de.alexandermora.modsync.protocol.PROTOCOL
 import de.alexandermora.modsync.protocol.SnapshotAck
 import de.alexandermora.modsync.protocol.SnapshotBegin
+import de.alexandermora.modsync.protocol.UpdateClaim
+import de.alexandermora.modsync.protocol.UpdateClaimResponse
+import de.alexandermora.modsync.protocol.UpdateJobKind
+import de.alexandermora.modsync.protocol.UpdateJobState
+import de.alexandermora.modsync.protocol.UpdatePlan
 import de.alexandermora.modsync.protocol.secureWrite
 import de.alexandermora.modsync.protocol.wire
 import kotlinx.serialization.builtins.ListSerializer
@@ -36,11 +41,13 @@ class AgentScanTest {
     private lateinit var server: TestHttpsServer
     private lateinit var state: Path
     private lateinit var mods: Path
-    private val controlPlane = UUID.randomUUID().toString()
+    private var controlPlane = UUID.randomUUID().toString()
     private val agentId = UUID.randomUUID().toString()
     private val serverId = UUID.randomUUID().toString()
     private var generation = 1L
     private var mapping = "main"
+    private var claim = UpdateClaimResponse()
+    private val bodies = mutableListOf<Pair<String, String>>()
     private val begins = mutableListOf<SnapshotBegin>()
     private val requests get() = server.requests
 
@@ -67,7 +74,12 @@ class AgentScanTest {
 
     private fun handle(request: TestRequest): TestReply {
         val (_, path, body) = request
+        bodies += path to body
         return when {
+            path == "/api/v1/agent/update-jobs/claim" -> {
+                TestReply(body = wire.encodeToString(UpdateClaimResponse.serializer(), claim))
+            }
+
             path == "/api/v1/info" -> {
                 TestReply(body = wire.encodeToString(Capabilities.serializer(), Capabilities(controlPlane, PROTOCOL)))
             }
@@ -120,6 +132,43 @@ class AgentScanTest {
             System.setOut(original)
         }
     }
+
+    /** Updates are opt-in: without the flag the agent never asks for jobs, with it it advertises them and reports back. */
+    @Test
+    fun updatesNeedAnExplicitLocalOptIn() {
+        config()
+        assertEquals(0, cli("update").first)
+        assertFalse(requests.any { "update-jobs" in it })
+        assertEquals(2, cli("map", "main", mods.toString(), "--world").first)
+        assertEquals(1, cli("map", "main", mods.toString(), "--allow-updates").first)
+
+        val world = Files.createDirectories(home.resolve("world"))
+        assertEquals(0, cli("map", "main", mods.toString(), "--allow-updates", "--world", world.toString()).first)
+        assertEquals(0, cli("scan").first)
+        val heartbeats = bodies.filter { it.first == "/api/v1/agent/heartbeat" }.map { it.second }
+        assertEquals(2, heartbeats.count { "MOD_UPDATE" in it })
+
+        assertEquals(0, cli("update").first)
+        val jobId = UUID.randomUUID().toString()
+        // A job for an older assignment is refused, not applied.
+        val plan = UpdatePlan(UUID.randomUUID().toString(), serverId, "scan", "digest", generation + 1, "1.21.1", "neoforge", emptyList(), "", "")
+        claim = UpdateClaimResponse(UpdateClaim(jobId, UpdateJobKind.UPDATE, UpdateJobState.QUEUED, 1, plan))
+        assertEquals(0, cli("update").first)
+        assertTrue("FAILED" in bodies.single { it.first == "/api/v1/agent/update-jobs/$jobId/reports" }.second)
+
+        // Trusting another control plane does not carry the permission to change files over to it.
+        assertEquals(0, cli("setup", "--server-url", server.endpoint, "--trust-server-id", controlPlane).first)
+        assertEquals(setOf("main"), allowedAliases())
+        controlPlane = UUID.randomUUID().toString()
+        assertEquals(0, cli("setup", "--server-url", server.endpoint, "--trust-server-id", controlPlane).first)
+        assertEquals(emptySet(), allowedAliases())
+
+        assertEquals(0, cli("map", "main", mods.toString(), "--allow-updates", "--world", world.toString()).first)
+        assertEquals(0, cli("map", "main", mods.toString()).first)
+        assertEquals(emptySet(), allowedAliases())
+    }
+
+    private fun allowedAliases() = wire.decodeFromString(AgentConfig.serializer(), Files.readString(state.resolve("config.json"))).worlds.keys
 
     /** A first scan uploads and commits the inventory, and an unchanged second scan only confirms it. */
     @Test

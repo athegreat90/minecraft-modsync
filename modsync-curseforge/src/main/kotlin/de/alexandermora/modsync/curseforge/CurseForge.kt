@@ -164,19 +164,21 @@ class CurseForge(
      * @param modId Numeric project id.
      * @param minecraft Minecraft version.
      * @param loader Loader name such as `neoforge`.
+     * @param fresh Ask CurseForge even when the pages are cached.
      * @return File objects in CurseForge's order; empty when there is no compatible file.
      * @throws CurseForgeUnavailable when CurseForge could not answer.
      */
     fun compatibleFiles(
         modId: Long,
         minecraft: String,
-        loader: String
+        loader: String,
+        fresh: Boolean = false
     ): List<JsonObject> {
         val type = loaderType(loader)
         val files = mutableListOf<JsonObject>()
         var index = 0
         while (index + PAGE <= MAX_RESULTS) {
-            val page = ask { http.get("mods/$modId/files?gameVersion=${encode(minecraft)}&modLoaderType=$type&index=$index&pageSize=$PAGE") }
+            val page = ask { http.get("mods/$modId/files?gameVersion=${encode(minecraft)}&modLoaderType=$type&index=$index&pageSize=$PAGE", fresh) }
             val data = page.getValue("data").jsonArray.map { it.jsonObject }
             files += data
             if (data.size < PAGE) break

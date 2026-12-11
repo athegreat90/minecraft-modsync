@@ -1,4 +1,4 @@
-package de.alexandermora.modsync.client
+package de.alexandermora.modsync.fixtures
 
 import java.io.ByteArrayInputStream
 import java.io.InputStream

@@ -13,6 +13,7 @@
     · inventory {{ p.info.inventoryAt ? (p.info.inventoryAt | msTimestamp) : 'none' }}
     @if (p.info.inventoryAt && p.info.inventoryStale) { <span class="badge text-bg-warning">stale</span> }
   </p>
+  <p><a class="btn btn-outline-secondary" [routerLink]="['/servers', id(), 'updates']">Mod updates</a></p>
 
   <div class="row g-3 mb-3">
     <div class="col-12 col-xxl-6">

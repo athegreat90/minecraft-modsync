@@ -793,3 +793,9 @@ Status on branch `feature/curseforge-integration`:
 - Nexus was benchmarked on the LAN and not adopted: ~6 % faster when warm, 30 % slower when cold, and an unreachable Nexus fails the build. Numbers, configuration and rollback: `docs/development/DEPENDENCY_RESOLUTION.md`.
 - Pre-existing, unrelated: 2 tests in `scripts/backup` fail on Windows (backslash paths).
 - Not verified: a live GitHub Actions run of the new workflows.
+
+## Web mod updates (branch feature/web-mod-updater, 2026-12-11)
+
+- A running Minecraft server holds an exclusive lock on `<world>/session.lock`; a shared lock from another process fails while it runs, and makes a later server start fail with `DirectoryLock$LockException`. Verified with a disposable NeoForge 1.21.1 container. The reader needs access to the world directory (`/data` is `0750` in the itzg image, so it takes the owning group).
+- `Files.createTempFile` creates `0600` files. Anything the agent puts into `mods` must stay readable by the Minecraft user, so restore copies the backup under a random name instead.
+- The server replaces an agent's capabilities on every heartbeat, so every heartbeat has to carry them.
