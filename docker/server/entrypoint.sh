@@ -21,4 +21,6 @@ if [ -n "${CURSEFORGE_API_KEY_FILE:-}" ] && [ -s "$CURSEFORGE_API_KEY_FILE" ]; t
   CURSEFORGE_API_KEY=$(cat "$CURSEFORGE_API_KEY_FILE")
   export CURSEFORGE_API_KEY
 fi
+# The native image ships this binary and no JVM; the JVM image has no /app/modsync-server, so it is unaffected.
+if [ -x /app/modsync-server ]; then exec /app/modsync-server "$@"; fi
 exec java -jar /app/server.jar "$@"

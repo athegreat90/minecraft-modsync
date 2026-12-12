@@ -6,6 +6,20 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-12
+
+No server API, protocol or database change; nothing to migrate. The JVM images, `validate`, `development-release` and Sonar are unchanged and do not wait for anything new.
+
+### Added
+
+- Optional native server image: `ghcr.io/<owner>/minecraft-modsync-server:<version>-native`, `:native-<input id>` and `:latest-native` for linux/amd64 and linux/arm64, built by the new `native-server` workflow after a JVM release is published. See `DOCKER.md`. Each architecture is compiled once on a native runner, smoke-tested against MariaDB, packaged by `docker/server/Dockerfile.native` (packaging only) and scanned with Trivy before its tags become public.
+- Unchanged build inputs reuse the earlier native image instead of compiling again (`scripts/release/native_inputs.py`).
+- `scripts/integration/native_smoke.py`, `scripts/release/publish_native.py` and a workflow policy test that pins the native pipeline off every existing critical path.
+
+### Changed
+
+- `docker/server/entrypoint.sh` starts `/app/modsync-server` when that file exists (the native image) and `java -jar` otherwise, so the JVM image behaves as before.
+
 ## [0.18.0] - 2026-12-12
 
 No server API, protocol or database change; nothing to migrate. The JVM server, its image and its build are unchanged.

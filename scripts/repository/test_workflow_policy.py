@@ -74,6 +74,23 @@ class WorkflowPolicyTests(unittest.TestCase):
         for forbidden in ("gradle ", "gradlew", "npm ", "npx "):
             self.assertNotIn(forbidden, scan)
 
+    def test_the_native_server_pipeline_stays_off_every_existing_critical_path(self):
+        native = text("native-server.yaml")
+        self.assertRegex(native, r"(?m)^on:\n  workflow_run:\n    workflows: \[development-release\]\n    types: \[completed\]\n  workflow_dispatch:")
+        self.assertNotRegex(native, r"(?m)^  (push|pull_request|pull_request_target|schedule):")
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", native)
+        # The published JVM release is a precondition, and the ARM and x64 builds run on native runners, never under QEMU.
+        self.assertIn("--json isDraft", native)
+        self.assertRegex(native, r"os: ubuntu-24\.04, arch: amd64")
+        self.assertRegex(native, r"os: ubuntu-24\.04-arm, arch: arm64")
+        self.assertEqual(native.count('python3 "$RUNNER_TEMP/ci-tools/gradle_retry.py" -- gradle '), 1)
+        self.assertNotRegex(native, r"(?m)^\s*(- run: |if )?gradle --no-daemon")
+        for existing in ("ci.yaml", "release.yaml", "reconcile.yaml", "sonar-pull-request.yaml"):
+            content = text(existing)
+            self.assertNotIn("native-server", content, existing)
+            self.assertNotIn(":modsync-server:nativeCompile", content, existing)
+        self.assertRegex(text("release.yaml"), r"(?m)^    needs: \[version, validate, integration, native\]$")
+
     def test_all_workflow_actions_are_pinned_to_full_commit_shas(self):
         import re
         for path in WORKFLOWS.glob("*.y*ml"):
