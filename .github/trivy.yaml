@@ -1,0 +1,10 @@
+# Shared Trivy settings for the validate and release filesystem scans (see docs/development CI notes and SECURITY.md).
+# Gradle's JaCoCo plugin unpacks jacocoagent.jar under <module>/build/tmp/.cache, and Trivy fetches that POM's parent
+# (org.jacoco.build) from Maven Central, which answers HTTP 429 to shared runner addresses. Trivy treats any 429 as fatal
+# and a mirror only replaces its source, so the one trusted mirror (same host as FALLBACK_MAVEN_MIRROR) is the only target.
+scan:
+  maven:
+    mirrors:
+      - source: https://repo.maven.apache.org/maven2/
+        targets:
+          - https://maven-central.storage-download.googleapis.com/maven2/

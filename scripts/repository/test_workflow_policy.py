@@ -42,7 +42,7 @@ class WorkflowPolicyTests(unittest.TestCase):
         release = text("release.yaml")
         # The released commit may predate the helper, so it is copied from the workflow's own commit before the source checkout.
         trusted = re.findall(
-            r"ref: '\$\{\{ github\.sha \}\}'.*\n(?:.*\n){0,3}?.*cp scripts/ci/gradle_retry\.py \"\$RUNNER_TEMP/ci-tools/\""
+            r"ref: '\$\{\{ github\.sha \}\}'.*\n(?:.*\n){0,3}?.*cp scripts/ci/gradle_retry\.py(?: \.github/trivy\.yaml)? \"\$RUNNER_TEMP/ci-tools/\""
             r"(?:.*\n){1,3}?.*ref: '\$\{\{ inputs\.sha \}\}'", release)
         self.assertEqual(len(trusted), 2)
 
