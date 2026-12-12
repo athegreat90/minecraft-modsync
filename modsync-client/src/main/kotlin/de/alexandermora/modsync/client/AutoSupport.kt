@@ -182,3 +182,26 @@ object SchedulerTemplates {
             "-Principal (New-ScheduledTaskPrincipal -UserId \"\$env:USERDOMAIN\\\$env:USERNAME\" -LogonType S4U)"
     }
 }
+
+/** Size above which the pass log starts over, so an unattended scheduler cannot fill the disk. */
+internal const val AUTO_LOG_LIMIT_BYTES = 256 * 1024
+
+/**
+ * Appends one line to the pass log, starting a new file once it is larger than [AUTO_LOG_LIMIT_BYTES].
+ *
+ * A scheduler throws the console output away, so this file is the only trace of an unattended pass.
+ *
+ * @param file Log file.
+ * @param line One line of text.
+ */
+internal fun appendAutoLog(file: java.nio.file.Path, line: String) {
+    if (java.nio.file.Files
+            .exists(file) && java.nio.file.Files
+            .size(file) > AUTO_LOG_LIMIT_BYTES
+    ) {
+        java.nio.file.Files
+            .delete(file)
+    }
+    java.nio.file.Files
+        .writeString(file, line + System.lineSeparator(), java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
+}

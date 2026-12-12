@@ -413,6 +413,7 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
         all.forEach { (name, s) ->
             println("$name server=${s.serverId} policy=${s.policy} lastRevision=${s.lastRevision ?: "none"} lastOutcome=${s.lastOutcome}")
             s.lastReason?.let { println("  reason: $it") }
+            println("  log: ${root.stateDir.resolve("auto.log")}")
         }
     }
     /**
@@ -449,9 +450,10 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
                 val dir=root.instance(name)
                 val (result, updated)=AutoSyncRunner(Installer(dir), name, settings, ApiGateway(root.api()), ProcessGameCheck(dir.toRealPath().toString())).runOnce()
                 store.save(name, updated); result
-            }.getOrElse { AutoOutcome.Failed(it.javaClass.simpleName) }
+            }.getOrElse { AutoOutcome.Failed(failureReason(it)) }
             if (outcome is AutoOutcome.Failed) failed=true
             println("$name: $outcome")
+            runCatching { appendAutoLog(root.stateDir.resolve("auto.log"), "${java.time.Instant.now()} $name: $outcome") }
         }
         return failed
     }

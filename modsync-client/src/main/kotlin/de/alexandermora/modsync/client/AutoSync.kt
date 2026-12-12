@@ -23,6 +23,24 @@ private val logger = KotlinLogging.logger {}
 private val MUTATING = setOf(OperationKind.INSTALL, OperationKind.UPDATE, OperationKind.REMOVE_MANAGED, OperationKind.QUARANTINE_DUPLICATE)
 private val FULL_CHECK_INTERVAL: Duration = Duration.ofHours(24)
 private const val MAX_REPORTED_MODS = 2000
+private const val MAX_REASON_CHARS = 300
+
+/**
+ * Describes a failed pass for `modsync auto status` and the log: the class name and, when there is one, its message.
+ *
+ * The message stays on one line and is cut at [MAX_REASON_CHARS]. It is kept on this computer and is never sent to the server.
+ *
+ * @param error What went wrong.
+ * @return For example `IllegalStateException: Instance is already locked`.
+ */
+internal fun failureReason(error: Throwable): String {
+    val message =
+        error.message
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            ?.take(MAX_REASON_CHARS)
+    return if (message.isNullOrEmpty()) error.javaClass.simpleName else "${error.javaClass.simpleName}: $message"
+}
 
 /** Result of one automatic synchronization pass. */
 sealed interface AutoOutcome {
@@ -182,7 +200,7 @@ class AutoSyncRunner(
         return runCatching { synchronize(gateway.manifest(settings.serverId), now) }
             .getOrElse {
                 logger.warn(it) { "Automatic pass for $instanceName failed against published revision $published" }
-                AutoOutcome.Failed(it.javaClass.simpleName) to settings.copy(lastOutcome = FAILED, lastReason = it.javaClass.simpleName)
+                AutoOutcome.Failed(failureReason(it)) to settings.copy(lastOutcome = FAILED, lastReason = failureReason(it))
             }
     }
 
@@ -236,7 +254,7 @@ class AutoSyncRunner(
             // A refused duplicate is the user's to resolve and changed nothing, so it is pending, not a failed sync.
             if (error is DuplicateModsException) return finish(AutoOutcome.Pending(error.message.orEmpty()), manifest, ClientActivity.SYNC_PENDING, now)
             runCatching { gateway.reportSync(SyncReport(manifest.serverId, manifest.revision, "FAILED")) }
-            finish(AutoOutcome.Failed(error.javaClass.simpleName), manifest, ClientActivity.SYNC_FAILED, now)
+            finish(AutoOutcome.Failed(failureReason(error)), manifest, ClientActivity.SYNC_FAILED, now)
         }
     }
 

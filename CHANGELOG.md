@@ -6,6 +6,18 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.19.6] - 2026-12-12
+
+No server, protocol or database change; nothing to migrate.
+
+### Fixed
+
+- A failed automatic pass kept only the exception's class name, for example `IllegalStateException`, so the cause could not be found afterwards. `auto status` now shows the class and the message on one line (cut at 300 characters). The text stays on the computer and is never sent to the server.
+
+### Added
+
+- `auto.log` in the client state directory: one line per automatic pass, with the time, instance and outcome. A scheduler discards the console output, so this file is the only trace of an unattended pass. It starts over above 256 KiB. `auto status` prints its path.
+
 ## [0.19.5] - 2026-12-12
 
 No API, protocol or database change; nothing to migrate.

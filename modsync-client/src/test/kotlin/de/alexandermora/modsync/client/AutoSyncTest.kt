@@ -163,6 +163,35 @@ class AutoSyncTest {
         assertEquals(listOf("FAILED"), gateway.syncs.map { it.status })
         assertEquals(ClientActivity.SYNC_FAILED, gateway.inventories.single().activity)
         assertEquals(null, settings.lastRevision)
+        assertEquals("IllegalStateException: download failed", settings.lastReason)
+        assertEquals("IllegalStateException: download failed", (outcome as AutoOutcome.Failed).reason)
+    }
+
+    /** The stored reason keeps the message but stays one short line, and a missing message leaves the class name alone. */
+    @Test fun failureReasonKeepsTheMessageOnOneBoundedLine() {
+        assertEquals("IllegalStateException", failureReason(IllegalStateException()))
+        assertEquals("IllegalStateException: a b", failureReason(IllegalStateException("a\r\nb")))
+        assertEquals(300 + "IllegalStateException: ".length, failureReason(IllegalStateException("x".repeat(1000))).length)
+    }
+
+    /** The log keeps one line per pass and starts over instead of growing without bound. */
+    @Test fun autoLogAppendsAndStaysBounded() {
+        val log = root.resolve("auto.log")
+        appendAutoLog(log, "one")
+        appendAutoLog(log, "two")
+        assertEquals(
+            listOf("one", "two"),
+            java.nio.file.Files
+                .readAllLines(log)
+        )
+        java.nio.file.Files
+            .writeString(log, "y".repeat(AUTO_LOG_LIMIT_BYTES + 1))
+        appendAutoLog(log, "fresh")
+        assertEquals(
+            listOf("fresh"),
+            java.nio.file.Files
+                .readAllLines(log)
+        )
     }
 
     /** A refused duplicate is pending with its message, is not reported as a failed sync and leaves the revision unrecorded. */
