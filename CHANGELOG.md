@@ -6,6 +6,10 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+### Changed
+
+- **Browser test for mod updates.** `frontend/e2e/mod-updates.spec.ts` drives preview and approval in a real browser (Dark and AMOLED): one request for rapid clicks, no size change while busy, a refused approval says why, problems block approval. Tests only; no runtime change and no version bump.
+
 ## [0.17.0] - 2026-12-11
 
 Database migrations `V11` and `V12` are additive and run on server start. Protocol stays 1: older agents keep scanning and older servers ignore the new heartbeat field. Agents stay read-only unless you opt a server in.

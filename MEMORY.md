@@ -799,3 +799,12 @@ Status on branch `feature/curseforge-integration`:
 - A running Minecraft server holds an exclusive lock on `<world>/session.lock`; a shared lock from another process fails while it runs, and makes a later server start fail with `DirectoryLock$LockException`. Verified with a disposable NeoForge 1.21.1 container. The reader needs access to the world directory (`/data` is `0750` in the itzg image, so it takes the owning group).
 - `Files.createTempFile` creates `0600` files. Anything the agent puts into `mods` must stay readable by the Minecraft user, so restore copies the backup under a random name instead.
 - The server replaces an agent's capabilities on every heartbeat, so every heartbeat has to carry them.
+
+## Full-feature validation loop (branch fix/full-feature-validation-loop, 2026-12-12)
+
+- Baseline on `b0c8fd1` (0.17.0): `gradlew check` green, 182 frontend unit tests green, 387 Playwright tests green against the mock server.
+- Audited by reading, no defect found: Modrinth-to-CurseForge fallback (`ProviderResolvers.kt` asks CurseForge only for hashes Modrinth answered `NotFound`; an outage becomes `TemporarilyUnavailable`), plan binding to the scan digest (`ModUpdatePlans.kt`), journal and restore (`UpdateExecutor.kt`, `ModDirectoryTransaction.kt`), CDN allow-list and archive checks (`downloadMod`), date-plus-version agreement for updates (`selectUpdate`).
+- Gap found and closed: no browser test ran the mod updates preview and approve flow, because the mock answers every POST with 204. `frontend/e2e/mod-updates.spec.ts` now covers one request for rapid clicks, stable button size, a refused approval, a preview with problems, axe and no external requests, in Dark and AMOLED.
+- Decision: a change that only adds tests does not bump the version; the version moves with the first runtime fix.
+- A version bump touches: `build.gradle.kts` snapshot, `frontend/package.json` and lock, `docs/architecture/openapi.json`, `scripts/openapi.py`, `scripts/release/reconcile.py` and its test, and the `Minecraft-ModSync/<version>` User-Agent in `ProviderHttp.kt`, `ModDirectoryTransaction.kt` and their tests (`ModrinthTest.kt`, `InstallerFailureTest.kt`).
+- Not verified: anything against real Modrinth or CurseForge, a real Minecraft server, or Docker (not installed on this machine).
