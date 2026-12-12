@@ -862,3 +862,10 @@ Status on branch `feature/curseforge-integration`:
 
 - Finding: after merging #101 the JVM release for `f3be7b2` succeeded (666 s) but `native-server` never started. `reconcile` dispatches `development-release` with `GITHUB_TOKEN`, and GitHub does not create `workflow_run` events for token-created runs, so the chain only works for releases started by a person.
 - Decision: do not add a dispatch step to `release.yaml` (any step after `publish` lengthens the release). `native-server` gets an hourly schedule that picks the newest non-draft development release, so native availability lags the JVM release by up to an hour plus the build. `workflow_run` and `workflow_dispatch(sha)` stay. The first native run was started by hand with `gh workflow run native-server.yaml -f sha=f3be7b208001990be43a31151e551b604807c29b`.
+
+## First real native run (0.19.3)
+
+- Result of `native-server` run 48980373004 (manual dispatch for `f3be7b2`): `version` 19 s; `native` amd64 584 s (Gradle compile of the server 526 s), arm64 712 s (653 s); both smoke tests passed on Linux (health UP, login, authenticated call). The hosted runners (4 vCPU) are about 4 times slower than the 12-core development machine (140 s). `package` failed in the Trivy step, as designed, before any public tag: Debian trixie slim had 53 HIGH findings (unfixed `util-linux`, plus glibc `CVE-2026-136270` fixed in `2.41-12+deb13u6`).
+- Decision: base `ubuntu:noble-20261120.1` plus one `RUN apt-get update && apt-get upgrade -y`. Checked locally with the same Trivy 0.76.2: Ubuntu 24.04 alone had 2 HIGH (the glibc CVE, fixed in `2.39-0ubuntu8.13`, not yet in a base image); after the upgrade, none. A RUN under QEMU for arm64 is an OS refresh, not a compilation; it mirrors `apk upgrade` in the JVM image, and the policy test allows exactly that one RUN.
+- Rejected: `--ignore-unfixed` (would weaken the scan the JVM image applies); distroless (no shell for the secret-file entrypoint and the health check).
+- Not verified: the multi-arch push and the container health status of the published image; they follow on the next successful native run.

@@ -6,6 +6,14 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.19.3] - 2026-12-12
+
+No server API, protocol or database change; nothing to migrate. Native image only.
+
+### Fixed
+
+- The first native image was refused by the Trivy scan (53 HIGH findings, almost all unfixed `util-linux` entries of `debian:trixie-slim`), so nothing was published. The runtime base is now `ubuntu:noble` (same distribution and glibc 2.39 as the build runner), with its OS packages refreshed in one `RUN apt-get upgrade`, as the JVM image does with `apk upgrade`. Locally the same Trivy version reports no HIGH or CRITICAL finding. The scan still runs before any public tag exists and still fails the workflow on findings.
+
 ## [0.19.2] - 2026-12-12
 
 No server API, protocol or database change; nothing to migrate. CI only.

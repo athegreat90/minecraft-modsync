@@ -22,8 +22,8 @@ def write_artifacts(base, content=b"binary", tamper_arm=False):
 
 class PublishNativeTest(unittest.TestCase):
     def test_public_tags_never_include_a_jvm_tag(self):
-        tags = publish_native.public_tags("v0.19.2-dev.1.abc", "0123456789abcdef")
-        self.assertEqual(tags, ["v0.19.2-dev.1.abc-native", "native-0123456789abcdef", "latest-native"])
+        tags = publish_native.public_tags("v0.19.3-dev.1.abc", "0123456789abcdef")
+        self.assertEqual(tags, ["v0.19.3-dev.1.abc-native", "native-0123456789abcdef", "latest-native"])
         self.assertTrue(all("native" in tag for tag in tags))
 
     def test_image_name_is_the_lower_cased_owner_server_image(self):
@@ -50,8 +50,11 @@ class PublishNativeTest(unittest.TestCase):
 
     def test_the_dockerfile_only_packages(self):
         text = (ROOT / "docker/server/Dockerfile.native").read_text(encoding="utf-8")
-        instructions = [line.split()[0] for line in text.splitlines() if line.strip() and not line.startswith("#")]
-        self.assertNotIn("RUN", instructions)
+        runs = [line for line in text.splitlines() if line.startswith("RUN ")]
+        # The one RUN refreshes OS packages; nothing here may build, install dependencies or compile.
+        self.assertEqual(runs, ["RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*"])
+        for forbidden in ("gradle", "npm", "native-image", "javac", "curl", "wget "):
+            self.assertNotIn(forbidden, "\n".join(runs))
 
 
 if __name__ == "__main__":
