@@ -1,13 +1,11 @@
 package de.alexandermora.modsync.server.sso
 
 import org.springframework.beans.factory.annotation.Value
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.security.config.oauth2.client.CommonOAuth2Provider
 import org.springframework.security.oauth2.client.registration.ClientRegistration
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository
-import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository
 
 /** Registration id of the Google provider; it appears in `/oauth2/authorization/google` and in the callback path. */
 const val GOOGLE = "google"
@@ -18,11 +16,12 @@ const val GITHUB = "github"
 /**
  * Registers Google and GitHub as sign-in providers, but only for the providers whose credentials are configured.
  *
- * Without any credentials this configuration is inactive, no OAuth2 login is added to the dashboard chain and the
- * application behaves exactly as before single sign-on existed.
+ * The repository always exists and is empty without credentials: no OAuth2 login is then added to the dashboard chain and the
+ * application behaves exactly as before single sign-on existed. Presence is decided here, at run time, and never by a condition annotation,
+ * because Spring AOT evaluates those while building a native image and would freeze the answer
+ * of the build machine, which has no credentials.
  */
 @Configuration
-@ConditionalOnExpression($$"!'${modsync.sso.google.client-id:}'.isEmpty() or !'${modsync.sso.github.client-id:}'.isEmpty()")
 class SsoConfiguration {
     /**
      * Builds the registrations from `modsync.sso.*` properties.
@@ -62,6 +61,22 @@ class SsoConfiguration {
                     .scope("read:user")
                     .build()
         }
-        return InMemoryClientRegistrationRepository(registrations)
+        return ConfiguredRegistrations(registrations)
     }
+}
+
+/**
+ * The configured providers; unlike the Spring Security in-memory repository it may be empty.
+ *
+ * @property registrations Providers whose credentials are configured, possibly none.
+ */
+class ConfiguredRegistrations(private val registrations: List<ClientRegistration>) :
+    ClientRegistrationRepository,
+    Iterable<ClientRegistration> {
+    override fun findByRegistrationId(registrationId: String): ClientRegistration? = registrations.firstOrNull { it.registrationId == registrationId }
+
+    override fun iterator(): Iterator<ClientRegistration> = registrations.iterator()
+
+    /** @return True when no provider is configured. */
+    fun isEmpty(): Boolean = registrations.isEmpty()
 }
