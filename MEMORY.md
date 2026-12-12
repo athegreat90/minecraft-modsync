@@ -883,3 +883,10 @@ Status on branch `feature/curseforge-integration`:
 - Rule: server code must not decide beans with `@Conditional*` or `@Profile`; `scripts/repository/test_native_conditions.py` enforces it. Configuration read through `@Value`, `Environment` or runtime properties is safe.
 - Verified: the locally compiled native binary lists both providers, redirects `/oauth2/authorization/github` to GitHub and still signs in with a password.
 - Lesson: the native smoke test must cover every runtime-configured feature (SSO, AI, CurseForge) before the image is promoted. Production returns to native only after a release containing this fix passes the same check against the real configuration.
+
+## Automatic sync diagnostics (0.19.6)
+
+- Finding: `auto status` showed `lastOutcome=FAILED reason: IllegalStateException` for the Windows client and the cause could not be recovered. The pass stored only `javaClass.simpleName`, the scheduled task throws its console output away, and the failure did not reproduce later (the same command ended `PENDING`, and the next scheduled run exited 0). Most likely cause, unconfirmed: another `modsync` command held the instance lock at that moment ("Instance is already locked" is an `IllegalStateException`).
+- Decision: keep the message in the reason (`failureReason`, one line, 300 characters, local only) and append one line per pass to `auto.log` in the state directory, bounded at 256 KiB by starting over. No log rotation or log level setting was added: a failing unattended pass is rare and one line per pass is enough.
+- Privacy: the reason is stored in `auto.json` and `auto.log` on the same computer and is not part of `SyncReport` or the inventory report, so the server never receives it.
+- Open item for the user: the instance also stays `PENDING` because the older duplicate `Chunky-NeoForge-1.5.66.jar` needs an explicit `--approve-removal`.
