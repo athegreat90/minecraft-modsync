@@ -15,7 +15,7 @@ import org.gradle.process.ExecOperations
 import java.security.MessageDigest
 import javax.inject.Inject
 
-plugins { id("modsync.conventions"); kotlin("plugin.serialization"); `java-library`; kotlin("plugin.spring"); kotlin("plugin.jpa"); id("org.springframework.boot") }
+plugins { id("modsync.conventions"); kotlin("plugin.serialization"); `java-library`; kotlin("plugin.spring"); kotlin("plugin.jpa"); id("org.springframework.boot"); id("org.graalvm.buildtools.native") }
 dependencies {
     implementation(platform("org.springframework.boot:spring-boot-dependencies:4.2.0"))
     // Boot 4.2.0 manages Tomcat 11.0.27, which Grype flags with 2 critical and 6 high CVEs fixed in 11.0.29. Remove when the Boot BOM catches up.
@@ -113,5 +113,19 @@ if (!project.hasProperty("withoutFrontend")) {
     tasks.processResources {
         dependsOn(buildFrontend)
         from(baseFrontendDir.dir("dist")) { into("static/ui") }
+    }
+}
+
+graalvmNative {
+    binaries {
+        named("main") {
+            imageName.set("modsync-server")
+            mainClass.set("de.alexandermora.modsync.server.ServerApplicationKt")
+            sharedLibrary.set(false)
+            // Caps the builder heap so the build fits a 16 GB hosted runner (uncapped it peaked at 16.2 GiB on a larger machine).
+            buildArgs.add("-J-Xmx10g")
+            // The plain jar is disabled (only bootJar is published), so the module's own classes join the classpath directly.
+            classpath.from(sourceSets.main.get().output)
+        }
     }
 }

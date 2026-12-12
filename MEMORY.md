@@ -834,3 +834,12 @@ Status on branch `feature/curseforge-integration`:
 - Not measured: queue time, step timings (Gradle configuration, Kotlin, Angular), cache hit ratio. The API does not report them reliably, so they are not estimated.
 - Not available: the Nexus MCP did not connect and its host sits on the tailnet, unreachable from GitHub runners, so Nexus resolution is not evaluated.
 
+## Native server feasibility (0.18.0, branch chore/ci-baseline)
+
+- Feasibility gate passed locally (Windows, Oracle GraalVM 25): `processAot` and `nativeCompile` work for `modsync-server`; the binary boots in about 1.3 s, Flyway applies 12 migrations, Hibernate starts, `/actuator/health` is `UP`, bootstrap login and `GET /api/v1/devices` succeed. Compile: 2m20 wall clock, 303k reachable methods, peak RSS 11.1 GiB with `-J-Xmx10g` (16.2 GiB uncapped), so the cap is needed for a 16 GB hosted runner.
+- Decision: the module's plain `jar` stays disabled (only `bootJar` is published and `*.jar` is uploaded as an artifact), so the native binary takes the compiled classes through `classpath.from(sourceSets.main.get().output)` and sets `mainClass`; without it GraalVM built a shared library.
+- Decision: hand-written hints are limited to three observed failures, each a named class: Tomcat 11.0.29 (pinned for CVEs, newer than Boot's hints) reads `AbstractProtocol` by reflection; Micrometer's Tomcat metrics need the `java.lang.management` MXBean data types; kotlin-reflect needs `Parameter.getName`. `--enable-monitoring=jmxserver` was tried first and did not help, so it is not used.
+- Decision: no Hibernate build-time bytecode enhancement yet. Not needed to boot or to run the queries exercised; revisit if lazy-loading differences appear.
+- Finding: on Windows Flyway logs `Unable to scan location ... (unsupported protocol: resource)` but still validates and applies all 12 migrations. Not yet seen on Linux; the CI smoke check must assert the migration count.
+- Not verified: Linux amd64/arm64 compile, the other controllers and the SSO, CurseForge and Claude paths under native, the Angular UI served by the native binary (built with `-PwithoutFrontend`), `-O` level and `--parallelism` timings.
+

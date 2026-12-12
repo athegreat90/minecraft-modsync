@@ -6,6 +6,15 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-12
+
+No server API, protocol or database change; nothing to migrate. The JVM server, its image and its build are unchanged.
+
+### Added
+
+- The server can now be compiled to a GraalVM native executable (`./gradlew :modsync-server:nativeCompile`). Verified on Windows: it boots in about 1.3 s, applies all 12 Flyway migrations, starts Hibernate, serves `/actuator/health` (`UP`) and signs in with the bootstrap administrator and calls an authenticated API. A native Docker image and its release workflow follow in later versions; nothing publishes a native server yet.
+- `NativeImageHints` registers, for the native image only, the Tomcat protocol classes, the `java.lang.management` data types and the `java.lang.reflect` types that Tomcat, Micrometer and kotlin-reflect reach by reflection. Each entry is a class a native run needed; there is no package-wide hint.
+
 ## [0.17.3] - 2026-12-12
 
 No server API, protocol or database change; nothing to migrate. CI tooling only.

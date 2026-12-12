@@ -5,6 +5,7 @@ import org.springframework.boot.CommandLineRunner
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.runApplication
 import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.ImportRuntimeHints
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.scheduling.annotation.EnableScheduling
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder
@@ -20,6 +21,7 @@ private const val PASSWORD_LENGTHS_ERROR = "Bootstrap password must have 16-256 
  * Enables scheduling for the background publication and cleanup jobs.
  */
 @EnableScheduling
+@ImportRuntimeHints(NativeImageHints::class)
 @SpringBootApplication
 class ServerApplication {
     /**
