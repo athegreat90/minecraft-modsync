@@ -3,6 +3,7 @@ package de.alexandermora.modsync.server.ui
 import de.alexandermora.modsync.server.auth.UserRepository
 import de.alexandermora.modsync.server.auth.hardenResponseHeaders
 import de.alexandermora.modsync.server.common.AuditService
+import de.alexandermora.modsync.server.sso.ConfiguredRegistrations
 import de.alexandermora.modsync.server.sso.LINKED_MARKER
 import de.alexandermora.modsync.server.sso.SsoAccounts
 import de.alexandermora.modsync.server.sso.SsoUserServices
@@ -334,7 +335,7 @@ class DashboardSecurityConfiguration {
                 headers.frameOptions { it.deny() }
                 hardenResponseHeaders(headers)
             }.addFilterBefore(LoginThrottleFilter(), UsernamePasswordAuthenticationFilter::class.java)
-        registrations.ifAvailable?.let { configureSso(http, it, ssoAccounts, audit) }
+        registrations.ifAvailable?.takeUnless { (it as? ConfiguredRegistrations)?.isEmpty() == true }?.let { configureSso(http, it, ssoAccounts, audit) }
         return http.build()
     }
 

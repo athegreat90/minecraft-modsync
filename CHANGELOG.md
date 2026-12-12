@@ -6,6 +6,18 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.19.5] - 2026-12-12
+
+No API, protocol or database change; nothing to migrate.
+
+### Fixed
+
+- Single sign-on was missing from the native server image: the provider list was empty and Google/GitHub sign-in did not appear, although the credentials were set. Spring AOT evaluates a `@ConditionalOnExpression` while the image is built, on a machine without credentials, and removed the SSO configuration for good. The provider registry now always exists, empty when no credentials are configured, and is filled at start. The JVM image was never affected.
+
+### Added
+
+- A repository test that fails when server code uses a build-time condition (`@Conditional...` or `@Profile`).
+
 ## [0.19.4] - 2026-12-12
 
 No server API, protocol or database change; nothing to migrate.
