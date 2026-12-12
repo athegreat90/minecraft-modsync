@@ -6,6 +6,14 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-12-12
+
+No server API, protocol or database change; nothing to migrate. CI only.
+
+### Fixed
+
+- The `native-server` workflow never started after a release: `reconcile` dispatches releases with the repository token, and GitHub does not fire `workflow_run` for runs created that way. It now also runs hourly (`47 * * * *`) on the newest published, non-draft development release, and can still be dispatched with a SHA. A repeat run for an unchanged input set only moves `latest-native`. `release.yaml` is unchanged, so the JVM release does not wait for anything.
+
 ## [0.19.1] - 2026-12-12
 
 No server API, protocol or database change; nothing to migrate.
