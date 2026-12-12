@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Minecraft ModSync API",
-    "version": "0.19.8",
+    "version": "0.20.0",
     "description": "Protocol 1; staged snapshots and immutable manifests. Administrator/user/agent scopes are described per operation."
   },
   "paths": {
@@ -4088,6 +4088,16 @@
             "items": {
               "$ref": "#/components/schemas/ClientModEntry"
             }
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -4159,6 +4169,16 @@
           "missingCount": {
             "type": "integer",
             "format": "int32"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

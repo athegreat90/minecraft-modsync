@@ -18,6 +18,7 @@ private val INSTANCE_NAME = Regex("[A-Za-z0-9_-]{1,80}")
 private val PLATFORM_TOKEN = Regex("[A-Za-z0-9._+-]{1,80}")
 private const val MAX_MODS = 2000
 private const val MAX_ID_LENGTH = 128
+private const val MAX_DETAIL = 300
 
 /**
  * Accepts authenticated, revisioned and idempotent client inventory reports.
@@ -58,7 +59,7 @@ class ClientInventoryService(
             return ClientInventoryAck(report.instanceId, current, accepted = report.sequence == current, verifiedAt = now.toString())
         }
         val before = persistence.unmanagedHashes(report.instanceId)
-        persistence.replace(report, now)
+        persistence.replace(report.copy(detail = cleanDetail(report.detail)), now)
         val serverId = report.serverId
         if (serverId != null && report.mods.filter { !it.managed }.mapTo(mutableSetOf()) { it.sha512 } != before) afterCommit { evidence.onClientEvidenceChanged(serverId) }
         audit.record(device, "client-inventory-reported", report.instanceId)
@@ -101,3 +102,19 @@ class ClientInventoryService(
         }
     }
 }
+
+/**
+ * Cleans the reason a client gave before it is stored and shown: control characters and runs of white space become one
+ * space, and the text is cut at 300 characters. The server never trusts it.
+ *
+ * @param raw Text from the client, or null.
+ * @return One printable line, or null when nothing is left.
+ */
+internal fun cleanDetail(raw: String?): String? =
+    raw
+        ?.map { if (it.isISOControl() || it.isWhitespace()) ' ' else it }
+        ?.joinToString("")
+        ?.replace(Regex(" +"), " ")
+        ?.trim()
+        ?.take(MAX_DETAIL)
+        ?.ifEmpty { null }

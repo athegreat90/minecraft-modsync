@@ -903,3 +903,11 @@ Status on branch `feature/curseforge-integration`:
 - Finding: the host agent logged three "Update job could not be processed (IllegalStateException)" and three "Scan or delivery failed" warnings at 19:36:14-21, right after its container started at 19:36:12 while the server was being recreated. The transport raised `IllegalStateException("API request failed: HTTP 503")` and only the class name was logged. The retry backoff recovered it by 19:36:37; there was no defect in the retry.
 - Decision: a typed `ApiStatusException` (still an `IllegalStateException`, same message) lets `isServerUnavailable` tell a restarting server (IO problems, 502/503/504) from a real refusal. The former is an info line, the latter a warning with the cause. Retry, backoff and the 8-attempt budget are unchanged.
 - `failureReason` moved to `modsync-protocol` so the client and the agent describe failures the same way.
+
+## Client reason reaches the server (0.20.0)
+
+- Decision: the server could only show `SYNC_PENDING` or `SYNC_FAILED` without a cause, so an administrator could not tell why a client stood still without opening that machine. The client now sends the stored `lastReason` as an optional `detail` of the inventory report, and the coverage row returns it.
+- Contract: both fields are optional with a null default and the wire format ignores unknown keys, so old and new builds interoperate in both directions. Migration V13 adds a nullable `activity_detail VARCHAR(300)`; nothing reads it for decisions.
+- Safety: the server never trusts the text. `cleanDetail` maps control characters and white space runs to one space and cuts at 300; the UI renders it with interpolation (escaped), covered by a test that feeds markup.
+- Privacy: the reason can contain local file names. It goes only to the user's own server over the authenticated channel and is documented in `docs/USAGE.md`.
+- Risk item 1 (migration, persisted format) and item 3 (contract others consume), both additive.

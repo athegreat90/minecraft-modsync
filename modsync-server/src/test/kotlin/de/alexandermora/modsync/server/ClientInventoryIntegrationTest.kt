@@ -186,4 +186,20 @@ class ClientInventoryIntegrationTest {
         val bad = report(UUID.randomUUID().toString(), 1).copy(serverId = UUID.randomUUID().toString())
         assertFailsWith<ResponseStatusException> { inTx { service.report(device, bad) } }
     }
+
+    /** The reason is cleaned before it is stored (no control characters, one line, 300 characters) and the next report replaces it. */
+    @Test fun detailIsSanitizedStoredAndReplaced() {
+        val device = device()
+        val instance = UUID.randomUUID().toString()
+        val dirty = "  Needs\u0000 your\r\naction\t" + "x".repeat(500)
+        inTx { service.report(device, report(instance, 1).copy(detail = dirty)) }
+        val stored = db.queryForObject("SELECT activity_detail FROM client_instance_inventory WHERE instance_id = ?", String::class.java, instance)!!
+        assertEquals(300, stored.length)
+        assertTrue(stored.startsWith("Needs your action xxx"), stored)
+        assertTrue(stored.none { it.isISOControl() })
+        inTx { service.report(device, report(instance, 2)) }
+        assertEquals(null, db.queryForObject("SELECT activity_detail FROM client_instance_inventory WHERE instance_id = ?", String::class.java, instance))
+        inTx { service.report(device, report(instance, 3).copy(detail = " \u0007 ")) }
+        assertEquals(null, db.queryForObject("SELECT activity_detail FROM client_instance_inventory WHERE instance_id = ?", String::class.java, instance))
+    }
 }

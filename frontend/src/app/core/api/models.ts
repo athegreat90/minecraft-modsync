@@ -100,6 +100,7 @@ export interface CoverageRow {
   readonly appliedRevision: number | null;
   readonly verifiedAt: string | null;
   readonly missingCount: number;
+  readonly detail?: string | null;
 }
 
 export interface ServerCoverage {

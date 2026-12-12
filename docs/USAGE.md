@@ -328,6 +328,8 @@ Policies: `AUTO_APPROVED_INSTALL` (new required mods only), `AUTO_APPROVED_UPDAT
 
 An older duplicate that you installed yourself is only removed after you approve it by file name with `auto approve-removal`; the pending reason prints the exact command. The approval covers that name only, is removed with `--clear` and is forgotten when you run `auto enable` again. The removal moves the file to a recoverable backup (`sync rollback`) and is allowed under every automatic policy. Replacing a file ModSync installed (an update, or the removal of an older managed copy) still needs `AUTO_APPROVED_UPDATE` or `AUTO_ALL_MANAGED`; when the policy is the only blocker the pending reason names the operations and the `auto enable` command that widens it.
 
+When a pass stays pending or fails, the client also sends the same reason to its server (at most 300 characters, text only), and the coverage table of the server page shows it under the status. File names in it are visible to everyone who can open that server page; a client that predates 0.20.0 sends nothing.
+
 Game detection looks for a Java process whose command line contains the instance directory; launchers that do not pass it cannot be detected, so close the game before scheduled runs when in doubt.
 
 ### 5.4 Roll back and offline use

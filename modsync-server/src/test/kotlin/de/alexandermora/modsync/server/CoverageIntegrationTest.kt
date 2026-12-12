@@ -44,7 +44,7 @@ class CoverageIntegrationTest {
     }
 
     /** Creates a device and stores one report for a fresh instance, returning the instance UUID. */
-    private fun store(mods: List<ClientModEntry>, mc: String = "1.21.1", activity: ClientActivity = ClientActivity.IDLE, at: Instant = Instant.now()): String {
+    private fun store(mods: List<ClientModEntry>, mc: String = "1.21.1", activity: ClientActivity = ClientActivity.IDLE, at: Instant = Instant.now(), detail: String? = null): String {
         val user = UUID.randomUUID().toString()
         val device = UUID.randomUUID().toString()
         val instance = UUID.randomUUID().toString()
@@ -52,7 +52,7 @@ class CoverageIntegrationTest {
         db.update("INSERT INTO client_devices (id, user_id) VALUES (?,?)", device, user)
         persistence.registerAndLock(instance, device, "main")
         persistence.replace(
-            ClientInventoryReport(instance, "main", server, mc, "neoforge", sequence = 1, activity = activity, mods = mods),
+            ClientInventoryReport(instance, "main", server, mc, "neoforge", sequence = 1, activity = activity, mods = mods, detail = detail),
             at
         )
         return instance
@@ -103,5 +103,14 @@ class CoverageIntegrationTest {
     /** In-flight synchronization wins over installed-file comparison. */
     @Test fun syncActivityIsReported() {
         assertEquals(CoverageStatus.SYNCING, status(store(emptyList(), activity = ClientActivity.SYNCING)))
+    }
+
+    /** The reason a client gave for a pending or failed pass is part of its row, and a client without one has none. */
+    @Test fun rowsCarryTheClientReason() {
+        val pending = store(emptyList(), activity = ClientActivity.SYNC_PENDING, detail = "Needs your action: old.jar")
+        val quiet = store(emptyList())
+        val rows = CoverageService(persistence, source).forServer(server, Instant.now()).rows.associateBy { it.instanceId }
+        assertEquals("Needs your action: old.jar", rows.getValue(pending).detail)
+        assertEquals(null, rows.getValue(quiet).detail)
     }
 }
