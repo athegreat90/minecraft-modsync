@@ -1,0 +1,14 @@
+# Packaging only: copies the validated native executables built by the native-server workflow. No Gradle, npm, Angular or
+# native compilation happens here, and no instruction runs a foreign-architecture binary, so nothing builds under QEMU.
+# Build context: amd64/modsync-server and arm64/modsync-server, plus entrypoint.sh.
+# glibc must be at least that of the build runner (ubuntu-24.04: 2.39); Debian 13 ships 2.41.
+FROM debian:trixie-20261123-slim
+ARG TARGETARCH
+WORKDIR /app
+COPY --chmod=0755 ${TARGETARCH}/modsync-server /app/modsync-server
+COPY --chmod=0755 entrypoint.sh /app/entrypoint.sh
+EXPOSE 8080
+# No JVM, curl or wget here: bash opens the port itself and reads the health document.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s CMD ["bash","-c","exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"UP\"' <&3"]
+ENTRYPOINT ["/app/entrypoint.sh"]
+USER 10001:10001

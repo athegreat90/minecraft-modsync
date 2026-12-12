@@ -1,0 +1,618 @@
+{
+  "generated": "2026-12-12T11:38:19+00:00",
+  "workflows": {
+    "ci": {
+      "successful_runs": [
+        {
+          "id": 48961708950,
+          "event": "push",
+          "sha": "ede30e1c993b37685f68b1777070534bec4678a0",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48961708950"
+        },
+        {
+          "id": 48960117018,
+          "event": "pull_request",
+          "sha": "f27602dcad2fb4518f5031f1b2a5d68c627bb2d7",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48960117018"
+        },
+        {
+          "id": 48955488389,
+          "event": "push",
+          "sha": "2296025d2567f17312aed732416cfdf58f23b7b2",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48955488389"
+        },
+        {
+          "id": 48954316025,
+          "event": "pull_request",
+          "sha": "2671a003bbbe4c2ec4f5593925cc92de2a30fd40",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48954316025"
+        },
+        {
+          "id": 48810721248,
+          "event": "push",
+          "sha": "b0c8fd122ff77fdff6da44c73c31048ed6fceb40",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48810721248"
+        },
+        {
+          "id": 48805435637,
+          "event": "pull_request",
+          "sha": "a2adaf45ff0f81e52134496316465932d1bd0053",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48805435637"
+        },
+        {
+          "id": 48773913890,
+          "event": "push",
+          "sha": "3256ac0fdbda1ca68769d5096908a494aa5d4df6",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48773913890"
+        },
+        {
+          "id": 48772293554,
+          "event": "pull_request",
+          "sha": "355b05961b5370512a03a1e9b678967d847f22be",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48772293554"
+        },
+        {
+          "id": 48739608057,
+          "event": "push",
+          "sha": "447e032a98d22f58169651fae5df5421e3687bfa",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48739608057"
+        },
+        {
+          "id": 48666991906,
+          "event": "pull_request",
+          "sha": "e25ce191b5ecea52bb7ca6d1fd773776a5708a21",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48666991906"
+        },
+        {
+          "id": 48664045006,
+          "event": "pull_request",
+          "sha": "0e8cf53065414bccaf7cde745af31a03a5b5befc",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48664045006"
+        },
+        {
+          "id": 48652302099,
+          "event": "push",
+          "sha": "81337c222ae37259c723e6350a25c8bd94cd508f",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48652302099"
+        },
+        {
+          "id": 48649243142,
+          "event": "pull_request",
+          "sha": "6213785461f2e464286859cdeeebf43b4a7769f3",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48649243142"
+        },
+        {
+          "id": 48636173435,
+          "event": "push",
+          "sha": "379891d3f3cc88b7397dd38c02f0fab721492358",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48636173435"
+        },
+        {
+          "id": 48634493244,
+          "event": "pull_request",
+          "sha": "d37ea20a8abcd6c417e265b39dde1b000547a5a1",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48634493244"
+        },
+        {
+          "id": 48623432961,
+          "event": "pull_request",
+          "sha": "b81a88ed8dfef8d3c7272cc783c29a9567ca3a7a",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48623432961"
+        },
+        {
+          "id": 48621116069,
+          "event": "push",
+          "sha": "6fe623b54f3f0da98416ef59bd147ab931f28b25",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48621116069"
+        },
+        {
+          "id": 48594768673,
+          "event": "pull_request",
+          "sha": "f8edc1b19ed54127fb9b9898bca4a025f8cc75a4",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48594768673"
+        },
+        {
+          "id": 48520550165,
+          "event": "push",
+          "sha": "a5cb9217223d34f1e63a815d8c19fe5b61a088ed",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48520550165"
+        }
+      ],
+      "not_successful": 1,
+      "wall_clock_seconds_by_event": {
+        "push": {
+          "samples": 9,
+          "min": 240,
+          "max": 686,
+          "total": 3948,
+          "p50": 481
+        },
+        "pull_request": {
+          "samples": 10,
+          "min": 225,
+          "max": 654,
+          "total": 4721,
+          "p50": 547,
+          "p90": 641
+        }
+      },
+      "job_seconds": {
+        "validate": {
+          "samples": 19,
+          "min": 92,
+          "max": 499,
+          "total": 5641,
+          "p50": 366,
+          "p90": 483
+        },
+        "frontend": {
+          "samples": 19,
+          "min": 21,
+          "max": 46,
+          "total": 573,
+          "p50": 31,
+          "p90": 39
+        },
+        "integration": {
+          "samples": 19,
+          "min": 126,
+          "max": 171,
+          "total": 2869,
+          "p50": 153,
+          "p90": 167
+        }
+      },
+      "runner_seconds_total": 9083
+    },
+    "release": {
+      "successful_runs": [
+        {
+          "id": 48962738337,
+          "event": "workflow_dispatch",
+          "sha": "ede30e1c993b37685f68b1777070534bec4678a0",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48962738337"
+        },
+        {
+          "id": 48956337492,
+          "event": "workflow_dispatch",
+          "sha": "2296025d2567f17312aed732416cfdf58f23b7b2",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48956337492"
+        },
+        {
+          "id": 48812561254,
+          "event": "workflow_dispatch",
+          "sha": "b0c8fd122ff77fdff6da44c73c31048ed6fceb40",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48812561254"
+        },
+        {
+          "id": 48774744677,
+          "event": "workflow_dispatch",
+          "sha": "3256ac0fdbda1ca68769d5096908a494aa5d4df6",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48774744677"
+        },
+        {
+          "id": 48741270478,
+          "event": "workflow_dispatch",
+          "sha": "447e032a98d22f58169651fae5df5421e3687bfa",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48741270478"
+        },
+        {
+          "id": 48653934828,
+          "event": "workflow_dispatch",
+          "sha": "81337c222ae37259c723e6350a25c8bd94cd508f",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48653934828"
+        },
+        {
+          "id": 48637250225,
+          "event": "workflow_dispatch",
+          "sha": "379891d3f3cc88b7397dd38c02f0fab721492358",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48637250225"
+        },
+        {
+          "id": 48622219701,
+          "event": "workflow_dispatch",
+          "sha": "6fe623b54f3f0da98416ef59bd147ab931f28b25",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48622219701"
+        },
+        {
+          "id": 48521376374,
+          "event": "workflow_dispatch",
+          "sha": "a5cb9217223d34f1e63a815d8c19fe5b61a088ed",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48521376374"
+        },
+        {
+          "id": 48511409563,
+          "event": "workflow_dispatch",
+          "sha": "f34314a84f1973d546915686b640fe317e4fa3ed",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48511409563"
+        },
+        {
+          "id": 48482018589,
+          "event": "workflow_dispatch",
+          "sha": "d81c1257b96f736bae42a9e3aa049a125a12f089",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48482018589"
+        },
+        {
+          "id": 48482015814,
+          "event": "workflow_dispatch",
+          "sha": "d81c1257b96f736bae42a9e3aa049a125a12f089",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48482015814"
+        },
+        {
+          "id": 48404169483,
+          "event": "workflow_dispatch",
+          "sha": "963fe0596e7c9d83c03c9108016b48b6fa668b19",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48404169483"
+        },
+        {
+          "id": 48386207218,
+          "event": "workflow_dispatch",
+          "sha": "6516b79b6c62a79ed11352d80f98f086266f9af4",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48386207218"
+        },
+        {
+          "id": 48146894599,
+          "event": "workflow_dispatch",
+          "sha": "80126942920fb24eedaa647a308a9b2a281138f6",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48146894599"
+        },
+        {
+          "id": 47920716608,
+          "event": "workflow_dispatch",
+          "sha": "6c48f0815b0a5e93e54299a0de671f67a07566a6",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/47920716608"
+        }
+      ],
+      "not_successful": 4,
+      "wall_clock_seconds_by_event": {
+        "workflow_dispatch": {
+          "samples": 16,
+          "min": 377,
+          "max": 1068,
+          "total": 10122,
+          "p50": 576,
+          "p90": 1012
+        }
+      },
+      "job_seconds": {
+        "version": {
+          "samples": 16,
+          "min": 4,
+          "max": 13,
+          "total": 132,
+          "p50": 7,
+          "p90": 13
+        },
+        "native": {
+          "samples": 48,
+          "min": 164,
+          "max": 515,
+          "total": 13990,
+          "p50": 276,
+          "p90": 375,
+          "p95": 393
+        },
+        "validate": {
+          "samples": 16,
+          "min": 69,
+          "max": 628,
+          "total": 4813,
+          "p50": 251,
+          "p90": 573
+        },
+        "integration": {
+          "samples": 16,
+          "min": 127,
+          "max": 426,
+          "total": 2841,
+          "p50": 146,
+          "p90": 377
+        },
+        "publish": {
+          "samples": 16,
+          "min": 132,
+          "max": 426,
+          "total": 2885,
+          "p50": 148,
+          "p90": 418
+        }
+      },
+      "runner_seconds_total": 24661
+    },
+    "sonar-pull-request": {
+      "successful_runs": [
+        {
+          "id": 48962681617,
+          "event": "workflow_run",
+          "sha": "ede30e1c993b37685f68b1777070534bec4678a0",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48962681617"
+        },
+        {
+          "id": 48961015945,
+          "event": "workflow_run",
+          "sha": "2296025d2567f17312aed732416cfdf58f23b7b2",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48961015945"
+        },
+        {
+          "id": 48956291837,
+          "event": "workflow_run",
+          "sha": "2296025d2567f17312aed732416cfdf58f23b7b2",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48956291837"
+        },
+        {
+          "id": 48955258052,
+          "event": "workflow_run",
+          "sha": "b0c8fd122ff77fdff6da44c73c31048ed6fceb40",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48955258052"
+        },
+        {
+          "id": 48812422457,
+          "event": "workflow_run",
+          "sha": "b0c8fd122ff77fdff6da44c73c31048ed6fceb40",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48812422457"
+        },
+        {
+          "id": 48808982481,
+          "event": "workflow_run",
+          "sha": "3256ac0fdbda1ca68769d5096908a494aa5d4df6",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48808982481"
+        },
+        {
+          "id": 48806869139,
+          "event": "workflow_run",
+          "sha": "3256ac0fdbda1ca68769d5096908a494aa5d4df6",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48806869139"
+        },
+        {
+          "id": 48774662581,
+          "event": "workflow_run",
+          "sha": "3256ac0fdbda1ca68769d5096908a494aa5d4df6",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48774662581"
+        },
+        {
+          "id": 48773000335,
+          "event": "workflow_run",
+          "sha": "447e032a98d22f58169651fae5df5421e3687bfa",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48773000335"
+        },
+        {
+          "id": 48741192669,
+          "event": "workflow_run",
+          "sha": "447e032a98d22f58169651fae5df5421e3687bfa",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48741192669"
+        },
+        {
+          "id": 48668710748,
+          "event": "workflow_run",
+          "sha": "81337c222ae37259c723e6350a25c8bd94cd508f",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48668710748"
+        },
+        {
+          "id": 48664933509,
+          "event": "workflow_run",
+          "sha": "81337c222ae37259c723e6350a25c8bd94cd508f",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48664933509"
+        },
+        {
+          "id": 48653811191,
+          "event": "workflow_run",
+          "sha": "81337c222ae37259c723e6350a25c8bd94cd508f",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48653811191"
+        },
+        {
+          "id": 48651168449,
+          "event": "workflow_run",
+          "sha": "379891d3f3cc88b7397dd38c02f0fab721492358",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48651168449"
+        },
+        {
+          "id": 48637108096,
+          "event": "workflow_run",
+          "sha": "379891d3f3cc88b7397dd38c02f0fab721492358",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48637108096"
+        },
+        {
+          "id": 48635352829,
+          "event": "workflow_run",
+          "sha": "88f9a3e627d6e07b55aabb24301734db96a0b0c4",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48635352829"
+        },
+        {
+          "id": 48631881137,
+          "event": "workflow_run",
+          "sha": "88f9a3e627d6e07b55aabb24301734db96a0b0c4",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48631881137"
+        },
+        {
+          "id": 48631689794,
+          "event": "workflow_run",
+          "sha": "88f9a3e627d6e07b55aabb24301734db96a0b0c4",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48631689794"
+        },
+        {
+          "id": 48623634477,
+          "event": "workflow_run",
+          "sha": "6fe623b54f3f0da98416ef59bd147ab931f28b25",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48623634477"
+        },
+        {
+          "id": 48622080091,
+          "event": "workflow_run",
+          "sha": "6fe623b54f3f0da98416ef59bd147ab931f28b25",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48622080091"
+        }
+      ],
+      "not_successful": 0,
+      "wall_clock_seconds_by_event": {
+        "workflow_run": {
+          "samples": 20,
+          "min": 7,
+          "max": 377,
+          "total": 1799,
+          "p50": 16,
+          "p90": 337,
+          "p95": 341
+        }
+      },
+      "job_seconds": {
+        "gate": {
+          "samples": 20,
+          "min": 4,
+          "max": 13,
+          "total": 136,
+          "p50": 6,
+          "p90": 11,
+          "p95": 12
+        },
+        "analyze": {
+          "samples": 8,
+          "min": 62,
+          "max": 362,
+          "total": 1557,
+          "p50": 79
+        }
+      },
+      "runner_seconds_total": 1693
+    },
+    "reconcile": {
+      "successful_runs": [
+        {
+          "id": 48968338542,
+          "event": "schedule",
+          "sha": "ede30e1c993b37685f68b1777070534bec4678a0",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48968338542"
+        },
+        {
+          "id": 48962941382,
+          "event": "schedule",
+          "sha": "ede30e1c993b37685f68b1777070534bec4678a0",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48962941382"
+        },
+        {
+          "id": 48962681642,
+          "event": "workflow_run",
+          "sha": "ede30e1c993b37685f68b1777070534bec4678a0",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48962681642"
+        },
+        {
+          "id": 48957601420,
+          "event": "schedule",
+          "sha": "2296025d2567f17312aed732416cfdf58f23b7b2",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48957601420"
+        },
+        {
+          "id": 48956291816,
+          "event": "workflow_run",
+          "sha": "2296025d2567f17312aed732416cfdf58f23b7b2",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48956291816"
+        },
+        {
+          "id": 48952438850,
+          "event": "schedule",
+          "sha": "b0c8fd122ff77fdff6da44c73c31048ed6fceb40",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48952438850"
+        },
+        {
+          "id": 48946892590,
+          "event": "schedule",
+          "sha": "b0c8fd122ff77fdff6da44c73c31048ed6fceb40",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48946892590"
+        },
+        {
+          "id": 48942444551,
+          "event": "schedule",
+          "sha": "b0c8fd122ff77fdff6da44c73c31048ed6fceb40",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48942444551"
+        },
+        {
+          "id": 48938799548,
+          "event": "schedule",
+          "sha": "b0c8fd122ff77fdff6da44c73c31048ed6fceb40",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48938799548"
+        },
+        {
+          "id": 48812422418,
+          "event": "workflow_run",
+          "sha": "b0c8fd122ff77fdff6da44c73c31048ed6fceb40",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48812422418"
+        },
+        {
+          "id": 48778960652,
+          "event": "schedule",
+          "sha": "3256ac0fdbda1ca68769d5096908a494aa5d4df6",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48778960652"
+        },
+        {
+          "id": 48774662677,
+          "event": "workflow_run",
+          "sha": "3256ac0fdbda1ca68769d5096908a494aa5d4df6",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48774662677"
+        },
+        {
+          "id": 48741192814,
+          "event": "workflow_run",
+          "sha": "447e032a98d22f58169651fae5df5421e3687bfa",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48741192814"
+        },
+        {
+          "id": 48667766864,
+          "event": "schedule",
+          "sha": "81337c222ae37259c723e6350a25c8bd94cd508f",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48667766864"
+        },
+        {
+          "id": 48637108055,
+          "event": "workflow_run",
+          "sha": "379891d3f3cc88b7397dd38c02f0fab721492358",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48637108055"
+        },
+        {
+          "id": 48622080008,
+          "event": "workflow_run",
+          "sha": "6fe623b54f3f0da98416ef59bd147ab931f28b25",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48622080008"
+        },
+        {
+          "id": 48511302577,
+          "event": "workflow_run",
+          "sha": "f34314a84f1973d546915686b640fe317e4fa3ed",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48511302577"
+        },
+        {
+          "id": 48501818251,
+          "event": "workflow_run",
+          "sha": "01be34ab8d150e4530c371d8da794d025f8018fa",
+          "url": "https://github.com/athegreat90/minecraft-modsync/actions/runs/48501818251"
+        }
+      ],
+      "not_successful": 2,
+      "wall_clock_seconds_by_event": {
+        "schedule": {
+          "samples": 9,
+          "min": 28,
+          "max": 41,
+          "total": 323,
+          "p50": 36
+        },
+        "workflow_run": {
+          "samples": 9,
+          "min": 34,
+          "max": 47,
+          "total": 361,
+          "p50": 41
+        }
+      },
+      "job_seconds": {
+        "reconcile": {
+          "samples": 18,
+          "min": 26,
+          "max": 44,
+          "total": 619,
+          "p50": 32,
+          "p90": 43
+        }
+      },
+      "runner_seconds_total": 619
+    }
+  }
+}

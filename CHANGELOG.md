@@ -6,6 +6,45 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-12
+
+No server API, protocol or database change; nothing to migrate.
+
+### Fixed
+
+- The native-image plugin is now applied to the server only with `-PnativeServer` (what the `native-server` workflow passes). Applied always, it added AOT and reachability-metadata tasks to every `check` and to the JVM release, and they failed in `validate` on a parallel dependency resolution. Ordinary builds and the JVM release are back to the same task graph as 0.17.3 (verified with `--dry-run`: no AOT or native task). A policy test pins it.
+
+## [0.19.0] - 2026-12-12
+
+No server API, protocol or database change; nothing to migrate. The JVM images, `validate`, `development-release` and Sonar are unchanged and do not wait for anything new.
+
+### Added
+
+- Optional native server image: `ghcr.io/<owner>/minecraft-modsync-server:<version>-native`, `:native-<input id>` and `:latest-native` for linux/amd64 and linux/arm64, built by the new `native-server` workflow after a JVM release is published. See `DOCKER.md`. Each architecture is compiled once on a native runner, smoke-tested against MariaDB, packaged by `docker/server/Dockerfile.native` (packaging only) and scanned with Trivy before its tags become public.
+- Unchanged build inputs reuse the earlier native image instead of compiling again (`scripts/release/native_inputs.py`).
+- `scripts/integration/native_smoke.py`, `scripts/release/publish_native.py` and a workflow policy test that pins the native pipeline off every existing critical path.
+
+### Changed
+
+- `docker/server/entrypoint.sh` starts `/app/modsync-server` when that file exists (the native image) and `java -jar` otherwise, so the JVM image behaves as before.
+
+## [0.18.0] - 2026-12-12
+
+No server API, protocol or database change; nothing to migrate. The JVM server, its image and its build are unchanged.
+
+### Added
+
+- The server can now be compiled to a GraalVM native executable (`./gradlew :modsync-server:nativeCompile`). Verified on Windows: it boots in about 1.3 s, applies all 12 Flyway migrations, starts Hibernate, serves `/actuator/health` (`UP`) and signs in with the bootstrap administrator and calls an authenticated API. A native Docker image and its release workflow follow in later versions; nothing publishes a native server yet.
+- `NativeImageHints` registers, for the native image only, the Tomcat protocol classes, the `java.lang.management` data types and the `java.lang.reflect` types that Tomcat, Micrometer and kotlin-reflect reach by reflection. Each entry is a class a native run needed; there is no package-wide hint.
+
+## [0.17.3] - 2026-12-12
+
+No server API, protocol or database change; nothing to migrate. CI tooling only.
+
+### Added
+
+- `scripts/ci/baseline.py` records a reproducible GitHub Actions timing baseline (wall clock per workflow and event, per job, total runner seconds, P50/P90/P95 only where the sample size supports them; cancelled and failed runs are counted apart). The first baseline is saved in `docs/performance/baseline-2026-12-12.json`, the reference for the native server work.
+
 ## [0.17.2] - 2026-12-12
 
 No server API, protocol or database change; nothing to migrate. Front end only.

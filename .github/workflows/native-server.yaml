@@ -1,0 +1,203 @@
+name: native-server
+run-name: native-server:${{ inputs.sha || github.event.workflow_run.display_title }}
+# Optional native server image. It starts only after the JVM release for the same commit is published, and nothing waits for it:
+# ci.yaml, release.yaml (including its `publish` job) and the Sonar workflow never list it, so a slow or failed native build cannot
+# delay or invalidate a JVM release. Re-run this workflow, or dispatch it with the SHA, to retry.
+on:
+  workflow_run:
+    workflows: [development-release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      sha:
+        required: true
+        description: Full reachable main commit SHA whose JVM release is already published
+        type: string
+permissions:
+  contents: read
+env:
+  # Used only from the second Gradle attempt on (see scripts/ci/gradle_retry.py); Central stays the first choice.
+  FALLBACK_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2/
+concurrency:
+  group: native-server-${{ inputs.sha || github.event.workflow_run.display_title }}
+  cancel-in-progress: false
+jobs:
+  # Proves the source, finds the published JVM release and decides whether a native build is needed at all.
+  version:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {contents: read, packages: read}
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      version: ${{ steps.version.outputs.version }}
+      gradle: ${{ steps.gradle.outputs.version }}
+      identity: ${{ steps.identity.outputs.identity }}
+      supported: ${{ steps.identity.outputs.supported }}
+      exists: ${{ steps.exists.outputs.exists }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {fetch-depth: 0}
+      - id: source
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+          RUN_TITLE: ${{ github.event.workflow_run.display_title }}
+        run: |
+          sha="${INPUT_SHA:-${RUN_TITLE#release:}}"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$sha" origin/main
+          git checkout --detach "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - id: version
+        run: |
+          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import sys, subprocess
+          sys.path.insert(0,'scripts/release')
+          from reconcile import version
+          print('version='+version(subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),subprocess.check_output(['git','show','-s','--format=%ct','HEAD'],text=True).strip()))
+          PYTHON
+      - id: gradle
+        run: |
+          version=$(tr -d '\r' < gradle/wrapper/gradle-wrapper.properties | sed -n 's#^distributionUrl=.*/gradle-\([0-9][0-9.]*\)-bin\.zip$#\1#p')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # The native image is only ever published for a JVM release that is already public for this exact commit.
+      - name: Require the published JVM release
+        env: {GH_TOKEN: '${{ github.token }}', RELEASE_VERSION: '${{ steps.version.outputs.version }}', SOURCE_SHA: '${{ steps.source.outputs.sha }}'}
+        run: |
+          draft=$(gh release view "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
+          [ "$draft" = false ]
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_VERSION" --jq .object.sha)" = "$SOURCE_SHA" ]
+      # A commit older than the native pipeline has no Dockerfile.native: nothing to build, and not a failure.
+      - id: identity
+        run: |
+          if git cat-file -e "HEAD:docker/server/Dockerfile.native" 2>/dev/null; then
+            echo "supported=true" >> "$GITHUB_OUTPUT"
+            echo "identity=$(python3 scripts/release/native_inputs.py HEAD graalvm-community-25)" >> "$GITHUB_OUTPUT"
+          else
+            echo "supported=false" >> "$GITHUB_OUTPUT"
+            echo "identity=" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        if: steps.identity.outputs.supported == 'true'
+        with: {registry: ghcr.io, username: '${{ github.actor }}', password: '${{ github.token }}'}
+      # An image built from identical inputs exists: reuse it instead of compiling again.
+      - id: exists
+        if: steps.identity.outputs.supported == 'true'
+        run: |
+          owner=$(echo "${GITHUB_REPOSITORY%%/*}" | tr '[:upper:]' '[:lower:]')
+          if docker buildx imagetools inspect "ghcr.io/$owner/minecraft-modsync-server:native-${{ steps.identity.outputs.identity }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # One native compilation per architecture, each on a native runner (never QEMU), both concurrently.
+  native:
+    needs: version
+    if: needs.version.outputs.supported == 'true' && needs.version.outputs.exists != 'true'
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, arch: amd64}
+          - {os: ubuntu-24.04-arm, arch: arm64}
+    runs-on: ${{ matrix.os }}
+    services:
+      mariadb:
+        image: mariadb:11
+        env: {MARIADB_ROOT_PASSWORD: smoke, MARIADB_DATABASE: modsync, MARIADB_USER: modsync, MARIADB_PASSWORD: smoke}
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {ref: '${{ github.sha }}'}
+      - name: Preserve the current Gradle retry helper
+        run: mkdir -p "$RUNNER_TEMP/ci-tools" && cp scripts/ci/gradle_retry.py "$RUNNER_TEMP/ci-tools/"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {ref: '${{ needs.version.outputs.sha }}'}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with: {node-version: '24'}
+      - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1
+        with: {java-version: '25', distribution: graalvm-community, github-token: '${{ github.token }}'}
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+        with:
+          gradle-version: '${{ needs.version.outputs.gradle }}'
+          cache-cleanup: on-success
+      - name: Compile the native server
+        shell: bash
+        env: {RELEASE_VERSION: '${{ needs.version.outputs.version }}'}
+        run: python3 "$RUNNER_TEMP/ci-tools/gradle_retry.py" -- gradle --no-daemon "-PreleaseVersion=$RELEASE_VERSION" -PnativeServer :modsync-server:nativeCompile 2>&1 | tee "$RUNNER_TEMP/native.log"
+      - name: Report build phases and memory
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### native server ${{ matrix.arch }}"
+            echo '```'
+            grep -E '^\[[0-9]/8\]|Peak RSS|reachable|Total build|Produced artifacts' "$RUNNER_TEMP/native.log" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Smoke test against MariaDB
+        run: python3 scripts/integration/native_smoke.py modsync-server/build/native/nativeCompile/modsync-server jdbc:mariadb://127.0.0.1:3306/modsync smoke
+      - name: Checksum
+        run: |
+          mkdir -p artifacts
+          cp modsync-server/build/native/nativeCompile/modsync-server artifacts/modsync-server
+          (cd artifacts && sha256sum modsync-server > modsync-server.sha256)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: {name: 'native-server-${{ matrix.arch }}', path: artifacts/, retention-days: 1}
+
+  # Publishes only after both architectures compiled and passed their smoke test, using the trusted tooling of main.
+  package:
+    needs: [version, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: {contents: read, packages: write}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {ref: main}
+      - name: Preserve current publication tooling
+        run: cp -r scripts/release "$RUNNER_TEMP/release-tools"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {ref: '${{ needs.version.outputs.sha }}', fetch-depth: 0}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: {path: artifacts}
+      - id: cache-day
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/trivy-cache
+          key: trivy-image-db-0.76.2-${{ steps.cache-day.outputs.day }}
+          restore-keys: trivy-image-db-0.76.2-
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with: {registry: ghcr.io, username: '${{ github.actor }}', password: '${{ github.token }}'}
+      - name: Publish the native server image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+          INPUT_IDENTITY: ${{ needs.version.outputs.identity }}
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+        run: python3 "$RUNNER_TEMP/release-tools/publish_native.py" publish
+
+  # The inputs are unchanged since an earlier native build: only latest-native moves to that validated image.
+  reuse:
+    needs: version
+    if: needs.version.outputs.supported == 'true' && needs.version.outputs.exists == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {contents: read, packages: write}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {ref: main}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with: {registry: ghcr.io, username: '${{ github.actor }}', password: '${{ github.token }}'}
+      - env:
+          INPUT_IDENTITY: ${{ needs.version.outputs.identity }}
+        run: python3 scripts/release/publish_native.py retag

@@ -115,3 +115,22 @@ if (!project.hasProperty("withoutFrontend")) {
         from(baseFrontendDir.dir("dist")) { into("static/ui") }
     }
 }
+
+// The native image is built only on request (-PnativeServer, used by the native-server workflow). Applying the plugin always would add
+// AOT and reachability-metadata tasks to every `check` and to the JVM release, which this module must not pay for.
+if (providers.gradleProperty("nativeServer").isPresent) {
+    apply(plugin = "org.graalvm.buildtools.native")
+    configure<org.graalvm.buildtools.gradle.dsl.GraalVMExtension> {
+        binaries {
+            named("main") {
+                imageName.set("modsync-server")
+                mainClass.set("de.alexandermora.modsync.server.ServerApplicationKt")
+                sharedLibrary.set(false)
+                // Caps the builder heap so the build fits a 16 GB hosted runner (uncapped it peaked at 16.2 GiB on a larger machine).
+                buildArgs.add("-J-Xmx10g")
+                // The plain jar is disabled (only bootJar is published), so the module's own classes join the classpath directly.
+                classpath.from(sourceSets.main.get().output)
+            }
+        }
+    }
+}
