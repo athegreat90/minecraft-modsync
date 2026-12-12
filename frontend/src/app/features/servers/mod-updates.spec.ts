@@ -144,6 +144,9 @@ describe('ModUpdatesPage', () => {
     await settle();
     expect(text()).toContain('Replace old.jar with 2.0.jar');
     expect(text()).toContain('Add library.jar');
+    // Nothing blocks approval here, so no warning is shown.
+    expect(fixture.nativeElement.querySelector('#approve-blocked')).toBeNull();
+    expect(button('Approve and apply').disabled).toBe(false);
 
     await click(button('Approve and apply'));
     const approval = http.expectOne(`${BASE}/jobs`);
@@ -177,13 +180,29 @@ describe('ModUpdatesPage', () => {
     await settle();
 
     expect(button('Approve and apply').disabled).toBe(true);
-    expect(text()).toContain('The assigned agent is read-only');
+    // The reason is next to the button, not only in the card above.
+    const blocked = fixture.nativeElement.querySelector('#preview #approve-blocked') as HTMLElement;
+    expect(blocked.textContent).toContain('Updates are disabled for this server');
+    expect(blocked.textContent).toContain('The assigned agent is read-only');
+    expect(button('Approve and apply').getAttribute('aria-describedby')).toBe('approve-blocked');
 
     await click(button('Enable updates'));
     const allow = http.expectOne(`${BASE}/enabled`);
     expect(allow.request.body).toEqual({ enabled: true });
     allow.flush({});
     await answer();
+  });
+
+  it('names only the missing condition next to the approve button', async () => {
+    await open(view(), { allowed: true, agentCanUpdate: false, jobs: [] });
+    await click(button('Select all stable updates'));
+    await click(button('Preview 1 update'));
+    http.expectOne(`${BASE}/plans`).flush({ plan: { id: 'p1', operations: [] } });
+    await settle();
+
+    const blocked = (fixture.nativeElement.querySelector('#preview #approve-blocked') as HTMLElement).textContent;
+    expect(blocked).toContain('read-only');
+    expect(blocked).not.toContain('disabled for this server');
   });
 
   it('rolls back only after a confirmation', async () => {

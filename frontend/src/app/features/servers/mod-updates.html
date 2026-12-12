@@ -89,7 +89,20 @@
                 }
               </ul>
               <p>Replaced files are backed up and can be restored. That does not restore the world, so back up the world first.</p>
-              <button class="btn btn-primary me-2" type="button" msLoading msLoadingLabel="Approving…" [msPending]="commands.for('approve').pending()" [disabled]="!jobs()?.allowed || !jobs()?.agentCanUpdate" (click)="approve()">Approve and apply</button>
+              @if (!jobs()?.allowed || !jobs()?.agentCanUpdate) {
+                <div id="approve-blocked" class="alert alert-warning" role="status">
+                  <p class="mb-1">This update cannot be approved yet:</p>
+                  <ul class="mb-0">
+                    @if (!jobs()?.allowed) {
+                      <li>Updates are disabled for this server. Use <strong>Enable updates</strong> under “Applying updates” above.</li>
+                    }
+                    @if (!jobs()?.agentCanUpdate) {
+                      <li>The assigned agent is read-only. Map this server on the agent host with <code>--allow-updates --world &lt;directory&gt;</code> and mount the mods directory writable (<code>docker/agent/compose.updates.yaml</code>); it reports this on its next heartbeat.</li>
+                    }
+                  </ul>
+                </div>
+              }
+              <button class="btn btn-primary me-2" type="button" msLoading msLoadingLabel="Approving…" [msPending]="commands.for('approve').pending()" [disabled]="!jobs()?.allowed || !jobs()?.agentCanUpdate" [attr.aria-describedby]="!jobs()?.allowed || !jobs()?.agentCanUpdate ? 'approve-blocked' : null" (click)="approve()">Approve and apply</button>
             } @else {
               <ul class="text-danger" role="alert">
                 @for (problem of p.problems; track problem) {

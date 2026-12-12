@@ -165,8 +165,10 @@ class CsrfCookieFilter : OncePerRequestFilter() {
  * Limits login submissions per remote address to slow down password guessing.
  *
  * The counter is in memory and bounded; it complements, not replaces, the password hash cost.
+ *
+ * @property millis Current time in milliseconds; replaceable so a test does not wait for a minute to pass.
  */
-class LoginThrottleFilter : OncePerRequestFilter() {
+class LoginThrottleFilter(private val millis: () -> Long = System::currentTimeMillis) : OncePerRequestFilter() {
     private val attempts = ConcurrentHashMap<String, Pair<Long, Int>>()
 
     /**
@@ -180,7 +182,7 @@ class LoginThrottleFilter : OncePerRequestFilter() {
         val loginAttempt = request.method == "POST" && request.requestURI == "/login"
         val providerCallback = request.method == "GET" && request.requestURI.startsWith("/login/oauth2/code/")
         if (loginAttempt || providerCallback) {
-            val minute = System.currentTimeMillis() / 60_000
+            val minute = millis() / 60_000
             if (attempts.size > MAX_TRACKED_ADDRESSES) attempts.entries.removeIf { it.value.first < minute }
             val counter = attempts.compute(request.remoteAddr) { _, old -> if (old?.first == minute) minute to old.second + 1 else minute to 1 }
             if (counter == null || counter.second > MAX_LOGIN_ATTEMPTS_PER_MINUTE) {

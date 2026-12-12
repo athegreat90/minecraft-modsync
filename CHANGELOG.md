@@ -6,6 +6,24 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-12
+
+No server API, protocol or database change; nothing to migrate.
+
+### Fixed
+
+- **"Approve and apply" looked broken when it could not be used.** On the *Mod updates* page the button stays disabled until updates are enabled for the server and the assigned agent reports it may write, but the reason was only in the *Applying updates* card above the list, so a disabled button gave no hint. The preview now says, next to the button, which of the two is missing and what to do (*Enable updates*, or map the server on the agent host with `--allow-updates --world <directory>`).
+
+### Changed
+
+- **Browser test for mod updates.** `frontend/e2e/mod-updates.spec.ts` drives preview and approval in a real browser (Dark and AMOLED): one request for rapid clicks, no size change while busy, a refused approval says why, problems block approval. Tests only.
+
+- **Role boundary test for the update API.** A signed-in non-administrator gets 403 on every mod update endpoint (both reads, check, plans, enable, approve, rollback, cancel, close). Tests only.
+
+- **Cache bypass tests for the providers.** A forced update check (`Check again without cache`) is now pinned to ask Modrinth and CurseForge again although their answers are cached. Tests only.
+
+- **Sign-in throttling is tested.** `LoginThrottleFilter` (10 password or provider sign-in submissions per address and minute, 429 above) had no test. It takes an optional clock so the minute window can be tested; behaviour is unchanged.
+
 ## [0.17.0] - 2026-12-11
 
 Database migrations `V11` and `V12` are additive and run on server start. Protocol stays 1: older agents keep scanning and older servers ignore the new heartbeat field. Agents stay read-only unless you opt a server in.

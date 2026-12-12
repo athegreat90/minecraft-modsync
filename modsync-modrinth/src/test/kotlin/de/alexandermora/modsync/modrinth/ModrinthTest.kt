@@ -30,6 +30,8 @@ class ModrinthTest {
                         "{}"
                     } else if (path.endsWith("search")) {
                         """{"hits":[]}"""
+                    } else if (path.endsWith("/version")) {
+                        "[]"
                     } else if (path.endsWith("/sided")) {
                         """{"id":"sided","client_side":"required","server_side":"optional"}"""
                     } else if (path.endsWith("/odd")) {
@@ -63,8 +65,20 @@ class ModrinthTest {
         assertEquals("abc", modrinth.version("abc")["id"]?.jsonPrimitive?.content)
         assertTrue(modrinth.identify(listOf("a".repeat(128))).isEmpty())
         assertEquals(listOf("GET /version/abc", "POST /version_files"), requests.map { it.first })
-        assertTrue(requests.all { it.second == "Minecraft-ModSync/0.17.0 (self-hosted mod inventory)" })
+        assertTrue(requests.all { it.second == "Minecraft-ModSync/0.17.1 (self-hosted mod inventory)" })
         assertTrue(requests.last().third.contains("sha512"))
+    }
+
+    /** A forced check asks Modrinth again although the answer is cached. */
+    @Test fun `fresh bypasses the cache for compatible versions`() {
+        val modrinth = client()
+        modrinth.compatibleVersions("abc", "1.21.1", "neoforge")
+        modrinth.compatibleVersions("abc", "1.21.1", "neoforge")
+        assertEquals(1, requests.size)
+
+        modrinth.compatibleVersions("abc", "1.21.1", "neoforge", fresh = true)
+
+        assertEquals(2, requests.size)
     }
 
     /** A repeated call is answered from the cache without another request. */
