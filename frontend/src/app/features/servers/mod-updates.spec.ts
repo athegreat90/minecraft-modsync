@@ -228,6 +228,64 @@ describe('ModUpdatesPage', () => {
     expect(http.match(BASE)).toHaveLength(0);
   });
 
+  describe('after an approved update', () => {
+    const running = (state: ModUpdateJob['state'] = 'WAITING_FOR_SERVER_STOP') =>
+      job({ id: 'j2', state, completedAt: null, completed: 0, rollbackable: false, agentResponding: true, operations: [{ fileName: '2.0.jar', size: 1, replaces: 'old.jar', replacesSha512: 'b' }] });
+    const finished = () => job({ id: 'j2', operations: running().operations });
+
+    /** Opens with a running job, then polls once and answers with the given state. */
+    async function poll(first: ModUpdateJob, next: ModUpdateJob, nextView: Partial<ModUpdateView>): Promise<void> {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await open(view(), { ...writable, jobs: [first] });
+      vi.advanceTimersByTime(2_000);
+      await answer(view(nextView), { ...writable, jobs: [next] });
+    }
+
+    it('says what the job waits for and marks the mod it will replace', async () => {
+      await open(view(), { ...writable, jobs: [running()] });
+
+      expect(root().querySelector('#in-progress')?.textContent).toContain('Waiting for the Minecraft server to stop');
+      expect(root().querySelector('#in-progress')?.textContent).toContain('old.jar → 2.0.jar');
+      expect(text()).toContain('Update pending: Waiting for server stop');
+      expect(checkboxes()).toHaveLength(0);
+      expect(button('Select all stable updates').disabled).toBe(true);
+    });
+
+    it('shows the file count while applying and warns when the agent stops answering', async () => {
+      await open(view(), { ...writable, jobs: [{ ...running('APPLYING'), completed: 1, total: 3, currentFile: '2.0.jar', agentResponding: false }] });
+
+      expect(root().querySelector('#in-progress')?.textContent).toContain('Applying: 1 of 3 files (2.0.jar)');
+      expect(root().querySelector('#in-progress')?.textContent).toContain('The agent is not responding.');
+    });
+
+    it('checks again once, by itself, when the job finishes and the inventory changed', async () => {
+      await poll(running(), finished(), { stale: true });
+
+      const check = http.expectOne(`${BASE}/check`);
+      expect(check.request.body).toEqual({ force: false });
+      check.flush({});
+      await answer(view({ stale: true, checking: true }), { ...writable, jobs: [finished()] });
+      expect(root().querySelector('#in-progress')).toBeNull();
+
+      vi.advanceTimersByTime(2_000);
+      await answer(view({ checkedAt: '2026-01-02T00:00:00Z' }), { ...writable, jobs: [finished()] });
+      vi.advanceTimersByTime(60_000);
+      expect(http.match(`${BASE}/check`)).toHaveLength(0);
+      expect(http.match(BASE)).toHaveLength(0);
+    });
+
+    it('does not check when the inventory did not change', async () => {
+      await poll(running(), finished(), { stale: false });
+      expect(http.match(`${BASE}/check`)).toHaveLength(0);
+    });
+
+    it('leaves a job that was already finished when the page opened alone', async () => {
+      await open(view({ stale: true }), { ...writable, jobs: [finished()] });
+      expect(http.match(`${BASE}/check`)).toHaveLength(0);
+      expect(text()).toContain('The mods changed since the last check');
+    });
+  });
+
   it('warns about old results and starts a forced check', async () => {
     await open(view({ failed: true, stale: true }));
     expect(text()).toContain('The last check failed');

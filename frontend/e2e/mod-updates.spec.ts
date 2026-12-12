@@ -117,6 +117,50 @@ for (const theme of ['dark', 'amoled'] as const) {
       await page.screenshot({ path: process.env['SHOT_FILE'] ?? 'test-results/approve-blocked.png', fullPage: true });
     });
 
+    test('an approved update shows its progress on the mod, then refreshes the table by itself', async ({ page }) => {
+      const { problems } = watch(page);
+      const job = (state: string, extra: object = {}) => ({
+        id: 'j9', kind: 'UPDATE', state, actor: 'admin', createdAt: '2026-01-03T10:00:00Z', completedAt: null, completed: 0, total: 1, currentFile: null, detail: null,
+        operations: [{ fileName: 'create-6.0.6.jar', replaces: 'create-6.0.4.jar', replacesSha512: 'a', size: 1 }],
+        agentResponding: true, cancellable: false, rollbackable: false, publication: null, ...extra,
+      });
+      const steps = [job('WAITING_FOR_SERVER_STOP'), job('COMPLETED', { completedAt: '2026-01-03T10:05:00Z', completed: 1, rollbackable: true })];
+      const seen = { jobPolls: 0, checks: 0 };
+      await page.route(JOBS, (route) => {
+        const body = { allowed: true, agentCanUpdate: true, jobs: [steps[Math.min(seen.jobPolls++, steps.length - 1)]] };
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+      });
+      await page.route('**/ui/api/servers/s1/mod-updates/check', (route) => {
+        seen.checks++;
+        return route.fulfill({ status: 204 });
+      });
+      await page.route('**/ui/api/servers/s1/mod-updates', async (route) => {
+        const view = await (await route.fetch()).json();
+        const applied = seen.jobPolls >= 2;
+        const rechecked = seen.checks > 0;
+        const entries = view.entries.map((e: { sha512: string }) =>
+          rechecked && e.sha512 === 'a' ? { ...e, status: 'UP_TO_DATE', installedVersion: '6.0.6', stable: undefined, prerelease: undefined } : e,
+        );
+        return route.fulfill({ json: { ...view, entries, stale: applied && !rechecked, checkedAt: rechecked ? '2026-01-03T10:06:00Z' : view.checkedAt } });
+      });
+
+      await page.goto('/ui/servers/s1/updates');
+      const row = page.locator('#updates-table tr', { hasText: 'create-1.21.1-6.0.4' });
+      const progress = page.locator('#in-progress');
+
+      await expect(progress).toContainText('Waiting for the Minecraft server to stop');
+      await expect(row).toContainText('Update pending');
+      await expect(row.getByRole('checkbox')).toHaveCount(0);
+
+      await expect(row).toContainText('Up to date', { timeout: 15_000 });
+      await expect(row).toContainText('6.0.6');
+      await expect(progress).toHaveCount(0);
+      await expect(page.getByText('The mods changed since the last check')).toHaveCount(0);
+      expect(seen.checks).toBe(1);
+      expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
+      expect(problems).toEqual([]);
+    });
+
     test('a preview with problems lists them and offers no approval', async ({ page }) => {
       await page.route(PLANS, (route) =>
         route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ problems: ['create.jar would overwrite a file that is not being updated'] }) }),

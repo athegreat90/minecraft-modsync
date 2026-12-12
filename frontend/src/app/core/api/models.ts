@@ -314,6 +314,7 @@ export interface UpdateOperation {
   readonly fileName: string;
   readonly size: number;
   readonly replaces?: string;
+  readonly replacesSha512?: string;
 }
 
 export interface ModUpdatePreview {
