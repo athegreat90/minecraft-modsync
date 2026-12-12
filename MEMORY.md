@@ -890,3 +890,10 @@ Status on branch `feature/curseforge-integration`:
 - Decision: keep the message in the reason (`failureReason`, one line, 300 characters, local only) and append one line per pass to `auto.log` in the state directory, bounded at 256 KiB by starting over. No log rotation or log level setting was added: a failing unattended pass is rare and one line per pass is enough.
 - Privacy: the reason is stored in `auto.json` and `auto.log` on the same computer and is not part of `SyncReport` or the inventory report, so the server never receives it.
 - Open item for the user: the instance also stays `PENDING` because the older duplicate `Chunky-NeoForge-1.5.66.jar` needs an explicit `--approve-removal`.
+
+## Automatic mode: approve a duplicate removal, name every blocker (0.19.7)
+
+- Finding: the Windows client stayed `PENDING` for hours. Two things blocked it and only one was shown: the user's own older `Chunky-NeoForge-1.5.66.jar` (the resolver removes an unmanaged older duplicate only after an explicit approval, and automatic mode had no way to give it) and the removal of the older managed `sophisticatedbackpacks` copy, which the consented `AUTO_APPROVED_INSTALL` policy forbids (replacing a managed file is an update).
+- Decision 1: `auto approve-removal` stores approved file names in `AutoSettings.approvedRemovals` and passes them to `Resolver.plan`. A planned `QUARANTINE_DUPLICATE` exists only for an approved name, so every automatic policy allows it; the file is moved to a recoverable backup, never deleted.
+- Decision 2: the policy semantics are unchanged. `REMOVE_MANAGED` and updates still need `AUTO_ALL_MANAGED` or `AUTO_APPROVED_UPDATE`. The user chose that policy and widening it is theirs to decide, so the pending reason only names the operation and the command.
+- Decision 3: re-running `auto enable` forgets approvals, because it is a new consent; `--clear` forgets them without disabling.

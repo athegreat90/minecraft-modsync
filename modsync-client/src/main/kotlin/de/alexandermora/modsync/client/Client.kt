@@ -407,6 +407,22 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
     @Command(name="disable") fun disable(@Option(names=["--instance"], required=true) instance: String) {
         println(if (store.remove(instance)) "Automatic synchronization disabled for $instance" else "Automatic synchronization was not enabled for $instance")
     }
+    /**
+     * Approves the removal of unmanaged older duplicate mods, so that automatic passes move them to a recoverable backup.
+     *
+     * Nothing is removed here; the next automatic pass does it. Only the named files are approved.
+     *
+     * @param instance Registered instance name with automatic synchronization enabled.
+     * @param clear Forget every approval of the instance instead.
+     * @param files File names shown in the pending reason.
+     */
+    @Command(name="approve-removal") fun approveRemoval(@Option(names=["--instance"], required=true) instance: String, @Option(names=["--clear"]) clear: Boolean,
+        @Parameters(arity="0..*", paramLabel="FILE") files: Array<String>?) {
+        if (clear) { store.clearApprovals(instance); println("Removal approvals cleared for $instance"); return }
+        require(!files.isNullOrEmpty()) { "Name the files to approve, or use --clear" }
+        val saved=store.approveRemovals(instance, files.toSet())
+        println("Removal approved for ${saved.approvedRemovals.sorted().joinToString(", ")}; the next automatic pass moves them to a backup")
+    }
     /** Prints the automatic synchronization state of every enabled instance. */
     @Command(name="status") fun status() {
         val all=store.load(); if (all.isEmpty()) println("No instance has automatic synchronization enabled")

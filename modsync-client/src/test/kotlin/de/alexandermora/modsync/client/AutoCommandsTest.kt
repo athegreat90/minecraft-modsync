@@ -62,6 +62,24 @@ class AutoCommandsTest {
         assertEquals(1, cli("auto", "enable", "--instance", "main", "--server", "not-a-uuid", "--yes").first)
     }
 
+    /** Approving a removal needs an enabled instance and valid file names, is kept per instance, and `--clear` forgets it. */
+    @Test
+    fun approveRemovalLifecycle() {
+        assertEquals(1, cli("auto", "approve-removal", "--instance", "main", "old.jar").first)
+        assertEquals(0, cli("auto", "enable", "--instance", "main", "--server", server, "--yes").first)
+        assertEquals(1, cli("auto", "approve-removal", "--instance", "main").first)
+        assertEquals(1, cli("auto", "approve-removal", "--instance", "main", "../old.jar").first)
+        val (code, output) = cli("auto", "approve-removal", "--instance", "main", "old.jar", "older.jar")
+        assertEquals(0, code)
+        assertTrue(output.contains("old.jar, older.jar"), output)
+        assertEquals(setOf("old.jar", "older.jar"), AutoStore(state).load().getValue("main").approvedRemovals)
+        assertTrue(cli("auto", "approve-removal", "--instance", "main", "--clear").second.contains("cleared"))
+        assertEquals(emptySet(), AutoStore(state).load().getValue("main").approvedRemovals)
+        cli("auto", "approve-removal", "--instance", "main", "old.jar")
+        assertEquals(0, cli("auto", "enable", "--instance", "main", "--server", server, "--yes").first)
+        assertEquals(emptySet(), AutoStore(state).load().getValue("main").approvedRemovals)
+    }
+
     /** Enable, status, a failing offline pass and disable form a consistent lifecycle that keeps the instance id stable. */
     @Test
     fun lifecycle() {

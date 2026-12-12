@@ -147,15 +147,25 @@ interface AutoSyncGateway {
  */
 fun policyAllows(plan: SyncPlan, policy: SyncPolicy): Boolean {
     if (plan.blocked) return false
-    val allowed =
-        when (policy) {
-            SyncPolicy.MANUAL -> emptySet()
-            SyncPolicy.AUTO_APPROVED_INSTALL -> setOf(OperationKind.INSTALL)
-            SyncPolicy.AUTO_APPROVED_UPDATE -> setOf(OperationKind.INSTALL, OperationKind.UPDATE)
-            SyncPolicy.AUTO_ALL_MANAGED -> MUTATING
-        }
+    val allowed = allowedKinds(policy)
     return plan.operations.filter { it.kind in MUTATING }.all { it.kind in allowed }
 }
+
+/**
+ * Operations a policy lets an automatic pass carry out.
+ *
+ * A planned removal of an unmanaged duplicate exists only for a file the user approved by name, so it needs no wider policy.
+ *
+ * @param policy Consented policy.
+ * @return The mutating operation kinds the policy allows.
+ */
+private fun allowedKinds(policy: SyncPolicy): Set<OperationKind> =
+    when (policy) {
+        SyncPolicy.MANUAL -> emptySet()
+        SyncPolicy.AUTO_APPROVED_INSTALL -> setOf(OperationKind.INSTALL, OperationKind.QUARANTINE_DUPLICATE)
+        SyncPolicy.AUTO_APPROVED_UPDATE -> setOf(OperationKind.INSTALL, OperationKind.UPDATE, OperationKind.QUARANTINE_DUPLICATE)
+        SyncPolicy.AUTO_ALL_MANAGED -> MUTATING
+    }
 
 /**
  * Runs one safe automatic synchronization pass for a registered instance.
@@ -232,7 +242,7 @@ class AutoSyncRunner(
         val (plan, duplicates) =
             installer.locked {
                 val local = Scanner().scan(installer.mods)
-                Resolver().plan(manifest, personal, local, installer.state().hashes, false) to duplicateMods(local)
+                Resolver().plan(manifest, personal, local, installer.state().hashes, false, settings.approvedRemovals) to duplicateMods(local)
             }
         val changes = plan.operations.any { it.kind in MUTATING }
         if (!changes && !plan.blocked) {
@@ -266,8 +276,20 @@ class AutoSyncRunner(
      */
     private fun pendingReason(plan: SyncPlan): String {
         val blocking = plan.operations.filter { it.kind == OperationKind.CONFLICT || it.kind == OperationKind.MANUAL_ACTION_REQUIRED }
-        if (blocking.isEmpty()) return "Plan exceeds the approved policy or needs manual action"
-        return "Needs your action: " + blocking.take(MAX_REASONS).joinToString("; ") { "${it.fileName}: ${it.reason}" }
+        val allowed = allowedKinds(settings.policy)
+        val refused = plan.operations.filter { it.kind in MUTATING && it.kind !in allowed }
+        if (blocking.isEmpty() && refused.isEmpty()) return "Plan exceeds the approved policy or needs manual action"
+        val parts = mutableListOf<String>()
+        if (blocking.isNotEmpty()) parts += "Needs your action: " + blocking.take(MAX_REASONS).joinToString("; ") { "${it.fileName}: ${it.reason}" }
+        blocking.firstOrNull { it.kind == OperationKind.MANUAL_ACTION_REQUIRED && "removing it needs your approval" in it.reason }?.let {
+            parts += "approve its removal with: modsync auto approve-removal --instance $instanceName ${it.fileName}"
+        }
+        if (refused.isNotEmpty()) {
+            val list = refused.take(MAX_REASONS).joinToString(", ") { "${it.kind} ${it.fileName}" }
+            val needed = if (refused.any { it.kind != OperationKind.UPDATE }) SyncPolicy.AUTO_ALL_MANAGED else SyncPolicy.AUTO_APPROVED_UPDATE
+            parts += "Not allowed by policy ${settings.policy}: $list; widen it with: modsync auto enable --instance $instanceName --server ${settings.serverId} --policy $needed"
+        }
+        return parts.joinToString(". ")
     }
 
     /**
