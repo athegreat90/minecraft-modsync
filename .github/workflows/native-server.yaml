@@ -3,10 +3,14 @@ run-name: native-server:${{ inputs.sha || github.event.workflow_run.display_titl
 # Optional native server image. It starts only after the JVM release for the same commit is published, and nothing waits for it:
 # ci.yaml, release.yaml (including its `publish` job) and the Sonar workflow never list it, so a slow or failed native build cannot
 # delay or invalidate a JVM release. Re-run this workflow, or dispatch it with the SHA, to retry.
+# A release that `reconcile` dispatches with the repository token never fires `workflow_run` (GitHub does not chain events created by
+# that token), so the hourly schedule picks up the newest published release; `workflow_run` still serves releases started by a person.
 on:
   workflow_run:
     workflows: [development-release]
     types: [completed]
+  schedule:
+    - cron: '47 * * * *'
   workflow_dispatch:
     inputs:
       sha:
@@ -24,7 +28,7 @@ concurrency:
 jobs:
   # Proves the source, finds the published JVM release and decides whether a native build is needed at all.
   version:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {contents: read, packages: read}
@@ -40,10 +44,16 @@ jobs:
         with: {fetch-depth: 0}
       - id: source
         env:
+          GH_TOKEN: ${{ github.token }}
           INPUT_SHA: ${{ inputs.sha }}
           RUN_TITLE: ${{ github.event.workflow_run.display_title }}
         run: |
           sha="${INPUT_SHA:-${RUN_TITLE#release:}}"
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]{14}\.[0-9a-f]{40}$ ]]
+            sha="${tag##*.}"
+          fi
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           git merge-base --is-ancestor "$sha" origin/main
           git checkout --detach "$sha"

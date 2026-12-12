@@ -1,9 +1,11 @@
 # Packaging only: copies the validated native executables built by the native-server workflow. No Gradle, npm, Angular or
 # native compilation happens here, and no instruction runs a foreign-architecture binary, so nothing builds under QEMU.
+# The only RUN refreshes OS packages (like `apk upgrade` in the JVM image) so published fixes are not missed; it compiles nothing.
 # Build context: amd64/modsync-server and arm64/modsync-server, plus entrypoint.sh.
-# glibc must be at least that of the build runner (ubuntu-24.04: 2.39); Debian 13 ships 2.41.
-FROM debian:trixie-20261123-slim
+# Same distribution and glibc (2.39) as the build runner, so the executable always finds the libraries it was linked against.
+FROM ubuntu:noble-20261120.1
 ARG TARGETARCH
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --chmod=0755 ${TARGETARCH}/modsync-server /app/modsync-server
 COPY --chmod=0755 entrypoint.sh /app/entrypoint.sh

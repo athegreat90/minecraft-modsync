@@ -76,9 +76,11 @@ class WorkflowPolicyTests(unittest.TestCase):
 
     def test_the_native_server_pipeline_stays_off_every_existing_critical_path(self):
         native = text("native-server.yaml")
-        self.assertRegex(native, r"(?m)^on:\n  workflow_run:\n    workflows: \[development-release\]\n    types: \[completed\]\n  workflow_dispatch:")
-        self.assertNotRegex(native, r"(?m)^  (push|pull_request|pull_request_target|schedule):")
+        self.assertRegex(native, r"(?m)^on:\n  workflow_run:\n    workflows: \[development-release\]\n    types: \[completed\]\n  schedule:\n    - cron: '47 \* \* \* \*'\n  workflow_dispatch:")
+        self.assertNotRegex(native, r"(?m)^  (push|pull_request|pull_request_target):")
         self.assertIn("github.event.workflow_run.conclusion == 'success'", native)
+        # The schedule only ever builds the newest published (non-draft) development release.
+        self.assertIn("gh release list --repo \"$GITHUB_REPOSITORY\" --exclude-drafts --limit 1", native)
         # The published JVM release is a precondition, and the ARM and x64 builds run on native runners, never under QEMU.
         self.assertIn("--json isDraft", native)
         self.assertRegex(native, r"os: ubuntu-24\.04, arch: amd64")
