@@ -324,7 +324,7 @@ class AutoSyncRunner(
                         else -> null
                     }
             )
-        runCatching { gateway.reportInventory(inventoryReport(manifest, activity, sequence, applied ?: installer.state().manifest?.revision)) }
+        runCatching { gateway.reportInventory(inventoryReport(manifest, activity, sequence, applied ?: installer.state().manifest?.revision, updated.lastReason)) }
         return outcome to updated
     }
 
@@ -338,9 +338,10 @@ class AutoSyncRunner(
      * @param activity Activity to report.
      * @param sequence Report sequence.
      * @param applied Applied manifest revision, if any.
+     * @param detail Why the pass is pending or failed, or null; the server shows it next to the status.
      * @return Report ready for upload.
      */
-    private fun inventoryReport(manifest: Manifest, activity: ClientActivity, sequence: Long, applied: Long?): ClientInventoryReport {
+    private fun inventoryReport(manifest: Manifest, activity: ClientActivity, sequence: Long, applied: Long?, detail: String?): ClientInventoryReport {
         val target = installer.target()
         val managed = installer.state().hashes
         val known = manifest.artifacts.associateBy { it.sha512 }
@@ -363,7 +364,8 @@ class AutoSyncRunner(
             syncPolicy = settings.policy,
             profileId = settings.profileId,
             activity = activity,
-            mods = mods
+            mods = mods,
+            detail = detail
         )
     }
 

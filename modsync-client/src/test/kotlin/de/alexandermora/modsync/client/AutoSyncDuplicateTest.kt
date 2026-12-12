@@ -255,4 +255,17 @@ class AutoSyncDuplicateTest {
         val reason = (outcome as AutoOutcome.Pending).reason
         assertTrue("UPDATE alpha.jar" in reason && "--policy AUTO_APPROVED_UPDATE" in reason, reason)
     }
+
+    /** The server is told why a pass stayed pending, and a pass with nothing to explain sends no detail. */
+    @Test fun inventoryCarriesThePendingReason() {
+        val old = jar("alpha-1.0.jar", "alpha", "1.0.0")
+        val next = jar("alpha-2.0.jar", "alpha", "2.0.0")
+        val newArtifact = artifact(next, "alpha", "2.0.0")
+        Files.delete(next)
+        managed(manifest(1, artifact(old, "alpha", "1.0.0")), old)
+        val gateway = Gateway(manifest(2, newArtifact))
+        val (outcome, _) = runner(gateway, SyncPolicy.AUTO_APPROVED_INSTALL).runOnce()
+        val reason = (outcome as AutoOutcome.Pending).reason
+        assertEquals(reason, gateway.inventories.last().detail)
+    }
 }

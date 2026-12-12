@@ -76,7 +76,12 @@
                 @for (r of p.coverage.rows; track r.instanceId) {
                   <tr>
                     <td data-label="Instance" class="text-break">{{ r.instanceName }}</td>
-                    <td data-label="Status"><span class="badge border text-body">{{ r.status | msLabel }}</span></td>
+                    <td data-label="Status">
+                      <span class="badge border text-body">{{ r.status | msLabel }}</span>
+                      @if (r.detail) {
+                        <div class="small text-body-secondary text-break">{{ r.detail }}</div>
+                      }
+                    </td>
                     <td data-label="Applied">{{ r.appliedRevision ?? '—' }}</td>
                     <td data-label="Missing">{{ r.missingCount }}</td>
                     <td data-label="Verified">{{ r.verifiedAt | msTimestamp }}</td>

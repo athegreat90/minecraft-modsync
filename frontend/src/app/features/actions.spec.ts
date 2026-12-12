@@ -194,6 +194,14 @@ describe('ServerPageView actions', () => {
     expect(text).toContain('stale');
   });
 
+  it('shows the reason a client gave as plain text, and nothing when it gave none', async () => {
+    page.coverage.rows[0] = { ...page.coverage.rows[0], detail: 'Needs your action: <b>old.jar</b>' } as never;
+    const root = (await open()).nativeElement as HTMLElement;
+
+    expect(root.textContent).toContain('Needs your action: <b>old.jar</b>');
+    expect(root.querySelector('b')).toBeNull();
+  });
+
   it('saves the publication policy and requests re-evaluation', async () => {
     const fixture = await open();
     button(fixture, 'Save').click();

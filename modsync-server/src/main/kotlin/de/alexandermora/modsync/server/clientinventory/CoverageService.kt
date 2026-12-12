@@ -101,7 +101,8 @@ class CoverageService(
                     status,
                     instance.appliedRevision,
                     instance.verifiedAt.toString(),
-                    missingClientArtifacts(manifest, view).size
+                    missingClientArtifacts(manifest, view).size,
+                    instance.detail
                 )
             }
         return ServerCoverage(serverId, manifest.revision, rows)

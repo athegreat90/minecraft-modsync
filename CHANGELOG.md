@@ -6,6 +6,14 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-12
+
+Database migration `V13__client_activity_detail.sql` (adds one nullable column); it applies at server start and needs no manual step. Additive contract: an older client sends no detail and an older server ignores it, so server and clients may be upgraded in any order. To roll back the server, run the previous image; the extra column is ignored.
+
+### Added
+
+- A client now tells its server why its last automatic pass stayed pending or failed. The reason is stored with the instance (`client_instance_inventory.activity_detail`, at most 300 characters, control characters removed by the server) and the coverage table of the server page shows it under the status, rendered as plain text. `ClientInventoryReport.detail` and `CoverageRow.detail` are optional fields.
+
 ## [0.19.8] - 2026-12-12
 
 No server, protocol or database change; nothing to migrate.

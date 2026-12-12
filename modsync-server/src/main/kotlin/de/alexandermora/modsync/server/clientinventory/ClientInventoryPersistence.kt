@@ -18,6 +18,7 @@ import java.time.Instant
  * @property activity Reported client activity.
  * @property appliedRevision Manifest revision applied by the instance, or null.
  * @property verifiedAt Server time at which the inventory was accepted.
+ * @property detail Why the last pass is pending or failed, as the client reported it, or null.
  */
 data class StoredInstance(
     val instanceId: String,
@@ -26,7 +27,8 @@ data class StoredInstance(
     val loader: String,
     val activity: ClientActivity,
     val appliedRevision: Long?,
-    val verifiedAt: Instant
+    val verifiedAt: Instant,
+    val detail: String? = null
 )
 
 /**
@@ -75,7 +77,7 @@ class ClientInventoryPersistence(private val db: JdbcTemplate) {
      */
     fun instancesForServer(serverId: String): List<StoredInstance> =
         db.query(
-            "SELECT i.instance_id, c.name, i.minecraft_version, i.loader, i.activity, i.applied_revision, i.verified_at " +
+            "SELECT i.instance_id, c.name, i.minecraft_version, i.loader, i.activity, i.applied_revision, i.verified_at, i.activity_detail " +
                 "FROM client_instance_inventory i JOIN client_instances c ON c.id = i.instance_id WHERE i.server_id = ? ORDER BY c.name, i.instance_id",
             { rs, _ ->
                 StoredInstance(
@@ -85,7 +87,8 @@ class ClientInventoryPersistence(private val db: JdbcTemplate) {
                     rs.getString(4),
                     ClientActivity.valueOf(rs.getString(5)),
                     rs.getObject(6) as Long?,
-                    rs.getTimestamp(7).toInstant()
+                    rs.getTimestamp(7).toInstant(),
+                    rs.getString(8)
                 )
             },
             serverId
@@ -130,7 +133,7 @@ class ClientInventoryPersistence(private val db: JdbcTemplate) {
         db.update("DELETE FROM client_instance_inventory WHERE instance_id = ?", report.instanceId)
         db.update(
             "INSERT INTO client_instance_inventory (instance_id, server_id, minecraft_version, loader, loader_version, " +
-                "sync_policy, activity, applied_revision, sequence, mod_count, verified_at, profile_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "sync_policy, activity, applied_revision, sequence, mod_count, verified_at, profile_id, activity_detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             report.instanceId,
             report.serverId,
             report.minecraftVersion,
@@ -142,7 +145,8 @@ class ClientInventoryPersistence(private val db: JdbcTemplate) {
             report.sequence,
             report.mods.size,
             Timestamp.from(verifiedAt),
-            report.profileId
+            report.profileId,
+            report.detail
         )
         db.batchUpdate(
             "INSERT INTO client_instance_mods (instance_id, sha512, file_name, project_id, version_id, managed) VALUES (?,?,?,?,?,?)",
