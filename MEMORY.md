@@ -818,3 +818,10 @@ Status on branch `feature/curseforge-integration`:
 - Decision: a change that only adds tests does not bump the version; the version moves with the first runtime fix.
 - A version bump touches: `build.gradle.kts` snapshot, `frontend/package.json` and lock, `docs/architecture/openapi.json`, `scripts/openapi.py`, `scripts/release/reconcile.py` and its test, and the `Minecraft-ModSync/<version>` User-Agent in `ProviderHttp.kt`, `ModDirectoryTransaction.kt` and their tests (`ModrinthTest.kt`, `InstallerFailureTest.kt`).
 - Not verified: anything against real Modrinth or CurseForge, a real Minecraft server, or Docker (not installed on this machine).
+
+### Mod updates page does not follow an applied update (0.17.2)
+
+- Cause (read from code, then reproduced with a failing Playwright test before the fix): the agent rescans and uploads the new inventory before it reports `COMPLETED`, so `ModUpdateService.view` returns `stale = true`, but the table renders the stored check result and nothing re-checks. `requestCheck` is only called from the button. Polling also stops once every job is settled.
+- Decision: front end only. `recheckAfterJob` in `mod-updates.ts` runs one non-forced check when a job that was unsettled at the previous load is now `COMPLETED` or `ROLLED_BACK`, the view is stale and no check is running. A job that was already finished when the page opened is left alone (the stale warning and the button stay). A server-side check after `COMPLETED` was rejected: it adds provider traffic nobody asked for and couples `ModUpdateJobs` to `ModUpdateService`.
+- Decision: the status of the selected updates lives in an `Update in progress` card above the table (state in words, file count, files replaced) and a `Update pending` badge on the rows, matched by `replacesSha512` of the running job's operations. The history table stays as the record.
+- Not verified: the flow against a real agent on a real server; covered by unit tests (188) and `e2e/mod-updates.spec.ts`.

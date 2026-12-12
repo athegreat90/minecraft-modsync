@@ -3,7 +3,7 @@ import { RouterLink } from '@angular/router';
 import { Observable, Subscription, forkJoin } from 'rxjs';
 import { AdminApi, describeError } from '../../core/api/admin-api';
 import { CommandStates } from '../../core/api/command-state';
-import { JobAction, ModRelease, ModUpdateEntry, ModUpdateJob, ModUpdateJobs, ModUpdatePreview, ModUpdateView, UpdateStatus } from '../../core/api/models';
+import { JobAction, ModRelease, ModUpdateEntry, ModUpdateJob, ModUpdateJobs, ModUpdatePreview, ModUpdateView, UpdateJobState, UpdateStatus } from '../../core/api/models';
 import { runCommand } from '../../core/api/run-command';
 import { LoadingButton } from '../../shared/components/loading-button/loading-button';
 import { LabelPipe, TimestampPipe } from '../../shared/format/format';
@@ -14,6 +14,14 @@ const SLOWEST_POLL_MS = 15_000;
 
 /** States in which nothing happens without a person, so there is nothing to poll for. */
 const SETTLED = new Set(['COMPLETED', 'FAILED', 'CANCELLED', 'ROLLED_BACK', 'MANUAL_INTERVENTION_REQUIRED']);
+
+/** What an approved job is doing, in words; PREPARING and APPLYING show their file count instead. */
+const WAITING_ON: Partial<Record<UpdateJobState, string>> = {
+  QUEUED: 'Waiting for the agent to pick it up. This can take up to one scan interval.',
+  WAITING_FOR_SERVER_STOP: 'Waiting for the Minecraft server to stop. Stop it in your server panel to continue.',
+  RECONCILING: 'Checking the result.',
+  ROLLING_BACK: 'Restoring the previous files.',
+};
 
 /** Statuses that mean the check could not tell whether there is an update. */
 const UNKNOWN_RESULTS = new Set<UpdateStatus>(['PROVIDER_UNAVAILABLE', 'PROVIDER_UNAUTHORIZED', 'PROVIDER_RATE_LIMITED', 'ERROR']);
@@ -98,11 +106,16 @@ export class ModUpdatesPage implements OnInit {
   protected readonly pageCount = computed(() => Math.max(1, Math.ceil(this.filtered().length / PAGE_SIZE)));
   protected readonly pageIndex = computed(() => Math.min(this.requestedPage(), this.pageCount() - 1));
   protected readonly visible = computed(() => this.filtered().slice(this.pageIndex() * PAGE_SIZE, (this.pageIndex() + 1) * PAGE_SIZE));
-  private readonly stableUpdates = computed(() => this.entries().filter((e) => e.status === 'UPDATE_AVAILABLE' && e.stable));
+  /** The job that is still running or waiting, newest first. */
+  protected readonly activeJob = computed(() => this.jobs()?.jobs.find((j) => !SETTLED.has(j.state)) ?? null);
+  private readonly pendingHashes = computed(() => new Set(this.activeJob()?.operations.map((o) => o.replacesSha512)));
+  private readonly stableUpdates = computed(() => this.entries().filter((e) => e.status === 'UPDATE_AVAILABLE' && e.stable && !this.isPending(e)));
   protected readonly stableCount = computed(() => this.stableUpdates().length);
   private readonly busy = computed(() => !!this.view()?.checking || !!this.jobs()?.jobs.some((j) => !SETTLED.has(j.state)));
 
   private request?: Subscription;
+  /** State of every job at the previous load, to notice one that finished while this page was open. */
+  private readonly seenStates = new Map<string, UpdateJobState>();
   private timer?: ReturnType<typeof setTimeout>;
   private delay = FIRST_POLL_MS;
 
@@ -120,6 +133,20 @@ export class ModUpdatesPage implements OnInit {
 
   protected allow(enabled: boolean): void {
     this.run('allow', this.api.allowModUpdates(this.id(), enabled), enabled ? 'Updates are enabled for this server.' : 'Updates are disabled for this server.');
+  }
+
+  /** True while a running job is about to replace this file. */
+  protected isPending(entry: ModUpdateEntry): boolean {
+    return this.pendingHashes().has(entry.sha512);
+  }
+
+  protected progress(job: ModUpdateJob): string {
+    const waiting = WAITING_ON[job.state];
+    if (waiting) {
+      return waiting;
+    }
+    const verb = job.state === 'PREPARING' ? 'Preparing' : 'Applying';
+    return `${verb}: ${job.completed} of ${job.total} files${job.currentFile ? ` (${job.currentFile})` : ''}`;
   }
 
   protected isChosen(entry: ModUpdateEntry, release: ModRelease): boolean {
@@ -223,6 +250,7 @@ export class ModUpdatesPage implements OnInit {
         }
         this.view.set(view);
         this.jobs.set(jobs);
+        this.recheckAfterJob(view, jobs);
         this.pollWhileBusy();
       },
       error: (failure: unknown) => {
@@ -230,6 +258,18 @@ export class ModUpdatesPage implements OnInit {
         this.pollWhileBusy();
       },
     });
+  }
+
+  /** When a job finished while this page was open, the table still shows the old files: check again once, by itself. */
+  private recheckAfterJob(view: ModUpdateView, jobs: ModUpdateJobs): void {
+    const finished = jobs.jobs.some((j) => {
+      const before = this.seenStates.get(j.id);
+      return before !== undefined && !SETTLED.has(before) && (j.state === 'COMPLETED' || j.state === 'ROLLED_BACK');
+    });
+    jobs.jobs.forEach((j) => this.seenStates.set(j.id, j.state));
+    if (finished && view.stale && !view.checking) {
+      this.run('recheck', this.api.checkModUpdates(this.id(), false), 'Update applied. Checking the new state.');
+    }
   }
 
   private pollWhileBusy(): void {

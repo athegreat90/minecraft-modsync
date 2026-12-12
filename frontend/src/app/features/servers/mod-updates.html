@@ -40,6 +40,20 @@
     </section>
   }
 
+  @if (activeJob(); as job) {
+    <section id="in-progress" class="card mb-3" aria-labelledby="progress-title">
+      <div class="card-body">
+        <h2 id="progress-title" class="h5">Update in progress <span class="badge border text-body">{{ job.state | msLabel }}</span></h2>
+        <p class="mb-1" aria-live="polite">{{ progress(job) }}</p>
+        @if (job.detail) { <p class="small text-break mb-1">{{ job.detail }}</p> }
+        @if (!job.agentResponding && job.state !== 'QUEUED') { <p class="small mb-1">The agent is not responding.</p> }
+        <ul class="small text-break mb-0">
+          @for (op of job.operations; track op.fileName) { <li>{{ op.replaces ?? 'new file' }} → {{ op.fileName }}</li> }
+        </ul>
+      </div>
+    </section>
+  }
+
   @if (v.entries.length > 0) {
     <dl id="summary" class="row row-cols-2 row-cols-md-3 row-cols-xl-6 g-2 mb-3">
       @for (item of summary(); track item.label) {
@@ -126,7 +140,10 @@
                   <td data-label="Status">
                     @switch (e.status) {
                       @case ('UP_TO_DATE') { <span class="badge text-bg-success">{{ e.status | msLabel }}</span> }
-                      @case ('UPDATE_AVAILABLE') { <span class="badge text-bg-primary">{{ e.status | msLabel }}</span> }
+                      @case ('UPDATE_AVAILABLE') {
+                        @if (isPending(e)) { <span class="badge text-bg-warning">Update pending: {{ activeJob()?.state | msLabel }}</span> }
+                        @else { <span class="badge text-bg-primary">{{ e.status | msLabel }}</span> }
+                      }
                       @default { <span class="badge border text-body">{{ e.status | msLabel }}</span> }
                     }
                     @for (warning of e.warnings; track warning) {
@@ -138,7 +155,7 @@
                     @for (release of [e.stable, e.prerelease]; track $index) {
                       @if (release) {
                         <div class="mb-1">
-                          @if (e.status === 'UPDATE_AVAILABLE') {
+                          @if (e.status === 'UPDATE_AVAILABLE' && !isPending(e)) {
                             <label class="form-check mb-0">
                               <input class="form-check-input" type="checkbox" [attr.aria-label]="'Update ' + e.name + ' to ' + (release.version ?? release.fileName)" [checked]="isChosen(e, release)" [disabled]="v.stale" (change)="choose(e, release, $event)" />
                               <span class="form-check-label text-break">{{ release.version ?? release.fileName }}</span>

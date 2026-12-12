@@ -155,7 +155,7 @@ fun downloadMod(
         HttpRequest
             .newBuilder(uri)
             .timeout(Duration.ofMinutes(5))
-            .header("User-Agent", "Minecraft-ModSync/0.17.1")
+            .header("User-Agent", "Minecraft-ModSync/0.17.2")
             .build()
     val response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
     response.body().use { input ->

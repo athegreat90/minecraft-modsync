@@ -6,7 +6,7 @@ RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 FROM --platform=$BUILDPLATFORM gradle:9.9.3-jdk25-alpine AS build
-ARG RELEASE_VERSION=0.17.1-SNAPSHOT
+ARG RELEASE_VERSION=0.17.2-SNAPSHOT
 # Empty unless the integration test sets it; see settings.gradle.kts.
 ARG MAVEN_MIRROR_URL
 WORKDIR /workspace

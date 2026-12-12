@@ -6,6 +6,15 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-12
+
+No server API, protocol or database change; nothing to migrate. Front end only.
+
+### Fixed
+
+- Mod updates: after an approved update was applied, the table kept showing the old versions and "Update available" until you clicked "Check for updates". The page now checks again once, by itself, when a job it was following finishes and the inventory changed.
+- Mod updates: the status of the selected updates is now shown where you work. An "Update in progress" card above the table says what the job waits for (the agent, or the Minecraft server to stop), shows the file count while it applies, and lists the files it replaces. The affected rows show "Update pending" instead of "Update available" and cannot be selected twice.
+
 ## [0.17.1] - 2026-12-12
 
 No server API, protocol or database change; nothing to migrate.
