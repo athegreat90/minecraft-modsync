@@ -6,6 +6,18 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.19.8] - 2026-12-12
+
+No server, protocol or database change; nothing to migrate.
+
+### Fixed
+
+- The agent logged "Update job could not be processed (IllegalStateException)" and "Scan or delivery failed (attempt n)" as warnings while the server was restarting, and hid the cause. A restarting or unreachable server (connection problem, timeout, HTTP 502, 503 or 504) is now one info line that says so and keeps retrying with the same backoff; every other failure is still a warning and now carries its class and message (one line, 300 characters).
+
+### Changed
+
+- A request that gets a status outside 200..299 now throws `ApiStatusException`, an `IllegalStateException` with the same message as before, so callers and `describeFailure` behave as they did.
+
 ## [0.19.7] - 2026-12-12
 
 No server, protocol or database change; nothing to migrate. Older `auto.json` files load unchanged.

@@ -49,7 +49,7 @@ class ApiTest {
         val api = Api(server.endpoint)
         assertFailsWith<IllegalArgumentException> { api.request("/other") }
         reply = TestReply(404, "missing")
-        assertFailsWith<IllegalStateException> { api.request("/api/v1/thing") }
+        assertEquals(404, assertFailsWith<ApiStatusException> { api.request("/api/v1/thing") }.status)
         reply = TestReply(302, "redirect")
         assertFailsWith<IllegalStateException> { api.request("/api/v1/thing") }
     }

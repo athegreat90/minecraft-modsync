@@ -344,12 +344,18 @@ class Agent : Runnable {
                     return
                 }
                 failures++
-                logger.warn { "Scan or delivery failed; persisted inventory retained (attempt $failures)" }
+                reportFailure("Scan or delivery failed; persisted inventory retained (attempt $failures)", e)
             }
             if (failures >= 8) error("Retry budget exhausted; inspect credentials and connectivity before restarting")
             val delay = if (failures == 0) interval * 1000 else minOf(300000L, 1000L shl failures)
             pause(delay + Random.nextLong(0, maxOf(1L, delay / 10)))
         }
+    }
+
+    /** Logs a failure with its cause; a server that is restarting is expected and only worth an info line. */
+    private fun reportFailure(what: String, error: Exception) {
+        val (expected, line) = failureLine(what, error)
+        if (expected) logger.info { line } else logger.warn { line }
     }
 
     /** Waits until the next scan, looking for update jobs on the way. A failed update is retried; it never stops the loop. */
@@ -360,7 +366,7 @@ class Agent : Runnable {
                 exclusively { updateUnlocked() }
             } catch (e: Exception) {
                 if (e is InterruptedException) throw e
-                logger.warn { "Update job could not be processed (${e.javaClass.simpleName})" }
+                reportFailure("Update job could not be processed", e)
             }
             val slice = minOf(left, UPDATE_POLL_MS)
             Thread.sleep(slice)
@@ -399,3 +405,17 @@ fun main(args: Array<String>) {
     }
     exitProcess(cli.execute(*args))
 }
+
+/**
+ * Builds the log line for a failed step of the agent loop.
+ *
+ * @param what The step that failed.
+ * @param error Why it failed.
+ * @return True with a short "server unavailable" line when a retry will normally cure it, false with the real cause otherwise.
+ */
+internal fun failureLine(what: String, error: Exception): Pair<Boolean, String> =
+    if (isServerUnavailable(error)) {
+        true to "$what: server unavailable, retrying (${failureReason(error)})"
+    } else {
+        false to "$what: ${failureReason(error)}"
+    }

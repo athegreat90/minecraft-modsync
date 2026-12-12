@@ -11,6 +11,7 @@ import de.alexandermora.modsync.domain.validHash
 import de.alexandermora.modsync.protocol.ClientInventoryReport
 import de.alexandermora.modsync.protocol.ClientModEntry
 import de.alexandermora.modsync.protocol.SyncReport
+import de.alexandermora.modsync.protocol.failureReason
 import de.alexandermora.modsync.resolver.Resolver
 import de.alexandermora.modsync.scanner.Scanner
 import de.alexandermora.modsync.scanner.directoryFingerprint
@@ -23,24 +24,6 @@ private val logger = KotlinLogging.logger {}
 private val MUTATING = setOf(OperationKind.INSTALL, OperationKind.UPDATE, OperationKind.REMOVE_MANAGED, OperationKind.QUARANTINE_DUPLICATE)
 private val FULL_CHECK_INTERVAL: Duration = Duration.ofHours(24)
 private const val MAX_REPORTED_MODS = 2000
-private const val MAX_REASON_CHARS = 300
-
-/**
- * Describes a failed pass for `modsync auto status` and the log: the class name and, when there is one, its message.
- *
- * The message stays on one line and is cut at [MAX_REASON_CHARS]. It is kept on this computer and is never sent to the server.
- *
- * @param error What went wrong.
- * @return For example `IllegalStateException: Instance is already locked`.
- */
-internal fun failureReason(error: Throwable): String {
-    val message =
-        error.message
-            ?.replace(Regex("\\s+"), " ")
-            ?.trim()
-            ?.take(MAX_REASON_CHARS)
-    return if (message.isNullOrEmpty()) error.javaClass.simpleName else "${error.javaClass.simpleName}: $message"
-}
 
 /** Result of one automatic synchronization pass. */
 sealed interface AutoOutcome {

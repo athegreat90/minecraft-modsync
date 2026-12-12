@@ -167,13 +167,6 @@ class AutoSyncTest {
         assertEquals("IllegalStateException: download failed", (outcome as AutoOutcome.Failed).reason)
     }
 
-    /** The stored reason keeps the message but stays one short line, and a missing message leaves the class name alone. */
-    @Test fun failureReasonKeepsTheMessageOnOneBoundedLine() {
-        assertEquals("IllegalStateException", failureReason(IllegalStateException()))
-        assertEquals("IllegalStateException: a b", failureReason(IllegalStateException("a\r\nb")))
-        assertEquals(300 + "IllegalStateException: ".length, failureReason(IllegalStateException("x".repeat(1000))).length)
-    }
-
     /** The log keeps one line per pass and starts over instead of growing without bound. */
     @Test fun autoLogAppendsAndStaysBounded() {
         val log = root.resolve("auto.log")

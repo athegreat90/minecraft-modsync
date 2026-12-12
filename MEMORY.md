@@ -897,3 +897,9 @@ Status on branch `feature/curseforge-integration`:
 - Decision 1: `auto approve-removal` stores approved file names in `AutoSettings.approvedRemovals` and passes them to `Resolver.plan`. A planned `QUARANTINE_DUPLICATE` exists only for an approved name, so every automatic policy allows it; the file is moved to a recoverable backup, never deleted.
 - Decision 2: the policy semantics are unchanged. `REMOVE_MANAGED` and updates still need `AUTO_ALL_MANAGED` or `AUTO_APPROVED_UPDATE`. The user chose that policy and widening it is theirs to decide, so the pending reason only names the operation and the command.
 - Decision 3: re-running `auto enable` forgets approvals, because it is a new consent; `--clear` forgets them without disabling.
+
+## Agent failure logging (0.19.8)
+
+- Finding: the host agent logged three "Update job could not be processed (IllegalStateException)" and three "Scan or delivery failed" warnings at 19:36:14-21, right after its container started at 19:36:12 while the server was being recreated. The transport raised `IllegalStateException("API request failed: HTTP 503")` and only the class name was logged. The retry backoff recovered it by 19:36:37; there was no defect in the retry.
+- Decision: a typed `ApiStatusException` (still an `IllegalStateException`, same message) lets `isServerUnavailable` tell a restarting server (IO problems, 502/503/504) from a real refusal. The former is an info line, the latter a warning with the cause. Retry, backoff and the 8-attempt budget are unchanged.
+- `failureReason` moved to `modsync-protocol` so the client and the agent describe failures the same way.
