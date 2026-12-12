@@ -6,6 +6,14 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.17.3] - 2026-12-12
+
+No server API, protocol or database change; nothing to migrate. CI tooling only.
+
+### Added
+
+- `scripts/ci/baseline.py` records a reproducible GitHub Actions timing baseline (wall clock per workflow and event, per job, total runner seconds, P50/P90/P95 only where the sample size supports them; cancelled and failed runs are counted apart). The first baseline is saved in `docs/performance/baseline-2026-12-12.json`, the reference for the native server work.
+
 ## [0.17.2] - 2026-12-12
 
 No server API, protocol or database change; nothing to migrate. Front end only.

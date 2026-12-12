@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.LongAdder
 import kotlin.random.Random
 
 /** User agent ModSync identifies itself with to mod providers. */
-const val PROVIDER_USER_AGENT = "Minecraft-ModSync/0.17.2 (self-hosted mod inventory)"
+const val PROVIDER_USER_AGENT = "Minecraft-ModSync/0.17.3 (self-hosted mod inventory)"
 
 /** How long a provider answer is reused. */
 const val PROVIDER_CACHE_MILLIS = 3_600_000L

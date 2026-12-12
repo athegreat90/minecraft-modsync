@@ -825,3 +825,12 @@ Status on branch `feature/curseforge-integration`:
 - Decision: front end only. `recheckAfterJob` in `mod-updates.ts` runs one non-forced check when a job that was unsettled at the previous load is now `COMPLETED` or `ROLLED_BACK`, the view is stale and no check is running. A job that was already finished when the page opened is left alone (the stale warning and the button stay). A server-side check after `COMPLETED` was rejected: it adds provider traffic nobody asked for and couples `ModUpdateJobs` to `ModUpdateService`.
 - Decision: the status of the selected updates lives in an `Update in progress` card above the table (state in words, file count, files replaced) and a `Update pending` badge on the rows, matched by `replacesSha512` of the running job's operations. The history table stays as the record.
 - Not verified: the flow against a real agent on a real server; covered by unit tests (188) and `e2e/mod-updates.spec.ts`.
+
+## Native server image: CI baseline (0.17.3, branch chore/ci-baseline)
+
+- Decision: the native server image is optional and additive. It is built by its own workflow after a successful JVM release (`workflow_run` of `development-release`, plus `workflow_dispatch`), never listed in `needs` of `publish`, `ci.yaml` or Sonar, so the existing critical paths cannot grow. The server has no GraalVM support yet, so a local feasibility spike comes before any workflow work.
+- Decision: every commit of this work passes Sonar locally, bumps the version, and updates `CHANGELOG.md` and this file. After merge and release, server and agent are deployed to `192.168.68.79` (`/home/athegreat90/docker/modsync`).
+- Baseline (successful runs only, wall clock seconds, from `scripts/ci/baseline.py`): `validate` pull_request P50 547 (10 runs), push P50 481 (9); `development-release` P50 576 (16); `sonar-pull-request` P50 16 (20). A release has the critical path version, validate, integration, publish; the native client and agent job (up to the Windows one) runs beside validate.
+- Not measured: queue time, step timings (Gradle configuration, Kotlin, Angular), cache hit ratio. The API does not report them reliably, so they are not estimated.
+- Not available: the Nexus MCP did not connect and its host sits on the tailnet, unreachable from GitHub runners, so Nexus resolution is not evaluated.
+
