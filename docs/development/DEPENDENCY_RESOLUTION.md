@@ -80,3 +80,22 @@ Added on 2026-12-11 (Nexus Community 3.99.2):
 | `maven-ci` | group | `maven-central`, `gradle-plugins` |
 
 Existing repositories were not changed. To roll back, delete `maven-ci`, then `gradle-plugins`.
+
+## Trivy filesystem scan
+
+Root cause of run 48985588741, attempt 1 (`FATAL remote Maven repository returned 429 ... org.jacoco.build-0.8.15.pom`): Gradle's JaCoCo plugin unpacks `jacocoagent.jar` under `<module>/build/tmp/.cache/expanded/`; `trivy fs .` walks that ignored folder, reads the embedded `org.jacoco.agent` POM and fetches its parent from Maven Central. Trivy resolves independently of Gradle, so `gradle_retry.py` never applied.
+
+Fix: `.github/trivy.yaml` (`scan.maven.mirrors`) replaces `https://repo.maven.apache.org/maven2/` by the same Google mirror as `FALLBACK_MAVEN_MIRROR`, so a healthy scan sends no request to Central. `ci.yaml` reads it from the checkout; `release.yaml` copies it to `$RUNNER_TEMP/ci-tools/` before the historical checkout and uses that copy, so a historical source can neither lack nor replace it.
+
+Verified with the real binaries (v0.76.2 and v0.77.0, mock repository, no public Central traffic; `TRIVY_BIN=<binary> python3 -m unittest scripts/ci/test_trivy_config.py`):
+
+| Mirror answers | Trivy |
+|---|---|
+| 200 | resolves the parent, scan completes |
+| 429 | fatal (exit 1), even when another target would answer |
+| 503 or 404, other target present | next target is used |
+| 503 or 404, sole target | exit 0, the package whose parent is missing is **silently dropped** (same without a mirror) |
+
+Consequences: a configured source is replaced, so Central is not a fallback; a mirror 429 fails the job (re-run it); the last row is an upstream limitation, not caused by the mirror. It affects only the JaCoCo agent POM, which is a build tool and not shipped. The package inventory of the real tree was identical (18 packages, 0 vulnerabilities, 0 secrets) with Central and with the mirror. Nexus stays out of the scan for the reasons above. The vulnerability database and binary caches are unchanged, except that the Trivy image-DB cache key follows the Trivy version (one cold download after an upgrade).
+
+Rollback: remove the `trivy-config` input from both workflows (and the copy in `release.yaml`) and delete `.github/trivy.yaml`.
