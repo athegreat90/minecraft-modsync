@@ -6,9 +6,17 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-12
+
+No server API, protocol or database change; nothing to migrate.
+
+### Fixed
+
+- **"Approve and apply" looked broken when it could not be used.** On the *Mod updates* page the button stays disabled until updates are enabled for the server and the assigned agent reports it may write, but the reason was only in the *Applying updates* card above the list, so a disabled button gave no hint. The preview now says, next to the button, which of the two is missing and what to do (*Enable updates*, or map the server on the agent host with `--allow-updates --world <directory>`).
+
 ### Changed
 
-- **Browser test for mod updates.** `frontend/e2e/mod-updates.spec.ts` drives preview and approval in a real browser (Dark and AMOLED): one request for rapid clicks, no size change while busy, a refused approval says why, problems block approval. Tests only; no runtime change and no version bump.
+- **Browser test for mod updates.** `frontend/e2e/mod-updates.spec.ts` drives preview and approval in a real browser (Dark and AMOLED): one request for rapid clicks, no size change while busy, a refused approval says why, problems block approval. Tests only.
 
 - **Role boundary test for the update API.** A signed-in non-administrator gets 403 on every mod update endpoint (both reads, check, plans, enable, approve, rollback, cancel, close). Tests only.
 

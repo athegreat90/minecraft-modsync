@@ -96,6 +96,27 @@ for (const theme of ['dark', 'amoled'] as const) {
       expect(problems.filter((p) => !p.includes('409'))).toEqual([]);
     });
 
+    test('a disabled approval says why next to the button', async ({ page }) => {
+      await page.route(PLANS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PLAN) }));
+      await page.route(JOBS, (route) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ allowed: false, agentCanUpdate: false, jobs: [] }) }),
+      );
+      await page.goto('/ui/servers/s1/updates');
+      await page.getByRole('button', { name: /Select all stable updates/ }).click();
+      await page.getByRole('button', { name: /^Preview 1 update$/ }).click();
+
+      const approve = page.getByRole('button', { name: 'Approve and apply' });
+      const reason = page.locator('#preview #approve-blocked');
+
+      await expect(approve).toBeDisabled();
+      await expect(reason).toBeVisible();
+      await expect(reason).toContainText('Updates are disabled for this server');
+      await expect(reason).toContainText('The assigned agent is read-only');
+      await expect(approve).toHaveAttribute('aria-describedby', 'approve-blocked');
+      expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
+      await page.screenshot({ path: process.env['SHOT_FILE'] ?? 'test-results/approve-blocked.png', fullPage: true });
+    });
+
     test('a preview with problems lists them and offers no approval', async ({ page }) => {
       await page.route(PLANS, (route) =>
         route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ problems: ['create.jar would overwrite a file that is not being updated'] }) }),
