@@ -10,6 +10,8 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 - **Browser test for mod updates.** `frontend/e2e/mod-updates.spec.ts` drives preview and approval in a real browser (Dark and AMOLED): one request for rapid clicks, no size change while busy, a refused approval says why, problems block approval. Tests only; no runtime change and no version bump.
 
+- **Role boundary test for the update API.** A signed-in non-administrator gets 403 on every mod update endpoint (both reads, check, plans, enable, approve, rollback, cancel, close). Tests only.
+
 ## [0.17.0] - 2026-12-11
 
 Database migrations `V11` and `V12` are additive and run on server start. Protocol stays 1: older agents keep scanning and older servers ignore the new heartbeat field. Agents stay read-only unless you opt a server in.

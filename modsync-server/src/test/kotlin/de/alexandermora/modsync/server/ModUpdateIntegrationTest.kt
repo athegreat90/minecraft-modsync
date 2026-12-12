@@ -1,6 +1,8 @@
 package de.alexandermora.modsync.server
 
 import de.alexandermora.modsync.protocol.ServerRegistration
+import de.alexandermora.modsync.protocol.UserRegistration
+import de.alexandermora.modsync.server.auth.AuthService
 import de.alexandermora.modsync.server.inventory.InventoryService
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
@@ -74,5 +76,30 @@ class ModUpdateIntegrationTest {
 
         assertEquals(403, browser.json("POST", path, "{}").statusCode())
         assertEquals(409, browser.json("POST", path, "{}", xsrf = token).statusCode())
+    }
+
+    @Test fun onlyAdministratorsMayUseTheUpdateApi() {
+        val name = "player" + UUID.randomUUID().toString().take(8)
+        val password = "a-sufficiently-long-password"
+        context.getBean(AuthService::class.java).createUser("test", UserRegistration(name, password))
+        val client = TestBrowser(base)
+        client.signIn(name, password)
+        val root = "/ui/api/servers/$server/mod-updates"
+        val job = UUID.randomUUID()
+
+        val reads = listOf(root, "$root/jobs")
+        val writes =
+            listOf(
+                "POST" to "$root/check",
+                "POST" to "$root/plans",
+                "PUT" to "$root/enabled",
+                "POST" to "$root/jobs",
+                "POST" to "$root/jobs/$job/rollback",
+                "POST" to "$root/jobs/$job/cancel",
+                "POST" to "$root/jobs/$job/close"
+            )
+
+        reads.forEach { assertEquals(403, client.call("GET", it).statusCode(), it) }
+        writes.forEach { (method, path) -> assertEquals(403, client.call(method, path, "{}").statusCode(), path) }
     }
 }
