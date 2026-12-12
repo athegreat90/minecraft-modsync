@@ -21,6 +21,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -174,5 +175,84 @@ class AutoSyncDuplicateTest {
         val (pending, _) = runner(Gateway(next), SyncPolicy.AUTO_APPROVED_INSTALL) { installOnlyApplied = true }.runOnce()
         assertTrue(pending is AutoOutcome.Pending)
         assertFalse(installOnlyApplied)
+    }
+
+    /** A removal approved by name is carried out in automatic mode, even under the narrowest policy, and a backup is kept. */
+    @Test fun approvedRemovalOfAnUnmanagedOlderDuplicateIsApplied() {
+        val current = jar("alpha-2.0.jar", "alpha", "2.0.0")
+        jar("alpha-1.0.jar", "alpha", "1.0.0")
+        val manifest = manifest(2, artifact(current, "alpha", "2.0.0"))
+        managed(manifest, current)
+        var plan: SyncPlan? = null
+        val settings = AutoSettings(instanceId, server, SyncPolicy.AUTO_APPROVED_INSTALL, "t", approvedRemovals = setOf("alpha-1.0.jar"))
+        val (outcome, _) = runner(Gateway(manifest), SyncPolicy.AUTO_APPROVED_INSTALL, settings) { plan = it }.runOnce()
+        assertTrue(outcome is AutoOutcome.Applied, outcome.toString())
+        assertEquals(listOf(OperationKind.QUARANTINE_DUPLICATE), plan!!.operations.filter { it.kind != OperationKind.KEEP }.map { it.kind })
+        assertEquals(setOf("alpha-1.0.jar"), plan!!.approvedRemovals)
+    }
+
+    /** Approving one file never approves another one. */
+    @Test fun approvalIsPerFileName() {
+        val current = jar("alpha-2.0.jar", "alpha", "2.0.0")
+        jar("alpha-1.0.jar", "alpha", "1.0.0")
+        val manifest = manifest(2, artifact(current, "alpha", "2.0.0"))
+        managed(manifest, current)
+        val settings = AutoSettings(instanceId, server, SyncPolicy.AUTO_ALL_MANAGED, "t", approvedRemovals = setOf("other.jar"))
+        val (outcome, _) = runner(Gateway(manifest), SyncPolicy.AUTO_ALL_MANAGED, settings).runOnce()
+        assertTrue(outcome is AutoOutcome.Pending && "alpha-1.0.jar" in outcome.reason, outcome.toString())
+    }
+
+    /** Replacing a managed file is an update; the install-only policy keeps refusing it and now says so, with the way out. */
+    @Test fun policyRefusedRemovalIsNamedInTheReason() {
+        val old = jar("alpha-1.0.jar", "alpha", "1.0.0")
+        val next = jar("alpha-2.0.jar", "alpha", "2.0.0")
+        val newArtifact = artifact(next, "alpha", "2.0.0")
+        Files.delete(next)
+        managed(manifest(1, artifact(old, "alpha", "1.0.0")), old)
+        var applied = false
+        val (outcome, _) = runner(Gateway(manifest(2, newArtifact)), SyncPolicy.AUTO_APPROVED_INSTALL) { applied = true }.runOnce()
+        assertFalse(applied)
+        val reason = (outcome as AutoOutcome.Pending).reason
+        assertTrue("alpha-1.0.jar" in reason && "AUTO_APPROVED_INSTALL" in reason && "--policy AUTO_ALL_MANAGED" in reason, reason)
+    }
+
+    /** A blocker and a policy refusal are both reported, with the command that approves the removal. */
+    @Test fun blockerAndPolicyRefusalAreBothReported() {
+        val old = jar("alpha-1.0.jar", "alpha", "1.0.0")
+        val next = jar("alpha-2.0.jar", "alpha", "2.0.0")
+        val newArtifact = artifact(next, "alpha", "2.0.0")
+        Files.delete(next)
+        jar("beta-1.0.jar", "beta", "1.0.0")
+        val beta = jar("beta-2.0.jar", "beta", "2.0.0")
+        val betaArtifact = artifact(beta, "beta", "2.0.0")
+        managed(manifest(1, artifact(old, "alpha", "1.0.0")), old)
+        val (outcome, _) = runner(Gateway(manifest(2, newArtifact, betaArtifact)), SyncPolicy.AUTO_APPROVED_INSTALL).runOnce()
+        val reason = (outcome as AutoOutcome.Pending).reason
+        assertTrue("beta-1.0.jar" in reason && "alpha-1.0.jar" in reason, reason)
+        assertTrue("modsync auto approve-removal --instance main beta-1.0.jar" in reason, reason)
+    }
+
+    /** Approvals are stored by the command, checked as file names, and an old settings file without them still loads. */
+    @Test fun approvalsArePersistedValidatedAndOptional() {
+        val store = AutoStore(root)
+        store.save("main", AutoSettings(instanceId, server, SyncPolicy.AUTO_APPROVED_INSTALL, "t"))
+        assertEquals(setOf("a.jar", "b.jar"), store.approveRemovals("main", setOf("a.jar", "b.jar")).approvedRemovals)
+        assertEquals(setOf("a.jar", "b.jar"), store.load().getValue("main").approvedRemovals)
+        assertEquals(emptySet(), store.clearApprovals("main").approvedRemovals)
+        assertFailsWith<IllegalArgumentException> { store.approveRemovals("main", setOf("../x.jar")) }
+        assertFailsWith<IllegalStateException> { store.approveRemovals("missing", setOf("a.jar")) }
+        val old = """{"instanceId":"$instanceId","serverId":"$server","policy":"AUTO_APPROVED_INSTALL","consentedAt":"t"}"""
+        assertEquals(emptySet(), wire.decodeFromString<AutoSettings>(old).approvedRemovals)
+    }
+
+    /** When only an update is refused, the hint asks for the update policy and not the widest one. */
+    @Test fun updateOnlyRefusalSuggestsTheUpdatePolicy() {
+        val old = jar("alpha.jar", "alpha", "1.0.0")
+        val other = Files.createDirectories(root.resolve("other"))
+        val replacement = Fixtures.modJar(other.resolve("alpha.jar"), ModInfo("alpha", "2.0.0"), payload = "new")
+        managed(manifest(1, artifact(old, "alpha", "1.0.0")), old)
+        val (outcome, _) = runner(Gateway(manifest(2, artifact(replacement, "alpha", "2.0.0"))), SyncPolicy.AUTO_APPROVED_INSTALL).runOnce()
+        val reason = (outcome as AutoOutcome.Pending).reason
+        assertTrue("UPDATE alpha.jar" in reason && "--policy AUTO_APPROVED_UPDATE" in reason, reason)
     }
 }

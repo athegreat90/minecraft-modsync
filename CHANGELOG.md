@@ -6,6 +6,30 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.19.8] - 2026-12-12
+
+No server, protocol or database change; nothing to migrate.
+
+### Fixed
+
+- The agent logged "Update job could not be processed (IllegalStateException)" and "Scan or delivery failed (attempt n)" as warnings while the server was restarting, and hid the cause. A restarting or unreachable server (connection problem, timeout, HTTP 502, 503 or 504) is now one info line that says so and keeps retrying with the same backoff; every other failure is still a warning and now carries its class and message (one line, 300 characters).
+
+### Changed
+
+- A request that gets a status outside 200..299 now throws `ApiStatusException`, an `IllegalStateException` with the same message as before, so callers and `describeFailure` behave as they did.
+
+## [0.19.7] - 2026-12-12
+
+No server, protocol or database change; nothing to migrate. Older `auto.json` files load unchanged.
+
+### Added
+
+- `modsync auto approve-removal --instance NAME FILE...` (and `--clear`): approves, by file name, the removal of an unmanaged older duplicate such as an older copy you installed yourself. Automatic passes then move it to a recoverable backup under any automatic policy. Before this, automatic mode could not carry out that removal at all.
+
+### Fixed
+
+- The pending reason of an automatic pass named only the blocking files. It now also lists the operations the consented policy refuses (for example the removal of an older managed copy under `AUTO_APPROVED_INSTALL`) with the `auto enable` command that widens the policy, and prints the `auto approve-removal` command for a duplicate that needs approval.
+
 ## [0.19.6] - 2026-12-12
 
 No server, protocol or database change; nothing to migrate.

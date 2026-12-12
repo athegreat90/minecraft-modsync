@@ -59,7 +59,7 @@ class Api(val endpoint: String, val token: String? = null, private val component
         response.body().use { stream ->
             val bytes = stream.readNBytes(8 * 1024 * 1024 + 1)
             require(bytes.size <= 8 * 1024 * 1024) { "API response too large" }
-            check(response.statusCode() in 200..299) { "API request failed: HTTP ${response.statusCode()}" }
+            if (response.statusCode() !in 200..299) throw ApiStatusException(response.statusCode())
             return bytes.toString(Charsets.UTF_8)
         }
     }

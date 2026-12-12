@@ -4,6 +4,7 @@ import de.alexandermora.modsync.domain.Artifact
 import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.domain.PersonalProfile
 import de.alexandermora.modsync.domain.SyncPolicy
+import de.alexandermora.modsync.domain.safeFileName
 import de.alexandermora.modsync.domain.uuid
 import de.alexandermora.modsync.protocol.Api
 import de.alexandermora.modsync.protocol.ClientInventoryReport
@@ -31,6 +32,7 @@ import java.nio.file.Path
  * @property profileId Personal profile UUID whose client-only mods are kept and installed, or null for none.
  * @property modsFingerprint Fingerprint of the mods folder after the last successful pass; a different folder forces a full pass.
  * @property lastReason Why the last pass stayed pending or failed, or null.
+ * @property approvedRemovals File names of unmanaged older duplicates the user approved for removal to a recoverable backup.
  */
 @Serializable
 data class AutoSettings(
@@ -44,7 +46,8 @@ data class AutoSettings(
     val lastOutcome: String = "NONE",
     val profileId: String? = null,
     val modsFingerprint: String? = null,
-    val lastReason: String? = null
+    val lastReason: String? = null,
+    val approvedRemovals: Set<String> = emptySet()
 )
 
 /** Persists [AutoSettings] per instance name in the client state directory. */
@@ -79,6 +82,29 @@ class AutoStore(stateDir: Path) {
         secureWrite(file, wire.encodeToString(current - name))
         return true
     }
+
+    /**
+     * Records files whose removal the user approved, so that automatic passes may move them to a recoverable backup.
+     *
+     * @param name Instance name; automatic synchronization must be enabled for it.
+     * @param files File names inside the mods folder.
+     * @return The updated settings.
+     */
+    fun approveRemovals(name: String, files: Set<String>): AutoSettings {
+        files.forEach { require(safeFileName(it)) { "Invalid file name for removal approval" } }
+        val settings = enabled(name)
+        return settings.copy(approvedRemovals = settings.approvedRemovals + files).also { save(name, it) }
+    }
+
+    /**
+     * Forgets every removal approval of one instance.
+     *
+     * @param name Instance name; automatic synchronization must be enabled for it.
+     * @return The updated settings.
+     */
+    fun clearApprovals(name: String): AutoSettings = enabled(name).copy(approvedRemovals = emptySet()).also { save(name, it) }
+
+    private fun enabled(name: String): AutoSettings = load()[name] ?: error("Automatic synchronization is not enabled for $name")
 }
 
 /**

@@ -318,11 +318,15 @@ modsync auto enable --instance main --server <server-uuid> --policy AUTO_APPROVE
 modsync auto status
 modsync auto run --once          # one pass; use from a scheduler, exits non-zero on failure
 modsync auto run                 # foreground loop: 15 min interval, jitter and exponential backoff
+modsync auto approve-removal --instance main Old-Mod-1.0.jar   # let automatic passes move this older duplicate to a backup
+modsync auto approve-removal --instance main --clear           # forget the approvals
 modsync auto disable --instance main
 modsync auto schedule --platform systemd --executable /opt/modsync/bin/modsync   # or --platform windows
 ```
 
 Policies: `AUTO_APPROVED_INSTALL` (new required mods only), `AUTO_APPROVED_UPDATE` (+ version updates), `AUTO_ALL_MANAGED` (+ removal of mods the server previously required). Conflicts, unknown classifications, unmanaged files and personal-profile mods are never changed automatically; such plans stay pending and are reported as `SYNC_PENDING`. If the game runs, the pass is deferred (`PENDING_GAME_EXIT`). The client checks the published revision first and skips scanning/downloading when it is unchanged and was verified within 24 hours. After each pass it uploads an inventory (file names and hashes, no paths) to `POST /api/v1/client/inventory`.
+
+An older duplicate that you installed yourself is only removed after you approve it by file name with `auto approve-removal`; the pending reason prints the exact command. The approval covers that name only, is removed with `--clear` and is forgotten when you run `auto enable` again. The removal moves the file to a recoverable backup (`sync rollback`) and is allowed under every automatic policy. Replacing a file ModSync installed (an update, or the removal of an older managed copy) still needs `AUTO_APPROVED_UPDATE` or `AUTO_ALL_MANAGED`; when the policy is the only blocker the pending reason names the operations and the `auto enable` command that widens it.
 
 Game detection looks for a Java process whose command line contains the instance directory; launchers that do not pass it cannot be detected, so close the game before scheduled runs when in doubt.
 

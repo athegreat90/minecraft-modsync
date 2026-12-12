@@ -11,6 +11,7 @@ import de.alexandermora.modsync.domain.validHash
 import de.alexandermora.modsync.protocol.ClientInventoryReport
 import de.alexandermora.modsync.protocol.ClientModEntry
 import de.alexandermora.modsync.protocol.SyncReport
+import de.alexandermora.modsync.protocol.failureReason
 import de.alexandermora.modsync.resolver.Resolver
 import de.alexandermora.modsync.scanner.Scanner
 import de.alexandermora.modsync.scanner.directoryFingerprint
@@ -23,24 +24,6 @@ private val logger = KotlinLogging.logger {}
 private val MUTATING = setOf(OperationKind.INSTALL, OperationKind.UPDATE, OperationKind.REMOVE_MANAGED, OperationKind.QUARANTINE_DUPLICATE)
 private val FULL_CHECK_INTERVAL: Duration = Duration.ofHours(24)
 private const val MAX_REPORTED_MODS = 2000
-private const val MAX_REASON_CHARS = 300
-
-/**
- * Describes a failed pass for `modsync auto status` and the log: the class name and, when there is one, its message.
- *
- * The message stays on one line and is cut at [MAX_REASON_CHARS]. It is kept on this computer and is never sent to the server.
- *
- * @param error What went wrong.
- * @return For example `IllegalStateException: Instance is already locked`.
- */
-internal fun failureReason(error: Throwable): String {
-    val message =
-        error.message
-            ?.replace(Regex("\\s+"), " ")
-            ?.trim()
-            ?.take(MAX_REASON_CHARS)
-    return if (message.isNullOrEmpty()) error.javaClass.simpleName else "${error.javaClass.simpleName}: $message"
-}
 
 /** Result of one automatic synchronization pass. */
 sealed interface AutoOutcome {
@@ -147,15 +130,25 @@ interface AutoSyncGateway {
  */
 fun policyAllows(plan: SyncPlan, policy: SyncPolicy): Boolean {
     if (plan.blocked) return false
-    val allowed =
-        when (policy) {
-            SyncPolicy.MANUAL -> emptySet()
-            SyncPolicy.AUTO_APPROVED_INSTALL -> setOf(OperationKind.INSTALL)
-            SyncPolicy.AUTO_APPROVED_UPDATE -> setOf(OperationKind.INSTALL, OperationKind.UPDATE)
-            SyncPolicy.AUTO_ALL_MANAGED -> MUTATING
-        }
+    val allowed = allowedKinds(policy)
     return plan.operations.filter { it.kind in MUTATING }.all { it.kind in allowed }
 }
+
+/**
+ * Operations a policy lets an automatic pass carry out.
+ *
+ * A planned removal of an unmanaged duplicate exists only for a file the user approved by name, so it needs no wider policy.
+ *
+ * @param policy Consented policy.
+ * @return The mutating operation kinds the policy allows.
+ */
+private fun allowedKinds(policy: SyncPolicy): Set<OperationKind> =
+    when (policy) {
+        SyncPolicy.MANUAL -> emptySet()
+        SyncPolicy.AUTO_APPROVED_INSTALL -> setOf(OperationKind.INSTALL, OperationKind.QUARANTINE_DUPLICATE)
+        SyncPolicy.AUTO_APPROVED_UPDATE -> setOf(OperationKind.INSTALL, OperationKind.UPDATE, OperationKind.QUARANTINE_DUPLICATE)
+        SyncPolicy.AUTO_ALL_MANAGED -> MUTATING
+    }
 
 /**
  * Runs one safe automatic synchronization pass for a registered instance.
@@ -232,7 +225,7 @@ class AutoSyncRunner(
         val (plan, duplicates) =
             installer.locked {
                 val local = Scanner().scan(installer.mods)
-                Resolver().plan(manifest, personal, local, installer.state().hashes, false) to duplicateMods(local)
+                Resolver().plan(manifest, personal, local, installer.state().hashes, false, settings.approvedRemovals) to duplicateMods(local)
             }
         val changes = plan.operations.any { it.kind in MUTATING }
         if (!changes && !plan.blocked) {
@@ -266,8 +259,20 @@ class AutoSyncRunner(
      */
     private fun pendingReason(plan: SyncPlan): String {
         val blocking = plan.operations.filter { it.kind == OperationKind.CONFLICT || it.kind == OperationKind.MANUAL_ACTION_REQUIRED }
-        if (blocking.isEmpty()) return "Plan exceeds the approved policy or needs manual action"
-        return "Needs your action: " + blocking.take(MAX_REASONS).joinToString("; ") { "${it.fileName}: ${it.reason}" }
+        val allowed = allowedKinds(settings.policy)
+        val refused = plan.operations.filter { it.kind in MUTATING && it.kind !in allowed }
+        if (blocking.isEmpty() && refused.isEmpty()) return "Plan exceeds the approved policy or needs manual action"
+        val parts = mutableListOf<String>()
+        if (blocking.isNotEmpty()) parts += "Needs your action: " + blocking.take(MAX_REASONS).joinToString("; ") { "${it.fileName}: ${it.reason}" }
+        blocking.firstOrNull { it.kind == OperationKind.MANUAL_ACTION_REQUIRED && "removing it needs your approval" in it.reason }?.let {
+            parts += "approve its removal with: modsync auto approve-removal --instance $instanceName ${it.fileName}"
+        }
+        if (refused.isNotEmpty()) {
+            val list = refused.take(MAX_REASONS).joinToString(", ") { "${it.kind} ${it.fileName}" }
+            val needed = if (refused.any { it.kind != OperationKind.UPDATE }) SyncPolicy.AUTO_ALL_MANAGED else SyncPolicy.AUTO_APPROVED_UPDATE
+            parts += "Not allowed by policy ${settings.policy}: $list; widen it with: modsync auto enable --instance $instanceName --server ${settings.serverId} --policy $needed"
+        }
+        return parts.joinToString(". ")
     }
 
     /**
