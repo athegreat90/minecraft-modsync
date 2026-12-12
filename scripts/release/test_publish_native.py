@@ -22,8 +22,8 @@ def write_artifacts(base, content=b"binary", tamper_arm=False):
 
 class PublishNativeTest(unittest.TestCase):
     def test_public_tags_never_include_a_jvm_tag(self):
-        tags = publish_native.public_tags("v0.19.0-dev.1.abc", "0123456789abcdef")
-        self.assertEqual(tags, ["v0.19.0-dev.1.abc-native", "native-0123456789abcdef", "latest-native"])
+        tags = publish_native.public_tags("v0.19.1-dev.1.abc", "0123456789abcdef")
+        self.assertEqual(tags, ["v0.19.1-dev.1.abc-native", "native-0123456789abcdef", "latest-native"])
         self.assertTrue(all("native" in tag for tag in tags))
 
     def test_image_name_is_the_lower_cased_owner_server_image(self):

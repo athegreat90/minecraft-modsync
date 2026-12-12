@@ -129,7 +129,7 @@ jobs:
       - name: Compile the native server
         shell: bash
         env: {RELEASE_VERSION: '${{ needs.version.outputs.version }}'}
-        run: python3 "$RUNNER_TEMP/ci-tools/gradle_retry.py" -- gradle --no-daemon "-PreleaseVersion=$RELEASE_VERSION" :modsync-server:nativeCompile 2>&1 | tee "$RUNNER_TEMP/native.log"
+        run: python3 "$RUNNER_TEMP/ci-tools/gradle_retry.py" -- gradle --no-daemon "-PreleaseVersion=$RELEASE_VERSION" -PnativeServer :modsync-server:nativeCompile 2>&1 | tee "$RUNNER_TEMP/native.log"
       - name: Report build phases and memory
         if: always()
         shell: bash

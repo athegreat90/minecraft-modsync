@@ -6,6 +6,14 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-12
+
+No server API, protocol or database change; nothing to migrate.
+
+### Fixed
+
+- The native-image plugin is now applied to the server only with `-PnativeServer` (what the `native-server` workflow passes). Applied always, it added AOT and reachability-metadata tasks to every `check` and to the JVM release, and they failed in `validate` on a parallel dependency resolution. Ordinary builds and the JVM release are back to the same task graph as 0.17.3 (verified with `--dry-run`: no AOT or native task). A policy test pins it.
+
 ## [0.19.0] - 2026-12-12
 
 No server API, protocol or database change; nothing to migrate. The JVM images, `validate`, `development-release` and Sonar are unchanged and do not wait for anything new.

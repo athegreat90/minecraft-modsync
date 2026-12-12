@@ -851,3 +851,9 @@ Status on branch `feature/curseforge-integration`:
 - Limitation: the identity names the GraalVM major (`graalvm-community-25`), not its patch version, so a patch update of the toolchain alone does not rebuild. Accepted for now; pin the version in `setup-graalvm` if this matters.
 - Decision: runtime base `debian:trixie-20261123-slim` (glibc 2.41, binary is built on ubuntu-24.04 with 2.39), numeric `USER 10001:10001` so no `RUN` (nothing executes under QEMU), health check through bash `/dev/tcp`. The entrypoint gains a branch for `/app/modsync-server`; the JVM image has no such file.
 - Not verified: the workflow has not run yet (needs a merge to `main` and a release); the Linux native compile, the multi-arch push, the Trivy result of the Debian base and the container health check are untested until then. The Dockerfile mechanics (entrypoint, user) were checked locally with a stand-in binary.
+
+## Native plugin only on request (0.19.1)
+
+- Finding (PR #101 `validate`, run 48974267970): applying `org.graalvm.buildtools.native` to `modsync-server` unconditionally made `check` run `processAot`, `compileAotJava` and `collectReachabilityMetadata`, which failed with "Resolution of the configuration ':modsync-agent:detachedConfiguration8' was attempted without an exclusive lock". Local runs passed only because they ran in a different task order. It also broke the zero-regression rule: PR CI and the JVM release would have paid for AOT work.
+- Decision: the plugin and its `graalvmNative` block are applied only when `-PnativeServer` is passed; only the native workflow passes it. `--dry-run` of `:modsync-server:check :modsync-server:bootJar` shows no aot/reachability/native task, and `-PnativeServer` brings them back. `test_workflow_policy.py` pins both.
+- Lesson: a local green `check` is not evidence for CI when a plugin changes the task graph; compare the graph, and read the PR's `validate` before merging.

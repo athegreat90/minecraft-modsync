@@ -90,6 +90,13 @@ class WorkflowPolicyTests(unittest.TestCase):
             self.assertNotIn("native-server", content, existing)
             self.assertNotIn(":modsync-server:nativeCompile", content, existing)
         self.assertRegex(text("release.yaml"), r"(?m)^    needs: \[version, validate, integration, native\]$")
+        # The plugin is applied to the server only on request, so check, bootJar and the JVM release gain no AOT or native task.
+        server = (WORKFLOWS.parents[1] / "modsync-server" / "build.gradle.kts").read_text(encoding="utf-8")
+        self.assertNotIn('id("org.graalvm.buildtools.native")', server.split("dependencies {")[0])
+        self.assertIn('if (providers.gradleProperty("nativeServer").isPresent) {\n    apply(plugin = "org.graalvm.buildtools.native")', server.replace("\r\n", "\n"))
+        self.assertIn("-PnativeServer :modsync-server:nativeCompile", native)
+        for existing in ("ci.yaml", "release.yaml"):
+            self.assertNotIn("nativeServer", text(existing), existing)
 
     def test_all_workflow_actions_are_pinned_to_full_commit_shas(self):
         import re
