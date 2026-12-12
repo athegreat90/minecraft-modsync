@@ -869,3 +869,9 @@ Status on branch `feature/curseforge-integration`:
 - Decision: base `ubuntu:noble-20261120.1` plus one `RUN apt-get update && apt-get upgrade -y`. Checked locally with the same Trivy 0.76.2: Ubuntu 24.04 alone had 2 HIGH (the glibc CVE, fixed in `2.39-0ubuntu8.13`, not yet in a base image); after the upgrade, none. A RUN under QEMU for arm64 is an OS refresh, not a compilation; it mirrors `apk upgrade` in the JVM image, and the policy test allows exactly that one RUN.
 - Rejected: `--ignore-unfixed` (would weaken the scan the JVM image applies); distroless (no shell for the secret-file entrypoint and the health check).
 - Not verified: the multi-arch push and the container health status of the published image; they follow on the next successful native run.
+
+## Version bump damaged the lock file (0.19.4)
+
+- Finding (PR #102 `frontend` and `validate`, run 48982436030): bumping 0.19.2 to 0.19.3 with a blanket `sed` over every file containing the old version also rewrote `frontend/package-lock.json` dependency data (`@humanfs/core` 0.19.2, about 130 `^20.19.2` engine ranges), so `npm ci` returned a 404. Earlier bumps were safe only because no dependency happened to share the project version. Audit against the pre-work commit `ede30e1` found no other collateral damage.
+- Decision: never bump with a blanket replacement in `package-lock.json`; change lines 3 and 9 only. The other files that carry the version are replaced whole-file, after a `git grep` shows every hit is the project version. 0.19.3 is superseded rather than amended, because the PR is unmerged but history is not rewritten.
+- Lesson: after a mechanical bump, diff the lock file; `npm ci --dry-run` catches an unresolvable version without a CI round trip.

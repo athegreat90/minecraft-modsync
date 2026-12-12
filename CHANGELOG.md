@@ -6,6 +6,14 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.19.4] - 2026-12-12
+
+No server API, protocol or database change; nothing to migrate.
+
+### Fixed
+
+- `frontend/package-lock.json` of 0.19.3 was damaged by the version bump: a blanket replacement of `0.19.2` also rewrote unrelated dependency data (`@humanfs/core` 0.19.2 became a version that does not exist, and about 130 `node` engine ranges changed), so `npm ci` failed with a 404 in CI. The lock file is restored and only its two project version lines change. 0.19.3 never reached `main`.
+
 ## [0.19.3] - 2026-12-12
 
 No server API, protocol or database change; nothing to migrate. Native image only.
