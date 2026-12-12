@@ -12,6 +12,8 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 - **Role boundary test for the update API.** A signed-in non-administrator gets 403 on every mod update endpoint (both reads, check, plans, enable, approve, rollback, cancel, close). Tests only.
 
+- **Cache bypass tests for the providers.** A forced update check (`Check again without cache`) is now pinned to ask Modrinth and CurseForge again although their answers are cached. Tests only.
+
 ## [0.17.0] - 2026-12-11
 
 Database migrations `V11` and `V12` are additive and run on server start. Protocol stays 1: older agents keep scanning and older servers ignore the new heartbeat field. Agents stay read-only unless you opt a server in.

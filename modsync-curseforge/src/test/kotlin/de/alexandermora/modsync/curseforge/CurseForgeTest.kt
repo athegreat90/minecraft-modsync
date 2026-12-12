@@ -205,6 +205,18 @@ class CurseForgeTest {
     }
 
     @Test
+    fun freshBypassesTheCacheForCompatibleFiles() {
+        reply = { 200 to """{"data":[]}""" }
+        curseForge.compatibleFiles(1, "1.21.1", "neoforge")
+        curseForge.compatibleFiles(1, "1.21.1", "neoforge")
+        assertEquals(1, requests.size)
+
+        curseForge.compatibleFiles(1, "1.21.1", "neoforge", fresh = true)
+
+        assertEquals(2, requests.size)
+    }
+
+    @Test
     fun paginationStopsAtTheApiLimit() {
         reply = { 200 to """{"data":[${List(50) { """{"id":$it}""" }.joinToString()}]}""" }
         assertEquals(10_000, curseForge.compatibleFiles(1, "1.21.1", "neoforge").size)
