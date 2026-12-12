@@ -911,3 +911,10 @@ Status on branch `feature/curseforge-integration`:
 - Safety: the server never trusts the text. `cleanDetail` maps control characters and white space runs to one space and cuts at 300; the UI renders it with interpolation (escaped), covered by a test that feeds markup.
 - Privacy: the reason can contain local file names. It goes only to the user's own server over the authenticated channel and is documented in `docs/USAGE.md`.
 - Risk item 1 (migration, persisted format) and item 3 (contract others consume), both additive.
+
+## Trivy Maven 429 (0.20.1, branch fix/trivy-maven-rate-limit-resilience, 2026-12-13)
+
+- Cause: `trivy fs .` reads the JaCoCo agent POM Gradle unpacks under `<module>/build/tmp/.cache/expanded/` and fetches its parent from Central. Run 48985588741 attempt 1 failed; attempt 2 passed.
+- Decision: `.github/trivy.yaml` with one mirror target (Google) and no Central target. Verified with the real binaries: any 429 is fatal, even if another target answers; 503/404 fall through to the next target; a sole mirror answering 404/503 silently drops the package (exit 0), same as without a mirror. So no wrapper retry was added: Central is not contacted at all, and a mirror 429 means re-run.
+- Release copies `trivy.yaml` to `$RUNNER_TEMP/ci-tools/` before the historical checkout. Nexus not used (tailnet-only, rejected earlier). Trivy raised to v0.77.0 at the user's request.
+- Not verified: a live GitHub Actions run (see the PR).

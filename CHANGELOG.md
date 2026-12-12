@@ -6,6 +6,18 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-13
+
+No server API, protocol or database change; nothing to migrate.
+
+### Fixed
+
+- The `trivy fs` step in `ci.yaml` and `release.yaml` no longer fails with HTTP 429 from Maven Central: Trivy now resolves POM parents through the trusted Google mirror (`.github/trivy.yaml`). The release workflow keeps its own copy of the file, so historical sources are still scanned with it.
+
+### Changed
+
+- Trivy is pinned to v0.77.0 (source scan, image scans and cache keys). Severity, exit code and scanners are unchanged.
+
 ## [0.20.0] - 2026-12-12
 
 Database migration `V13__client_activity_detail.sql` (adds one nullable column); it applies at server start and needs no manual step. Additive contract: an older client sends no detail and an older server ignores it, so server and clients may be upgraded in any order. To roll back the server, run the previous image; the extra column is ignored.

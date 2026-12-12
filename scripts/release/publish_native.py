@@ -70,7 +70,7 @@ def publish(env):
             "--label", f"org.opencontainers.image.version={version}", "--label", f"de.alexandermora.modsync.native-inputs={identity}",
             "--provenance=true", "--sbom=true", "--metadata-file", str(metadata), "--push", str(context))
         digest = json.loads(metadata.read_text(encoding="utf-8"))["containerimage.digest"]
-    run("docker", "run", "--rm", "-v", f"{cache}:/root/.cache", "-e", "TRIVY_USERNAME", "-e", "TRIVY_PASSWORD", "aquasec/trivy:0.76.2",
+    run("docker", "run", "--rm", "-v", f"{cache}:/root/.cache", "-e", "TRIVY_USERNAME", "-e", "TRIVY_PASSWORD", "aquasec/trivy:0.77.0",
         "image", "--exit-code", "1", "--severity", "HIGH,CRITICAL", f"{image}@{digest}",
         env={**os.environ, "TRIVY_USERNAME": env["GITHUB_ACTOR"], "TRIVY_PASSWORD": env["GH_TOKEN"]})
     tags = [arg for tag in public_tags(version, identity) for arg in ("--tag", f"{image}:{tag}")]

@@ -19,7 +19,7 @@ integration, Linux x64/ARM64 and Windows x64 native builds, native smoke tests a
 benchmarks. JVM distributions, native binaries and multi-platform images all use
 the same generated version. Publication requires repository/package write access;
 GHCR push authorization is checked before creating a tag or draft. Both pushed
-image digests must pass the HIGH/CRITICAL vulnerability scan (Trivy v0.76.2) before publication.
+image digests must pass the HIGH/CRITICAL vulnerability scan (Trivy v0.77.0) before publication.
 
 Retries resume a draft only when its target and immutable tag resolve to the exact
 source commit. Current publication tooling is retained when building historical
