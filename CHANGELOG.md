@@ -14,6 +14,8 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 - **Cache bypass tests for the providers.** A forced update check (`Check again without cache`) is now pinned to ask Modrinth and CurseForge again although their answers are cached. Tests only.
 
+- **Sign-in throttling is tested.** `LoginThrottleFilter` (10 password or provider sign-in submissions per address and minute, 429 above) had no test. It takes an optional clock so the minute window can be tested; behaviour is unchanged.
+
 ## [0.17.0] - 2026-12-11
 
 Database migrations `V11` and `V12` are additive and run on server start. Protocol stays 1: older agents keep scanning and older servers ignore the new heartbeat field. Agents stay read-only unless you opt a server in.
