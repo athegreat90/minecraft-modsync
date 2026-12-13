@@ -281,7 +281,7 @@ interface InventoryEntryRepository : JpaRepository<InventoryEntry, InventoryEntr
      * @param snapshot Snapshot UUID.
      * @return Total payload bytes (0 when empty).
      */
-    @Query(value = "SELECT COALESCE(SUM(OCTET_LENGTH(payload)),0) FROM inventory_entries WHERE snapshot_id=:snapshot", nativeQuery = true)
+    @Query("select coalesce(sum(octet_length(e.payload)), 0) from InventoryEntry e where e.snapshotId = :snapshot")
     fun payloadBytes(snapshot: String): Number
 }
 

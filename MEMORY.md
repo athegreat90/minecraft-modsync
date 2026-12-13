@@ -940,3 +940,4 @@ Status on branch `feature/curseforge-integration`:
 - Decisions: tables without an entity get `@Immutable` read-only mappings; reads that share a transaction with JDBC writes return projections, not managed entities (first-level cache would be stale after a JDBC UPDATE); `FOR UPDATE` becomes `@Lock(PESSIMISTIC_WRITE)` proved by a concurrency test; DB `CURRENT_TIMESTAMP` in auth and observability moves to the injected `Clock`.
 - Done: `ServerApplication` user count now `UserRepository.count()` (pinned by a second-start test).
 - Done: `/api/v1/info` reads `system_settings` through the new read-only `SystemSetting` entity (`SystemSettingRepository`), pinned by `infoServesTheStoredControlPlaneId`.
+- Done: `InventoryEntryRepository.payloadBytes` is HQL `sum(octet_length(e.payload))` (Hibernate supports it, so no native query); a test pins that it counts bytes, not characters. `activeUpdateJobs` follows with the job entity (ModUpdateStore commit).

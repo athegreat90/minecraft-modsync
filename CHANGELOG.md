@@ -12,7 +12,7 @@ Internal refactor, no behaviour, API, wire or schema change; nothing to migrate.
 
 ### Changed
 
-- The server reads its data through Spring Data JPA instead of hand-written `SELECT` statements (`JdbcTemplate`), one file at a time. Writes (`INSERT`, `UPDATE`, `DELETE`) are unchanged. Converted so far: the bootstrap user check, the control-plane id of `/api/v1/info`.
+- The server reads its data through Spring Data JPA instead of hand-written `SELECT` statements (`JdbcTemplate`), one file at a time. Writes (`INSERT`, `UPDATE`, `DELETE`) are unchanged. Converted so far: the bootstrap user check, the control-plane id of `/api/v1/info`, the stored snapshot size (HQL `octet_length`).
 
 ## [0.22.0] - 2026-12-13
 
