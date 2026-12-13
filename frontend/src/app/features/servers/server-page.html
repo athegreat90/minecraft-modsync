@@ -71,7 +71,7 @@
             <p class="text-body-secondary mb-0">No client instance selected this server yet.</p>
           } @else {
             <table class="table ms-table-stack align-middle mb-0">
-              <thead><tr><th>Instance</th><th>Status</th><th>Applied</th><th>Missing</th><th>Verified</th></tr></thead>
+              <thead><tr><th>Instance</th><th>Status</th><th>Applied</th><th>Missing</th><th>Last seen</th></tr></thead>
               <tbody>
                 @for (r of p.coverage.rows; track r.instanceId) {
                   <tr>
@@ -84,7 +84,14 @@
                     </td>
                     <td data-label="Applied">{{ r.appliedRevision ?? '—' }}</td>
                     <td data-label="Missing">{{ r.missingCount }}</td>
-                    <td data-label="Verified">{{ r.verifiedAt | msTimestamp }}</td>
+                    <td data-label="Last seen">
+                      @if (r.verifiedAt) {
+                        {{ r.verifiedAt | msTimestamp }}
+                        <div class="small text-body-secondary">{{ r.verifiedAt | msAge }}</div>
+                      } @else {
+                        never
+                      }
+                    </td>
                   </tr>
                 }
               </tbody>

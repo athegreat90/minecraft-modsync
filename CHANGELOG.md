@@ -6,6 +6,19 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-13
+
+No API, protocol or database change; nothing to migrate. `auto.json` gains two optional fields, so older settings files keep working. Server and clients may be upgraded in any order; the "online" fix needs both, because the server now tolerates silence and the client now reports on every pass.
+
+### Fixed
+
+- An idle client showed as `Offline` on the server although its computer was on. A pass that found nothing to do sent no report, and the server only calls a client online for 15 minutes after a report, while the scheduler task runs every 30. Such a pass now sends a check-in (a fresh inventory, nothing is planned or installed; the 24 hour full check is unchanged), and the server calls a client online for 90 minutes after its last report (15-minute loop, 30-minute scheduler, backed-off pass).
+
+### Added
+
+- Diagnostics. The client no longer swallows a failed inventory report: it logs it with the cause, logs the server's answer, and `auto status` shows `last report: <time> OK|FAILED: <cause>`. The server logs every accepted report and every ignored retry (instance, sequence, activity, number of mods; no file names) and a `back online ... was silent for N min` line when a client returns after more than the online window.
+- The server page shows when each client was last seen, with its age (`12 min ago`), or `never`; the column is now called "Last seen".
+
 ## [0.21.0] - 2026-12-13
 
 Client-only change; no server API, protocol or database change, nothing to migrate. `auto.json` gains one optional field that defaults to off, so older settings files keep working.

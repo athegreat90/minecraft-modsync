@@ -15,6 +15,26 @@ export function formatTimestamp(value: string | null | undefined): string {
   return Number.isNaN(instant.getTime()) ? value : TIMESTAMP.format(instant);
 }
 
+/**
+ * Says how long ago an instant was, in the largest whole unit: "just now", "12 min ago", "3 h ago", "2 d ago".
+ * An absent value or text that is not a date gives an empty string, and an instant slightly in the future
+ * (a client clock that runs ahead) counts as "just now".
+ */
+export function formatAge(value: string | null | undefined, now: number = Date.now()): string {
+  const time = value ? Date.parse(value) : Number.NaN;
+  if (Number.isNaN(time)) {
+    return '';
+  }
+  const minutes = Math.floor((now - time) / 60_000);
+  if (minutes < 1) {
+    return 'just now';
+  }
+  if (minutes < 60) {
+    return `${minutes} min ago`;
+  }
+  return minutes < 60 * 24 ? `${Math.floor(minutes / 60)} h ago` : `${Math.floor(minutes / (60 * 24))} d ago`;
+}
+
 /** Turns a machine name such as `SERVER_ONLY` or `unreviewed` into sentence case: "Server only", "Unreviewed". */
 export function humanize(value: string | null | undefined): string {
   if (value === null || value === undefined || value === '') {
@@ -37,5 +57,13 @@ export class TimestampPipe implements PipeTransform {
 export class LabelPipe implements PipeTransform {
   transform(value: string | null | undefined): string {
     return humanize(value);
+  }
+}
+
+/** Template form of {@link formatAge}. */
+@Pipe({ name: 'msAge' })
+export class AgePipe implements PipeTransform {
+  transform(value: string | null | undefined): string {
+    return formatAge(value);
   }
 }

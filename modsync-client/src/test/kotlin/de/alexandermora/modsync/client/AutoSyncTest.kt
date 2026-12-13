@@ -45,7 +45,10 @@ class AutoSyncTest {
             return manifest
         }
 
+        var reportFailure: Exception? = null
+
         override fun reportInventory(report: ClientInventoryReport) {
+            reportFailure?.let { throw it }
             inventories += report
         }
 
@@ -109,14 +112,41 @@ class AutoSyncTest {
         assertEquals(0, gateway.manifestFetches)
     }
 
-    /** A recent successful pass at the same revision skips manifest download and rescanning. */
-    @Test fun unchangedRevisionSkipsWork() {
+    /** A recent successful pass at the same revision plans and installs nothing, but still checks in so the server sees the client. */
+    @Test fun unchangedRevisionOnlyChecksIn() {
+        val gateway = FakeGateway(manifest(3))
+        val fullCheck = System.currentTimeMillis() / 1000 - 60
+        val settings = AutoSettings(instanceId, server, SyncPolicy.AUTO_APPROVED_INSTALL, "t", 3, fullCheck, 1, "SUCCESS", modsFingerprint = directoryFingerprint(installer.mods))
+        var applied = false
+        val (outcome, saved) = runner(gateway, settings = settings) { applied = true }.runOnce()
+        assertEquals(AutoOutcome.UpToDate(3), outcome)
+        assertFalse(applied)
+        assertEquals(ClientActivity.IDLE, gateway.inventories.single().activity)
+        assertEquals(3, saved.lastRevision)
+        assertEquals(fullCheck, saved.lastFullCheckEpoch, "a check-in must not postpone the 24 hour full check")
+        assertEquals("OK", saved.lastReportResult)
+        assertTrue(saved.lastReportAt != null && saved.lastSequence > 1)
+    }
+
+    /** A failed check-in is kept, with its cause, for `auto status`; the pass itself stays up to date and a later success clears it. */
+    @Test fun failedReportIsRememberedAndClearedByTheNextOne() {
         val gateway = FakeGateway(manifest(3))
         val settings = AutoSettings(instanceId, server, SyncPolicy.AUTO_APPROVED_INSTALL, "t", 3, System.currentTimeMillis() / 1000, 1, "SUCCESS", modsFingerprint = directoryFingerprint(installer.mods))
-        val (outcome, _) = runner(gateway, settings = settings).runOnce()
+        gateway.reportFailure = IllegalStateException("Server answered 503")
+        val (outcome, failed) = runner(gateway, settings = settings).runOnce()
         assertEquals(AutoOutcome.UpToDate(3), outcome)
-        assertEquals(0, gateway.manifestFetches)
-        assertTrue(gateway.inventories.isEmpty())
+        assertTrue(failed.lastReportResult!!.startsWith("FAILED") && "503" in failed.lastReportResult!!, failed.lastReportResult)
+        gateway.reportFailure = null
+        val (_, recovered) = runner(gateway, settings = failed).runOnce()
+        assertEquals("OK", recovered.lastReportResult)
+    }
+
+    /** A real pass records its report outcome too. */
+    @Test fun applyPassRecordsTheReportOutcome() {
+        val gateway = FakeGateway(manifest(2, artifact("new.jar", "a".repeat(128))))
+        val (_, settings) = runner(gateway) {}.runOnce()
+        assertEquals("OK", settings.lastReportResult)
+        assertTrue(settings.lastReportAt != null)
     }
 
     /** A running game defers installation, applies nothing and reports PENDING_GAME_EXIT. */

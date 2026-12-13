@@ -113,16 +113,19 @@ class AutoSyncDuplicateTest {
         assertEquals(2, gateway.manifestFetches)
     }
 
-    /** An untouched folder at an unchanged revision still skips the full pass. */
+    /** An untouched folder at an unchanged revision still skips the full pass: nothing is planned or applied, only a check-in is sent. */
     @Test fun unchangedFolderStillSkipsTheFullPass() {
         val current = jar("alpha-2.0.jar", "alpha", "2.0.0")
         val manifest = manifest(2, artifact(current, "alpha", "2.0.0"))
         managed(manifest, current)
         val gateway = Gateway(manifest)
         val (_, settings) = runner(gateway, SyncPolicy.AUTO_APPROVED_INSTALL).runOnce()
-        val (again, _) = runner(gateway, SyncPolicy.AUTO_APPROVED_INSTALL, settings).runOnce()
+        var applied = false
+        val (again, saved) = runner(gateway, SyncPolicy.AUTO_APPROVED_INSTALL, settings) { applied = true }.runOnce()
         assertEquals(AutoOutcome.UpToDate(2), again)
-        assertEquals(1, gateway.manifestFetches)
+        assertFalse(applied)
+        assertEquals(settings.lastFullCheckEpoch, saved.lastFullCheckEpoch)
+        assertEquals(2, gateway.manifestFetches, "one fetch for the full pass, one to identify the mods of the check-in")
     }
 
     /** Settings written before the fingerprint existed cannot prove the folder is unchanged. */
