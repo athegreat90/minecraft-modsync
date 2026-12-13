@@ -436,6 +436,7 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
             val standing = if (s.autoRemoveOlderDuplicates) " autoRemoveOlderDuplicates=true" else ""
             println("$name server=${s.serverId} policy=${s.policy} lastRevision=${s.lastRevision ?: "none"} lastOutcome=${s.lastOutcome}$standing")
             s.lastReason?.let { println("  reason: $it") }
+            s.lastReportAt?.let { println("  last report: ${Instant.ofEpochSecond(it)} ${s.lastReportResult.orEmpty()}") }
             println("  log: ${root.stateDir.resolve("auto.log")}")
         }
     }

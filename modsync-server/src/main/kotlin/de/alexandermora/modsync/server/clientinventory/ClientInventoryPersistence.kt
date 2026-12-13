@@ -61,6 +61,15 @@ class ClientInventoryPersistence(private val db: JdbcTemplate) {
         db.queryForList("SELECT sequence FROM client_instance_inventory WHERE instance_id = ?", Long::class.java, instanceId).firstOrNull()
 
     /**
+     * Reads when the stored inventory of an instance was accepted.
+     *
+     * @param instanceId Instance UUID.
+     * @return The acceptance time, or null when no inventory was ever accepted.
+     */
+    fun verifiedAt(instanceId: String): Instant? =
+        db.queryForList("SELECT verified_at FROM client_instance_inventory WHERE instance_id = ?", java.sql.Timestamp::class.java, instanceId).firstOrNull()?.toInstant()
+
+    /**
      * Reports whether a Minecraft server with the supplied id exists.
      *
      * @param serverId Server UUID.

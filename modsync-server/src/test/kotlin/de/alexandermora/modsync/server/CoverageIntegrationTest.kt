@@ -100,6 +100,14 @@ class CoverageIntegrationTest {
         assertEquals(CoverageStatus.INVENTORY_STALE, status(instance, Instant.now().plus(Duration.ofDays(2))))
     }
 
+    /** A client that checks in every 30 minutes (the scheduler default) or backs off to about 72 minutes is online between check-ins. */
+    @Test fun aClientCheckingInOnItsScheduleIsOnline() {
+        val instance = store(listOf(ClientModEntry(hashA, "x.jar", "p1")))
+        assertEquals(CoverageStatus.UP_TO_DATE, status(instance, Instant.now().plus(Duration.ofMinutes(29))))
+        assertEquals(CoverageStatus.UP_TO_DATE, status(instance, Instant.now().plus(Duration.ofMinutes(75))))
+        assertEquals(CoverageStatus.OFFLINE, status(instance, Instant.now().plus(Duration.ofMinutes(100))))
+    }
+
     /** In-flight synchronization wins over installed-file comparison. */
     @Test fun syncActivityIsReported() {
         assertEquals(CoverageStatus.SYNCING, status(store(emptyList(), activity = ClientActivity.SYNCING)))

@@ -9,6 +9,9 @@ import de.alexandermora.modsync.server.common.AuditService
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.data.jpa.repository.support.JpaRepositoryFactory
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
@@ -83,6 +86,31 @@ class ClientInventoryIntegrationTest {
     @Test fun aReportWithoutAServerAnnouncesNothing() {
         inTx { service.report(device(), report(UUID.randomUUID().toString(), 1, ClientModEntry(hashA, "a.jar"))) }
         assertTrue(changed.isEmpty())
+    }
+
+    /** Every report leaves a line naming the instance, sequence and counts, never a file name; a retry is logged as such. */
+    @ExtendWith(OutputCaptureExtension::class)
+    @Test
+    fun reportsAreLoggedWithoutFileNames(output: CapturedOutput) {
+        val device = device()
+        val instance = UUID.randomUUID().toString()
+        inTx { service.report(device, report(instance, 1, ClientModEntry(hashA, "secret-pack.jar"))) }
+        assertTrue("Client report accepted: instance main ($instance) sequence 1, activity IDLE, 1 mods" in output.all, output.all)
+        inTx { service.report(device, report(instance, 1, ClientModEntry(hashA, "secret-pack.jar"))) }
+        assertTrue("Client report ignored: instance main ($instance) sequence 1 is not newer than 1" in output.all, output.all)
+        assertFalse("secret-pack" in output.all, output.all)
+    }
+
+    /** The report that ends a long silence says how long the client was away, so the server log shows when it went offline. */
+    @ExtendWith(OutputCaptureExtension::class)
+    @Test
+    fun aReportAfterALongSilenceIsLogged(output: CapturedOutput) {
+        val device = device()
+        val instance = UUID.randomUUID().toString()
+        inTx { service.report(device, report(instance, 1)) }
+        db.update("UPDATE client_instance_inventory SET verified_at = verified_at - INTERVAL 3 HOUR WHERE instance_id = ?", instance)
+        inTx { service.report(device, report(instance, 2)) }
+        assertTrue("Client back online: instance main ($instance) was silent for 180 min" in output.all, output.all)
     }
 
     /** Creates a user with one device and returns the device UUID. */

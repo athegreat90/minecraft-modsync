@@ -9,12 +9,22 @@ import de.alexandermora.modsync.domain.uuid
 import de.alexandermora.modsync.protocol.CoverageRow
 import de.alexandermora.modsync.protocol.ServerCoverage
 import de.alexandermora.modsync.server.manifest.ManifestService
+import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
 import java.time.Duration
 import java.time.Instant
 
-private val ONLINE_WINDOW: Duration = Duration.ofMinutes(15)
+private val logger = KotlinLogging.logger {}
+
+/**
+ * How long after its last report a client still counts as online.
+ *
+ * A client reports once per pass: every 15 minutes in the foreground loop, every 30 by the scheduler template, and up to
+ * about 72 minutes when it backs off after failures. The window covers all of them, so a healthy client is never offline
+ * between two passes.
+ */
+internal val ONLINE_WINDOW: Duration = Duration.ofMinutes(90)
 private val MAX_INVENTORY_AGE: Duration = Duration.ofHours(24)
 
 /** Supplies the latest published manifest of a server. */
@@ -95,6 +105,7 @@ class CoverageService(
                         installedProjects = installed.mapNotNull { it.projectId }.toSet()
                     )
                 val status: CoverageStatus = computeCoverage(manifest, view, now.epochSecond, MAX_INVENTORY_AGE.seconds)
+                logger.debug { "Coverage of ${instance.name}: $status, last report ${Duration.between(instance.verifiedAt, now).toMinutes()} min ago, online window ${ONLINE_WINDOW.toMinutes()} min" }
                 CoverageRow(
                     instance.instanceId,
                     instance.name,

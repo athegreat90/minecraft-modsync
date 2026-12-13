@@ -7,16 +7,20 @@ import de.alexandermora.modsync.domain.SyncPolicy
 import de.alexandermora.modsync.domain.safeFileName
 import de.alexandermora.modsync.domain.uuid
 import de.alexandermora.modsync.protocol.Api
+import de.alexandermora.modsync.protocol.ClientInventoryAck
 import de.alexandermora.modsync.protocol.ClientInventoryReport
 import de.alexandermora.modsync.protocol.ServerInfo
 import de.alexandermora.modsync.protocol.SyncReport
 import de.alexandermora.modsync.protocol.secureWrite
 import de.alexandermora.modsync.protocol.wire
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import java.nio.file.Files
 import java.nio.file.Path
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * Per-instance automatic synchronization settings, created only after explicit user consent.
@@ -34,6 +38,8 @@ import java.nio.file.Path
  * @property lastReason Why the last pass stayed pending or failed, or null.
  * @property approvedRemovals File names of unmanaged older duplicates the user approved for removal to a recoverable backup.
  * @property autoRemoveOlderDuplicates Standing approval: every unmanaged older duplicate is moved to a recoverable backup without naming it.
+ * @property lastReportAt Epoch seconds of the last attempt to report the inventory to the server, or null.
+ * @property lastReportResult `OK`, or `FAILED: <cause>` when that attempt failed; null before the first attempt.
  */
 @Serializable
 data class AutoSettings(
@@ -49,7 +55,9 @@ data class AutoSettings(
     val modsFingerprint: String? = null,
     val lastReason: String? = null,
     val approvedRemovals: Set<String> = emptySet(),
-    val autoRemoveOlderDuplicates: Boolean = false
+    val autoRemoveOlderDuplicates: Boolean = false,
+    val lastReportAt: Long? = null,
+    val lastReportResult: String? = null
 )
 
 /** Persists [AutoSettings] per instance name in the client state directory. */
@@ -146,7 +154,9 @@ class ApiGateway(private val api: Api) : AutoSyncGateway {
      * @param report Report.
      */
     override fun reportInventory(report: ClientInventoryReport) {
-        api.request("/api/v1/client/inventory", "POST", wire.encodeToString(report))
+        val ack = wire.decodeFromString<ClientInventoryAck>(api.request("/api/v1/client/inventory", "POST", wire.encodeToString(report)))
+        // accepted=false means the server already holds a newer report from this instance, so this one changed nothing.
+        logger.info { "Inventory report ${ack.sequence} for ${report.instanceName}: accepted=${ack.accepted}, server time ${ack.verifiedAt}" }
     }
 
     /**

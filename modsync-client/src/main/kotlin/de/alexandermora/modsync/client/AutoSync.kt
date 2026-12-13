@@ -189,13 +189,50 @@ class AutoSyncRunner(
         val published =
             gateway.publishedRevision(settings.serverId)
                 ?: return AutoOutcome.Failed("No manifest published") to settings
-        if (canSkipFullPass(published, now)) return AutoOutcome.UpToDate(published) to settings
+        if (canSkipFullPass(published, now)) return checkIn(published, now)
         return runCatching { synchronize(gateway.manifest(settings.serverId), now) }
             .getOrElse {
                 logger.warn(it) { "Automatic pass for $instanceName failed against published revision $published" }
                 AutoOutcome.Failed(failureReason(it)) to settings.copy(lastOutcome = FAILED, lastReason = failureReason(it))
             }
     }
+
+    /**
+     * Ends a pass that changed nothing by telling the server the client is alive, without planning or installing.
+     *
+     * The server calls a client online only while its last inventory report is recent, so a pass that reported
+     * nothing made an idle client look offline. The last revision, the full-check time and the folder fingerprint
+     * stay as they were, so the 24 hour full check still happens on schedule.
+     *
+     * shortcut: the report rescans the mods folder, like a full pass; add a server check-in call when folders grow large.
+     *
+     * @param published Published revision, already applied.
+     * @param now Current epoch seconds.
+     * @return Up to date, with the report outcome recorded in the settings.
+     */
+    private fun checkIn(published: Long, now: Long): Pair<AutoOutcome, AutoSettings> {
+        val sequence = maxOf(settings.lastSequence + 1, clock.millis())
+        val age = Duration.ofSeconds(now - settings.lastFullCheckEpoch).toMinutes()
+        logger.info { "Pass for $instanceName skipped: revision $published is applied, the last full check was $age min ago and the mods folder is unchanged; sending a check-in" }
+        val result = upload { inventoryReport(gateway.manifest(settings.serverId), ClientActivity.IDLE, sequence, settings.lastRevision, null) }
+        return AutoOutcome.UpToDate(published) to settings.copy(lastSequence = sequence, lastReportAt = now, lastReportResult = result)
+    }
+
+    /**
+     * Builds and uploads an inventory report, never failing the pass: the outcome is returned for `auto status`.
+     *
+     * @param build Builds the report; it scans local files, so it runs inside the same guard as the upload.
+     * @return `OK`, or `FAILED: <cause>` after logging the failure.
+     */
+    @Suppress("TooGenericExceptionCaught") // a report is best effort; any failure must be recorded, not thrown
+    private fun upload(build: () -> ClientInventoryReport): String =
+        try {
+            gateway.reportInventory(build())
+            "OK"
+        } catch (e: Exception) {
+            logger.warn(e) { "Inventory report of $instanceName failed" }
+            "FAILED: ${failureReason(e)}"
+        }
 
     /**
      * Decides whether the last successful pass still proves the instance is up to date.
@@ -325,8 +362,8 @@ class AutoSyncRunner(
                         else -> null
                     }
             )
-        runCatching { gateway.reportInventory(inventoryReport(manifest, activity, sequence, applied ?: installer.state().manifest?.revision, updated.lastReason)) }
-        return outcome to updated
+        val result = upload { inventoryReport(manifest, activity, sequence, applied ?: installer.state().manifest?.revision, updated.lastReason) }
+        return outcome to updated.copy(lastReportAt = now, lastReportResult = result)
     }
 
     /**

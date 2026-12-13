@@ -95,6 +95,17 @@ class AutoCommandsTest {
         assertEquals(true, AutoStore(state).load().getValue("main").autoRemoveOlderDuplicates)
     }
 
+    /** `auto status` shows when the inventory was last reported and whether that worked. */
+    @Test
+    fun statusShowsTheLastReport() {
+        assertEquals(0, cli("auto", "enable", "--instance", "main", "--server", server, "--yes").first)
+        assertTrue(!cli("auto", "status").second.contains("last report"))
+        val stored = AutoStore(state).load().getValue("main")
+        AutoStore(state).save("main", stored.copy(lastReportAt = 1_700_000_000, lastReportResult = "FAILED: Server answered 503"))
+        val line = cli("auto", "status").second
+        assertTrue(line.contains("last report: 2023-11-14T22:13:20Z FAILED: Server answered 503"), line)
+    }
+
     /** Enable, status, a failing offline pass and disable form a consistent lifecycle that keeps the instance id stable. */
     @Test
     fun lifecycle() {

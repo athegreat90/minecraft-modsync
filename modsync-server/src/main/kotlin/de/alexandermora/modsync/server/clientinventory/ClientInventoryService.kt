@@ -8,11 +8,15 @@ import de.alexandermora.modsync.protocol.ClientInventoryReport
 import de.alexandermora.modsync.server.common.AuditService
 import de.alexandermora.modsync.server.common.notFound
 import de.alexandermora.modsync.server.publication.ClientEvidenceListener
+import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
+import java.time.Duration
 import java.time.Instant
+
+private val logger = KotlinLogging.logger {}
 
 private val INSTANCE_NAME = Regex("[A-Za-z0-9_-]{1,80}")
 private val PLATFORM_TOKEN = Regex("[A-Za-z0-9._+-]{1,80}")
@@ -55,11 +59,16 @@ class ClientInventoryService(
         report.serverId?.let { if (!persistence.serverExists(it)) notFound() }
         val current = persistence.sequence(report.instanceId)
         val now = Instant.now()
+        val who = "instance ${report.instanceName} (${report.instanceId})"
         if (current != null && report.sequence <= current) {
+            logger.info { "Client report ignored: $who sequence ${report.sequence} is not newer than $current" }
             return ClientInventoryAck(report.instanceId, current, accepted = report.sequence == current, verifiedAt = now.toString())
         }
+        val silence = persistence.verifiedAt(report.instanceId)?.let { Duration.between(it, now) }
+        if (silence != null && silence > ONLINE_WINDOW) logger.info { "Client back online: $who was silent for ${silence.toMinutes()} min" }
         val before = persistence.unmanagedHashes(report.instanceId)
         persistence.replace(report.copy(detail = cleanDetail(report.detail)), now)
+        logger.info { "Client report accepted: $who sequence ${report.sequence}, activity ${report.activity}, ${report.mods.size} mods" }
         val serverId = report.serverId
         if (serverId != null && report.mods.filter { !it.managed }.mapTo(mutableSetOf()) { it.sha512 } != before) afterCommit { evidence.onClientEvidenceChanged(serverId) }
         audit.record(device, "client-inventory-reported", report.instanceId)

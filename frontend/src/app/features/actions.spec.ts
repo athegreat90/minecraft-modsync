@@ -202,6 +202,18 @@ describe('ServerPageView actions', () => {
     expect(root.querySelector('b')).toBeNull();
   });
 
+  it('shows when a client was last seen, with its age, and never for a client that did not report', async () => {
+    const twelveMinutesAgo = new Date(Date.now() - 12 * 60_000).toISOString();
+    page.coverage.rows[0] = { ...page.coverage.rows[0], verifiedAt: twelveMinutesAgo } as never;
+    const seen = ((await open()).nativeElement as HTMLElement).textContent ?? '';
+    expect(seen).toContain('Last seen');
+    expect(seen).toContain('12 min ago');
+
+    page.coverage.rows[0] = { ...page.coverage.rows[0], verifiedAt: null } as never;
+    const never = ((await open()).nativeElement as HTMLElement).textContent ?? '';
+    expect(never).toContain('never');
+  });
+
   it('saves the publication policy and requests re-evaluation', async () => {
     const fixture = await open();
     button(fixture, 'Save').click();
