@@ -939,3 +939,4 @@ Status on branch `feature/curseforge-integration`:
 - Scope: only SELECTs in `modsync-server/src/main`; writes stay `JdbcTemplate`. One commit per file, Sonar gate before each, one PR, one patch bump.
 - Decisions: tables without an entity get `@Immutable` read-only mappings; reads that share a transaction with JDBC writes return projections, not managed entities (first-level cache would be stale after a JDBC UPDATE); `FOR UPDATE` becomes `@Lock(PESSIMISTIC_WRITE)` proved by a concurrency test; DB `CURRENT_TIMESTAMP` in auth and observability moves to the injected `Clock`.
 - Done: `ServerApplication` user count now `UserRepository.count()` (pinned by a second-start test).
+- Done: `/api/v1/info` reads `system_settings` through the new read-only `SystemSetting` entity (`SystemSettingRepository`), pinned by `infoServesTheStoredControlPlaneId`.

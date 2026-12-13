@@ -93,6 +93,15 @@ class UiApiIntegrationTest {
         assertEquals(200, response.statusCode())
     }
 
+    /** The public info route serves the control-plane id stored in the database. */
+    @Test fun infoServesTheStoredControlPlaneId() {
+        val stored = context.getBean(org.springframework.jdbc.core.JdbcTemplate::class.java).queryForObject("SELECT value FROM system_settings WHERE name='control_plane_id'", String::class.java)
+
+        val body = TestBrowser(base).json("GET", "/api/v1/info").body()
+
+        assertTrue("\"controlPlaneId\":\"$stored\"" in body, body)
+    }
+
     /** Returns the Location of an anonymous request to `/ui` that carries the headers a TLS proxy would add. */
     private fun locationBehindProxy(app: ConfigurableApplicationContext): String {
         val url = "http://127.0.0.1:${requireNotNull((app as WebServerApplicationContext).webServer).port}/ui"
