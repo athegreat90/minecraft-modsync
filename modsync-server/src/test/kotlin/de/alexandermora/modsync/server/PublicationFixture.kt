@@ -22,6 +22,7 @@ import de.alexandermora.modsync.server.publication.AutoPublicationService
 import de.alexandermora.modsync.server.publication.EnvironmentResolution
 import de.alexandermora.modsync.server.publication.ManifestGateway
 import de.alexandermora.modsync.server.publication.PublicationPersistence
+import de.alexandermora.modsync.server.publication.PublicationReads
 import de.alexandermora.modsync.server.publication.Resolution
 import de.alexandermora.modsync.server.usercreated.UserCreatedMatch
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
@@ -101,7 +102,7 @@ abstract class PublicationFixture {
             }
         val factory = JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(emf.`object`!!))
         db = JdbcTemplate(source)
-        persistence = PublicationPersistence(db)
+        persistence = PublicationPersistence(db, factory.getRepository(PublicationReads::class.java))
         projects = StoredProjectClassifications(factory.getRepository(ProjectClassificationRepository::class.java))
         val target =
             InventoryService(

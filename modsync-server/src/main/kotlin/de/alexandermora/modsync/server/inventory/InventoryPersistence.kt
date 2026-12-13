@@ -34,6 +34,7 @@ import java.time.Instant
  * @property inventoryAt Time of the latest accepted or confirmed inventory.
  * @property snapshotId Accepted snapshot UUID, or null.
  * @property revision Latest published manifest revision, 0 when none.
+ * @property publicationPolicy Publication policy name, read-only here: only the publication persistence changes it, with plain JDBC.
  */
 @Entity
 @Table(name = "minecraft_servers")
@@ -51,7 +52,8 @@ class MinecraftServer(
     @Column(name = "policy_revision", nullable = false) var policyRevision: Long = 0,
     @Column(name = "inventory_at") var inventoryAt: Instant? = null,
     @JdbcTypeCode(SqlTypes.CHAR) @Column(name = "snapshot_id", length = 36) var snapshotId: String? = null,
-    @Column(nullable = false) var revision: Long = 0
+    @Column(nullable = false) var revision: Long = 0,
+    @Column(name = "publication_policy", insertable = false, updatable = false, length = 20) var publicationPolicy: String = "MANUAL"
 )
 
 /**
