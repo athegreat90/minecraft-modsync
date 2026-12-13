@@ -191,6 +191,19 @@ class AutoSyncDuplicateTest {
         assertEquals(setOf("alpha-1.0.jar"), plan!!.approvedRemovals)
     }
 
+    /** A standing approval removes the older duplicate of an update the user never named, under the narrowest policy. */
+    @Test fun standingApprovalRemovesAnUnnamedOlderDuplicate() {
+        val current = jar("alpha-2.0.jar", "alpha", "2.0.0")
+        jar("alpha-1.0.jar", "alpha", "1.0.0")
+        val manifest = manifest(2, artifact(current, "alpha", "2.0.0"))
+        managed(manifest, current)
+        var plan: SyncPlan? = null
+        val settings = AutoSettings(instanceId, server, SyncPolicy.AUTO_APPROVED_INSTALL, "t", autoRemoveOlderDuplicates = true)
+        val (outcome, _) = runner(Gateway(manifest), SyncPolicy.AUTO_APPROVED_INSTALL, settings) { plan = it }.runOnce()
+        assertTrue(outcome is AutoOutcome.Applied, outcome.toString())
+        assertEquals(setOf("alpha-1.0.jar"), plan!!.approvedRemovals)
+    }
+
     /** Approving one file never approves another one. */
     @Test fun approvalIsPerFileName() {
         val current = jar("alpha-2.0.jar", "alpha", "2.0.0")

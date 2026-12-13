@@ -6,6 +6,19 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-13
+
+Client-only change; no server API, protocol or database change, nothing to migrate. `auto.json` gains one optional field that defaults to off, so older settings files keep working.
+
+### Added
+
+- `modsync auto approve-removal --instance NAME --always` (and `auto enable --auto-remove-older-duplicates`) approve in advance every unmanaged older duplicate of a mod, so an update such as `BiomesOPlenty ...0.18.jar` next to `...0.21.jar` no longer leaves the pass pending with "removing it needs your approval". The file is moved to the usual recoverable backup. `--clear` forgets it; `auto status` shows it. Off by default.
+- The pending reason now also names `--always`.
+
+### Unchanged
+
+- A duplicate that is newer than the published version, or whose newest version cannot be established, stays pending; without the standing approval the behaviour is exactly as before.
+
 ## [0.20.1] - 2026-12-13
 
 No server API, protocol or database change; nothing to migrate.

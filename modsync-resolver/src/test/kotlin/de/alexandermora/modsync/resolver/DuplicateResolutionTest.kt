@@ -33,8 +33,9 @@ class DuplicateResolutionTest {
         manifest: Manifest,
         local: List<ModEntry>,
         managed: Map<String, String> = emptyMap(),
-        approved: Set<String> = emptySet()
-    ) = Resolver().plan(manifest, emptyList(), local, managed, approvedRemovals = approved)
+        approved: Set<String> = emptySet(),
+        approveAll: Boolean = false
+    ) = Resolver().plan(manifest, emptyList(), local, managed, approvedRemovals = approved, approveAllOlderDuplicates = approveAll)
 
     private fun SyncPlan.op(file: String) = operations.single { it.fileName == file }
 
@@ -52,6 +53,20 @@ class DuplicateResolutionTest {
         assertEquals(OperationKind.QUARANTINE_DUPLICATE, plan.op("alpha-1.0.jar").kind)
         assertFalse(plan.blocked)
         assertEquals(setOf("alpha-1.0.jar"), plan.approvedRemovals)
+    }
+
+    @Test fun `a standing approval removes any unmanaged older duplicate without naming it`() {
+        val plan = plan(manifest(pinned("alpha-2.0.jar", "alpha", "2.0.0", 'b')), listOf(jar("alpha-1.0.jar", 'a', ModInfo("alpha", "1.0.0")), jar("notes.jar", 'c', ModInfo("other", "1.0.0"))), approveAll = true)
+        assertEquals(OperationKind.QUARANTINE_DUPLICATE, plan.op("alpha-1.0.jar").kind)
+        assertEquals(OperationKind.SKIP, plan.op("notes.jar").kind)
+        assertFalse(plan.blocked)
+        assertEquals(setOf("alpha-1.0.jar"), plan.approvedRemovals)
+    }
+
+    @Test fun `a standing approval never downgrades to an older pinned version`() {
+        val plan = plan(manifest(pinned("alpha-1.0.jar", "alpha", "1.0.0", 'a')), listOf(jar("alpha-2.0.jar", 'b', ModInfo("alpha", "2.0.0"))), approveAll = true)
+        assertTrue(plan.blocked)
+        assertTrue(plan.operations.none { it.kind == OperationKind.QUARANTINE_DUPLICATE })
     }
 
     @Test fun `managed older version is removed with an explanation`() {

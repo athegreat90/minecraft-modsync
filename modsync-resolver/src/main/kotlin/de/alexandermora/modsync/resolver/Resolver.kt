@@ -32,6 +32,7 @@ class Resolver internal constructor(private val detector: DuplicateDetector, pri
      * @param managed Map from file name to the hash this tool installed.
      * @param includeOptional Whether client-optional manifest artifacts are selected.
      * @param approvedRemovals File names of unmanaged older duplicates the user approved for removal to a recoverable backup.
+     * @param approveAllOlderDuplicates Standing approval: every unmanaged older duplicate is moved to a recoverable backup, whatever its name.
      * @return The plan with its operations and the digest of [local].
      */
     fun plan(
@@ -40,7 +41,8 @@ class Resolver internal constructor(private val detector: DuplicateDetector, pri
         local: List<ModEntry>,
         managed: Map<String, String>,
         includeOptional: Boolean = false,
-        approvedRemovals: Set<String> = emptySet()
+        approvedRemovals: Set<String> = emptySet(),
+        approveAllOlderDuplicates: Boolean = false
     ): SyncPlan {
         val operations = mutableListOf<PlanOperation>()
         val server = manifest.artifacts.filter { it.classification in setOf(Classification.CLIENT_REQUIRED, Classification.BOTH_REQUIRED) || (includeOptional && it.classification == Classification.CLIENT_OPTIONAL) }
@@ -90,7 +92,7 @@ class Resolver internal constructor(private val detector: DuplicateDetector, pri
         val used = mutableSetOf<String>()
         local.filter { entry -> selected.none { it.fileName == entry.fileName } }.forEach { entry ->
             val owned = managed[entry.fileName] == entry.sha512
-            operations += unselectedOperation(entry, owned, verdicts[entry.fileName], approvedRemovals, used)
+            operations += unselectedOperation(entry, owned, verdicts[entry.fileName], approvedRemovals, approveAllOlderDuplicates, used)
         }
         return SyncPlan(manifest, operations, inventoryDigest(local), includeOptional, used)
     }
@@ -108,10 +110,11 @@ class Resolver internal constructor(private val detector: DuplicateDetector, pri
      * @param owned True when ModSync installed this exact file.
      * @param verdict Duplicate verdict for the file, or null when it duplicates nothing.
      * @param approvedRemovals File names the user approved for removal.
+     * @param approveAll True when the user approved every older duplicate in advance.
      * @param used Receives the file name when an approval is consumed.
      * @return The operation for the file.
      */
-    private fun unselectedOperation(entry: ModEntry, owned: Boolean, verdict: DuplicateVerdict?, approvedRemovals: Set<String>, used: MutableSet<String>): PlanOperation =
+    private fun unselectedOperation(entry: ModEntry, owned: Boolean, verdict: DuplicateVerdict?, approvedRemovals: Set<String>, approveAll: Boolean, used: MutableSet<String>): PlanOperation =
         when {
             verdict is DuplicateVerdict.Blocked -> {
                 PlanOperation(OperationKind.CONFLICT, entry.fileName, verdict.reason)
@@ -121,7 +124,7 @@ class Resolver internal constructor(private val detector: DuplicateDetector, pri
                 PlanOperation(OperationKind.REMOVE_MANAGED, entry.fileName, verdict.reason)
             }
 
-            verdict is DuplicateVerdict.Older && entry.fileName in approvedRemovals -> {
+            verdict is DuplicateVerdict.Older && (approveAll || entry.fileName in approvedRemovals) -> {
                 used += entry.fileName
                 PlanOperation(OperationKind.QUARANTINE_DUPLICATE, entry.fileName, "${verdict.reason}; removal approved, a backup stays recoverable")
             }

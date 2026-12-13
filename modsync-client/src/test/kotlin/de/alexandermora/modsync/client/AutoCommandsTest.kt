@@ -80,6 +80,21 @@ class AutoCommandsTest {
         assertEquals(emptySet(), AutoStore(state).load().getValue("main").approvedRemovals)
     }
 
+    /** A standing approval is given at enable time or with `approve-removal --always`, is shown by `status`, and `--clear` forgets it. */
+    @Test
+    fun standingRemovalApprovalLifecycle() {
+        assertEquals(1, cli("auto", "approve-removal", "--instance", "main", "--always").first)
+        assertEquals(0, cli("auto", "enable", "--instance", "main", "--server", server, "--yes").first)
+        assertEquals(false, AutoStore(state).load().getValue("main").autoRemoveOlderDuplicates)
+        assertEquals(0, cli("auto", "approve-removal", "--instance", "main", "--always").first)
+        assertEquals(true, AutoStore(state).load().getValue("main").autoRemoveOlderDuplicates)
+        assertTrue(cli("auto", "status").second.contains("autoRemoveOlderDuplicates=true"))
+        assertTrue(cli("auto", "approve-removal", "--instance", "main", "--clear").second.contains("cleared"))
+        assertEquals(false, AutoStore(state).load().getValue("main").autoRemoveOlderDuplicates)
+        assertEquals(0, cli("auto", "enable", "--instance", "main", "--server", server, "--yes", "--auto-remove-older-duplicates").first)
+        assertEquals(true, AutoStore(state).load().getValue("main").autoRemoveOlderDuplicates)
+    }
+
     /** Enable, status, a failing offline pass and disable form a consistent lifecycle that keeps the instance id stable. */
     @Test
     fun lifecycle() {

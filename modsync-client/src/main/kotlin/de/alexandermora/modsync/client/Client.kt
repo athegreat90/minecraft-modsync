@@ -386,9 +386,11 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
      * @param policy Automatic policy; MANUAL is not a valid automatic policy.
      * @param profile Optional personal profile UUID to keep and install alongside the server mods.
      * @param yes Confirms consent non-interactively.
+     * @param autoRemoveOlderDuplicates Approve in advance the backup-and-removal of every unmanaged older duplicate mod.
      */
     @Command(name="enable") fun enable(@Option(names=["--instance"], required=true) instance: String, @Option(names=["--server"], required=true) server: String,
-        @Option(names=["--policy"], defaultValue="AUTO_APPROVED_INSTALL") policy: SyncPolicy, @Option(names=["--profile"]) profile: String?, @Option(names=["--yes"]) yes: Boolean) {
+        @Option(names=["--policy"], defaultValue="AUTO_APPROVED_INSTALL") policy: SyncPolicy, @Option(names=["--profile"]) profile: String?, @Option(names=["--yes"]) yes: Boolean,
+        @Option(names=["--auto-remove-older-duplicates"], description=["Move every unmanaged older duplicate of a mod to a recoverable backup without asking"]) autoRemoveOlderDuplicates: Boolean) {
         require(policy != SyncPolicy.MANUAL) { "Use auto disable to return to manual synchronization" }
         Installer(root.instance(instance)).target()
         if (!yes) {
@@ -396,7 +398,8 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
             require(console.readLine("Allow $policy for instance $instance? Type the instance name to consent: ") == instance) { "Consent not given" }
         }
         val existing=store.load()[instance]
-        store.save(instance, AutoSettings(existing?.instanceId ?: UUID.randomUUID().toString(), uuid(server), policy, Instant.now().toString(), profileId = profile?.let { uuid(it) }))
+        store.save(instance, AutoSettings(existing?.instanceId ?: UUID.randomUUID().toString(), uuid(server), policy, Instant.now().toString(),
+            profileId = profile?.let { uuid(it) }, autoRemoveOlderDuplicates = autoRemoveOlderDuplicates))
         println("Automatic synchronization enabled for $instance with $policy")
     }
     /**
@@ -410,15 +413,18 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
     /**
      * Approves the removal of unmanaged older duplicate mods, so that automatic passes move them to a recoverable backup.
      *
-     * Nothing is removed here; the next automatic pass does it. Only the named files are approved.
+     * Nothing is removed here; the next automatic pass does it. Only the named files are approved, unless `--always` approves every older duplicate in advance.
      *
      * @param instance Registered instance name with automatic synchronization enabled.
-     * @param clear Forget every approval of the instance instead.
+     * @param clear Forget every approval of the instance instead, the standing one included.
+     * @param always Approve in advance every unmanaged older duplicate of the instance.
      * @param files File names shown in the pending reason.
      */
     @Command(name="approve-removal") fun approveRemoval(@Option(names=["--instance"], required=true) instance: String, @Option(names=["--clear"]) clear: Boolean,
+        @Option(names=["--always"], description=["Approve in advance every unmanaged older duplicate; each is moved to a recoverable backup"]) always: Boolean,
         @Parameters(arity="0..*", paramLabel="FILE") files: Array<String>?) {
         if (clear) { store.clearApprovals(instance); println("Removal approvals cleared for $instance"); return }
+        if (always) { store.approveAllOlderDuplicates(instance); println("Every older duplicate of $instance is now removed automatically to a backup; undo with --clear"); return }
         require(!files.isNullOrEmpty()) { "Name the files to approve, or use --clear" }
         val saved=store.approveRemovals(instance, files.toSet())
         println("Removal approved for ${saved.approvedRemovals.sorted().joinToString(", ")}; the next automatic pass moves them to a backup")
@@ -427,7 +433,8 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
     @Command(name="status") fun status() {
         val all=store.load(); if (all.isEmpty()) println("No instance has automatic synchronization enabled")
         all.forEach { (name, s) ->
-            println("$name server=${s.serverId} policy=${s.policy} lastRevision=${s.lastRevision ?: "none"} lastOutcome=${s.lastOutcome}")
+            val standing = if (s.autoRemoveOlderDuplicates) " autoRemoveOlderDuplicates=true" else ""
+            println("$name server=${s.serverId} policy=${s.policy} lastRevision=${s.lastRevision ?: "none"} lastOutcome=${s.lastOutcome}$standing")
             s.lastReason?.let { println("  reason: $it") }
             println("  log: ${root.stateDir.resolve("auto.log")}")
         }

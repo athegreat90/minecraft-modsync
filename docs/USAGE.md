@@ -319,14 +319,15 @@ modsync auto status
 modsync auto run --once          # one pass; use from a scheduler, exits non-zero on failure
 modsync auto run                 # foreground loop: 15 min interval, jitter and exponential backoff
 modsync auto approve-removal --instance main Old-Mod-1.0.jar   # let automatic passes move this older duplicate to a backup
-modsync auto approve-removal --instance main --clear           # forget the approvals
+modsync auto approve-removal --instance main --always          # approve every older duplicate in advance (one-time setup)
+modsync auto approve-removal --instance main --clear           # forget the approvals, the standing one included
 modsync auto disable --instance main
 modsync auto schedule --platform systemd --executable /opt/modsync/bin/modsync   # or --platform windows
 ```
 
 Policies: `AUTO_APPROVED_INSTALL` (new required mods only), `AUTO_APPROVED_UPDATE` (+ version updates), `AUTO_ALL_MANAGED` (+ removal of mods the server previously required). Conflicts, unknown classifications, unmanaged files and personal-profile mods are never changed automatically; such plans stay pending and are reported as `SYNC_PENDING`. If the game runs, the pass is deferred (`PENDING_GAME_EXIT`). The client checks the published revision first and skips scanning/downloading when it is unchanged and was verified within 24 hours. After each pass it uploads an inventory (file names and hashes, no paths) to `POST /api/v1/client/inventory`.
 
-An older duplicate that you installed yourself is only removed after you approve it by file name with `auto approve-removal`; the pending reason prints the exact command. The approval covers that name only, is removed with `--clear` and is forgotten when you run `auto enable` again. The removal moves the file to a recoverable backup (`sync rollback`) and is allowed under every automatic policy. Replacing a file ModSync installed (an update, or the removal of an older managed copy) still needs `AUTO_APPROVED_UPDATE` or `AUTO_ALL_MANAGED`; when the policy is the only blocker the pending reason names the operations and the `auto enable` command that widens it.
+An older duplicate that you installed yourself is only removed after you approve it by file name with `auto approve-removal`; the pending reason prints the exact command. The approval covers that name only, is removed with `--clear` and is forgotten when you run `auto enable` again. To stop approving each update by hand, give a standing approval once with `auto approve-removal --instance main --always` (or `auto enable ... --auto-remove-older-duplicates`): every unmanaged older duplicate is then moved to a backup automatically. It never touches a duplicate that is newer than the published one or whose newest version cannot be established; those stay pending. The removal moves the file to a recoverable backup (`sync rollback`) and is allowed under every automatic policy. Replacing a file ModSync installed (an update, or the removal of an older managed copy) still needs `AUTO_APPROVED_UPDATE` or `AUTO_ALL_MANAGED`; when the policy is the only blocker the pending reason names the operations and the `auto enable` command that widens it.
 
 When a pass stays pending or fails, the client also sends the same reason to its server (at most 300 characters, text only), and the coverage table of the server page shows it under the status. File names in it are visible to everyone who can open that server page; a client that predates 0.20.0 sends nothing.
 

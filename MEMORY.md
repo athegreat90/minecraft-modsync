@@ -918,3 +918,10 @@ Status on branch `feature/curseforge-integration`:
 - Decision: `.github/trivy.yaml` with one mirror target (Google) and no Central target. Verified with the real binaries: any 429 is fatal, even if another target answers; 503/404 fall through to the next target; a sole mirror answering 404/503 silently drops the package (exit 0), same as without a mirror. So no wrapper retry was added: Central is not contacted at all, and a mirror 429 means re-run.
 - Release copies `trivy.yaml` to `$RUNNER_TEMP/ci-tools/` before the historical checkout. Nexus not used (tailnet-only, rejected earlier). Trivy raised to v0.77.0 at the user's request.
 - Not verified: a live GitHub Actions run (see the PR).
+
+## Standing approval for older duplicates (0.21.0, branch feat/auto-remove-older-duplicates, 2026-12-13)
+
+- Problem: every mod update changed the file name of an unmanaged older duplicate, and `auto approve-removal` approves by name, so each update left the pass pending ("removing it needs your approval").
+- Decision: opt-in per instance, not default-on. 0.19.8 deliberately required approval before deleting unmanaged files; a one-time `--always` removes the chore without reversing that. `AutoSettings.autoRemoveOlderDuplicates` (default false) feeds `Resolver.plan(approveAllOlderDuplicates)`.
+- Safety: only `DuplicateVerdict.Older` is approved; `Blocked` (newer installed, unknown newest) still stops. The removal is `QUARANTINE_DUPLICATE`, i.e. a recoverable backup, and `SyncPlan.approvedRemovals` records the exact files so `Installer.apply` re-plans identically. `--clear` and a plain re-`enable` reset the flag, like the named approvals.
+- Risk item 3 (shared `Resolver.plan` signature and CLI flags), additive with defaults; previous behaviour pinned by tests.
