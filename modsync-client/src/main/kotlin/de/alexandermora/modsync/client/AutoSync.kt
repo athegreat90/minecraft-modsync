@@ -225,7 +225,7 @@ class AutoSyncRunner(
         val (plan, duplicates) =
             installer.locked {
                 val local = Scanner().scan(installer.mods)
-                Resolver().plan(manifest, personal, local, installer.state().hashes, false, settings.approvedRemovals) to duplicateMods(local)
+                Resolver().plan(manifest, personal, local, installer.state().hashes, false, settings.approvedRemovals, settings.autoRemoveOlderDuplicates) to duplicateMods(local)
             }
         val changes = plan.operations.any { it.kind in MUTATING }
         if (!changes && !plan.blocked) {
@@ -265,7 +265,8 @@ class AutoSyncRunner(
         val parts = mutableListOf<String>()
         if (blocking.isNotEmpty()) parts += "Needs your action: " + blocking.take(MAX_REASONS).joinToString("; ") { "${it.fileName}: ${it.reason}" }
         blocking.firstOrNull { it.kind == OperationKind.MANUAL_ACTION_REQUIRED && "removing it needs your approval" in it.reason }?.let {
-            parts += "approve its removal with: modsync auto approve-removal --instance $instanceName ${it.fileName}"
+            val approve = "modsync auto approve-removal --instance $instanceName"
+            parts += "approve its removal with: $approve ${it.fileName} (or for every older duplicate: $approve --always)"
         }
         if (refused.isNotEmpty()) {
             val list = refused.take(MAX_REASONS).joinToString(", ") { "${it.kind} ${it.fileName}" }

@@ -33,6 +33,7 @@ import java.nio.file.Path
  * @property modsFingerprint Fingerprint of the mods folder after the last successful pass; a different folder forces a full pass.
  * @property lastReason Why the last pass stayed pending or failed, or null.
  * @property approvedRemovals File names of unmanaged older duplicates the user approved for removal to a recoverable backup.
+ * @property autoRemoveOlderDuplicates Standing approval: every unmanaged older duplicate is moved to a recoverable backup without naming it.
  */
 @Serializable
 data class AutoSettings(
@@ -47,7 +48,8 @@ data class AutoSettings(
     val profileId: String? = null,
     val modsFingerprint: String? = null,
     val lastReason: String? = null,
-    val approvedRemovals: Set<String> = emptySet()
+    val approvedRemovals: Set<String> = emptySet(),
+    val autoRemoveOlderDuplicates: Boolean = false
 )
 
 /** Persists [AutoSettings] per instance name in the client state directory. */
@@ -97,12 +99,20 @@ class AutoStore(stateDir: Path) {
     }
 
     /**
-     * Forgets every removal approval of one instance.
+     * Approves in advance the removal of every unmanaged older duplicate of one instance.
      *
      * @param name Instance name; automatic synchronization must be enabled for it.
      * @return The updated settings.
      */
-    fun clearApprovals(name: String): AutoSettings = enabled(name).copy(approvedRemovals = emptySet()).also { save(name, it) }
+    fun approveAllOlderDuplicates(name: String): AutoSettings = enabled(name).copy(autoRemoveOlderDuplicates = true).also { save(name, it) }
+
+    /**
+     * Forgets every removal approval of one instance, named or standing.
+     *
+     * @param name Instance name; automatic synchronization must be enabled for it.
+     * @return The updated settings.
+     */
+    fun clearApprovals(name: String): AutoSettings = enabled(name).copy(approvedRemovals = emptySet(), autoRemoveOlderDuplicates = false).also { save(name, it) }
 
     private fun enabled(name: String): AutoSettings = load()[name] ?: error("Automatic synchronization is not enabled for $name")
 }
