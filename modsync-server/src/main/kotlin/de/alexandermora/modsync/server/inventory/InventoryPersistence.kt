@@ -35,6 +35,8 @@ import java.time.Instant
  * @property snapshotId Accepted snapshot UUID, or null.
  * @property revision Latest published manifest revision, 0 when none.
  * @property publicationPolicy Publication policy name, read-only here: only the publication persistence changes it, with plain JDBC.
+ * @property updatesAllowed Whether an administrator allowed updates; read-only here, changed with plain JDBC.
+ * @property agentCapabilities Comma separated capabilities the agent reported; read-only here, changed with plain JDBC.
  */
 @Entity
 @Table(name = "minecraft_servers")
@@ -53,7 +55,9 @@ class MinecraftServer(
     @Column(name = "inventory_at") var inventoryAt: Instant? = null,
     @JdbcTypeCode(SqlTypes.CHAR) @Column(name = "snapshot_id", length = 36) var snapshotId: String? = null,
     @Column(nullable = false) var revision: Long = 0,
-    @Column(name = "publication_policy", insertable = false, updatable = false, length = 20) var publicationPolicy: String = "MANUAL"
+    @Column(name = "publication_policy", insertable = false, updatable = false, length = 20) var publicationPolicy: String = "MANUAL",
+    @Column(name = "updates_allowed", insertable = false, updatable = false) var updatesAllowed: Boolean = false,
+    @Column(name = "agent_capabilities", insertable = false, updatable = false, length = 100) var agentCapabilities: String? = null
 )
 
 /**
@@ -210,7 +214,7 @@ interface MinecraftServerRepository : JpaRepository<MinecraftServer, String> {
      * @param server Server UUID.
      * @return 0 or 1.
      */
-    @Query(value = "SELECT COUNT(*) FROM mod_update_job WHERE active_server=:server", nativeQuery = true)
+    @Query("select count(j) from ModUpdateJobEntity j where j.activeServer = :server")
     fun activeUpdateJobs(server: String): Long
 
     /**

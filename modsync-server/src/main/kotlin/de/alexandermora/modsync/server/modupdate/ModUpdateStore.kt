@@ -7,9 +7,9 @@ import de.alexandermora.modsync.protocol.UpdatePlan
 import de.alexandermora.modsync.protocol.UpdateReport
 import de.alexandermora.modsync.protocol.wire
 import kotlinx.serialization.encodeToString
+import org.springframework.data.domain.PageRequest
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
-import java.sql.ResultSet
 import java.sql.Timestamp
 import java.time.Instant
 
@@ -75,18 +75,18 @@ val CANCELLABLE_STATES = setOf(UpdateJobState.QUEUED, UpdateJobState.WAITING_FOR
 /** States after which a job never changes again and no longer blocks its server. */
 val FINISHED_STATES = setOf(UpdateJobState.COMPLETED, UpdateJobState.FAILED, UpdateJobState.CANCELLED, UpdateJobState.ROLLED_BACK)
 
-private const val JOB_COLUMNS =
-    "id, server_id, kind, plan_id, source_job_id, agent_id, generation, actor, state, fence, lease_until, report, scan_id, created_at, started_at, completed_at"
 private const val HISTORY = 20
 
 /**
- * SQL of plans and jobs.
+ * Persistence of plans and jobs: writes use plain JDBC, reads go through [ModUpdateReads].
  *
- * @property db JDBC access; the callers own the transactions.
+ * @property db JDBC access for the statements that change data; the callers own the transactions.
+ * @property reads Spring Data repository for every read.
  */
 @Repository
 class ModUpdateStore(
-    private val db: JdbcTemplate
+    private val db: JdbcTemplate,
+    private val reads: ModUpdateReads
 ) {
     /** Stores a new plan. */
     fun savePlan(
@@ -105,41 +105,13 @@ class ModUpdateStore(
     }
 
     /** The plan with this id, or null. */
-    fun plan(id: String): UpdatePlan? =
-        db
-            .queryForList("SELECT payload FROM mod_update_plan WHERE id=?", String::class.java, id)
-            .firstOrNull()
-            ?.let { wire.decodeFromString<UpdatePlan>(it) }
+    fun plan(id: String): UpdatePlan? = reads.planPayload(id)?.let { wire.decodeFromString<UpdatePlan>(it) }
 
     /** Reads and row-locks what a server allows; null for an unknown server. */
-    fun lockSettings(serverId: String): UpdateSettings? = settings(serverId, " FOR UPDATE")
+    fun lockSettings(serverId: String): UpdateSettings? = reads.lockSettings(serverId)?.toSettings()
 
     /** What a server allows; null for an unknown server. */
-    fun settings(serverId: String): UpdateSettings? = settings(serverId, "")
-
-    private fun settings(
-        serverId: String,
-        suffix: String
-    ): UpdateSettings? =
-        db
-            .query(
-                "SELECT agent_id, generation, snapshot_id, updates_allowed, agent_capabilities FROM minecraft_servers WHERE id=?$suffix",
-                { rs, _ ->
-                    UpdateSettings(
-                        rs.getString(1),
-                        rs.getLong(2),
-                        rs.getString(3),
-                        rs.getBoolean(4),
-                        rs
-                            .getString(5)
-                            ?.split(',')
-                            ?.mapNotNull { name -> AgentCapability.entries.find { it.name == name } }
-                            ?.toSet()
-                            .orEmpty()
-                    )
-                },
-                serverId
-            ).firstOrNull()
+    fun settings(serverId: String): UpdateSettings? = reads.settings(serverId)?.toSettings()
 
     /** Allows or forbids updates of a server. */
     fun setAllowed(
@@ -203,55 +175,24 @@ class ModUpdateStore(
     }
 
     /** Reads and row-locks one job, or null. */
-    fun lockJob(id: String): UpdateJob? = jobs("WHERE id=? FOR UPDATE", id).firstOrNull()
+    fun lockJob(id: String): UpdateJob? = reads.lockJob(id)?.toJob()
 
     /** The job created with this idempotency key, or null. */
-    fun jobByKey(key: String): UpdateJob? = jobs("WHERE idempotency_key=?", key).firstOrNull()
+    fun jobByKey(key: String): UpdateJob? = reads.jobByKey(key)?.toJob()
 
     /** The unfinished job of a server, row-locked, or null. */
-    fun lockActiveJob(serverId: String): UpdateJob? = jobs("WHERE active_server=? FOR UPDATE", serverId).firstOrNull()
+    fun lockActiveJob(serverId: String): UpdateJob? = reads.lockActiveJob(serverId)?.toJob()
 
     /**
      * The next job an agent can work on, row-locked, or null. A job that may be halfway through its files comes first;
      * otherwise the one not claimed for the longest, so a server that never stops does not hold back the others. Jobs
      * waiting for a person are not handed out.
      */
-    fun lockClaimable(agentId: String): UpdateJob? =
-        jobs(
-            "WHERE agent_id=? AND active_server IS NOT NULL AND state<>'MANUAL_INTERVENTION_REQUIRED' " +
-                "ORDER BY state IN ('APPLYING','RECONCILING','ROLLING_BACK') DESC, lease_until, created_at LIMIT 1 FOR UPDATE",
-            agentId
-        ).firstOrNull()
+    fun lockClaimable(agentId: String): UpdateJob? = reads.lockClaimable(agentId, PageRequest.of(0, 1)).firstOrNull()?.toJob()
 
     /** The newest jobs of a server. */
-    fun history(serverId: String): List<UpdateJob> = jobs("WHERE server_id=? ORDER BY created_at DESC LIMIT $HISTORY", serverId)
+    fun history(serverId: String): List<UpdateJob> = reads.history(serverId, PageRequest.of(0, HISTORY)).map { it.toJob() }
 
     /** Whether a plan was already approved. */
-    fun planUsed(planId: String): Boolean =
-        db.queryForObject("SELECT COUNT(*) FROM mod_update_job WHERE plan_id=? AND kind='UPDATE'", Long::class.java, planId) != 0L
-
-    private fun jobs(
-        where: String,
-        argument: String
-    ): List<UpdateJob> = db.query("SELECT $JOB_COLUMNS FROM mod_update_job $where", { rs, _ -> job(rs) }, argument)
-
-    private fun job(rs: ResultSet) =
-        UpdateJob(
-            id = rs.getString("id"),
-            serverId = rs.getString("server_id"),
-            kind = UpdateJobKind.valueOf(rs.getString("kind")),
-            planId = rs.getString("plan_id"),
-            sourceJobId = rs.getString("source_job_id"),
-            agentId = rs.getString("agent_id"),
-            generation = rs.getLong("generation"),
-            actor = rs.getString("actor"),
-            state = UpdateJobState.valueOf(rs.getString("state")),
-            fence = rs.getLong("fence"),
-            leaseUntil = rs.getTimestamp("lease_until")?.toInstant(),
-            report = rs.getString("report")?.let { wire.decodeFromString<UpdateReport>(it) },
-            scanId = rs.getString("scan_id"),
-            createdAt = rs.getTimestamp("created_at").toInstant(),
-            startedAt = rs.getTimestamp("started_at")?.toInstant(),
-            completedAt = rs.getTimestamp("completed_at")?.toInstant()
-        )
+    fun planUsed(planId: String): Boolean = reads.existsByPlanIdAndKind(planId, UpdateJobKind.UPDATE.name)
 }
