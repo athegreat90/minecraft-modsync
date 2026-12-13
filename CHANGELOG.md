@@ -12,7 +12,7 @@ Internal refactor, no behaviour, API, wire or schema change; nothing to migrate.
 
 ### Changed
 
-- The server reads its data through Spring Data JPA instead of hand-written `SELECT` statements (`JdbcTemplate`), one file at a time. Writes (`INSERT`, `UPDATE`, `DELETE`) are unchanged. Converted so far: the bootstrap user check, the control-plane id of `/api/v1/info`, the stored snapshot size (HQL `octet_length`), every read of the client inventory (the per-instance row lock is now `@Lock(PESSIMISTIC_WRITE)`), the publication policy and history, the mod-update plans, jobs and settings (the active-job count no longer needs a native query).
+- The server reads its data through Spring Data JPA instead of hand-written `SELECT` statements (`JdbcTemplate`), one file at a time. Writes (`INSERT`, `UPDATE`, `DELETE`) are unchanged. Converted so far: the bootstrap user check, the control-plane id of `/api/v1/info`, the stored snapshot size (HQL `octet_length`), every read of the client inventory (the per-instance row lock is now `@Lock(PESSIMISTIC_WRITE)`), the publication policy and history, the mod-update plans, jobs and settings (the active-job count no longer needs a native query), and the inventory health gauges.
 
 ## [0.22.0] - 2026-12-13
 

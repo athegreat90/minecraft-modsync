@@ -161,6 +161,24 @@ class ClassificationOverride(
 @Repository
 interface MinecraftServerRepository : JpaRepository<MinecraftServer, String> {
     /**
+     * Counts the servers whose inventory is missing or was last confirmed more than 15 minutes ago.
+     *
+     * Measured with the database clock, because the confirmation time is often written by the database too.
+     *
+     * @return Number of stale servers.
+     */
+    @Query("select count(s) from MinecraftServer s where s.inventoryAt is null or s.inventoryAt < current_timestamp - 15 minute")
+    fun countStale(): Long
+
+    /**
+     * Measures how long ago the least recently confirmed inventory was confirmed, with the database clock.
+     *
+     * @return Whole seconds, or null when no server ever had an inventory.
+     */
+    @Query("select (current_timestamp - min(s.inventoryAt)) by second from MinecraftServer s")
+    fun oldestInventoryAgeSeconds(): Long?
+
+    /**
      * Advances the policy revision atomically, so manifest previews taken before are refused on publication.
      * Clears the persistence context.
      *

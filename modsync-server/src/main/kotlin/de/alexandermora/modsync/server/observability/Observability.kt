@@ -1,10 +1,13 @@
 package de.alexandermora.modsync.server.observability
 
 import de.alexandermora.modsync.modrinth.Modrinth
+import de.alexandermora.modsync.server.agent.ScannerAgentRepository
+import de.alexandermora.modsync.server.auth.ClientDeviceRepository
 import de.alexandermora.modsync.server.config.CurseForgeProvider
+import de.alexandermora.modsync.server.inventory.MinecraftServerRepository
+import de.alexandermora.modsync.server.usercreated.UserCreatedRepository
 import io.micrometer.core.instrument.FunctionCounter
 import io.micrometer.core.instrument.MeterRegistry
-import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import java.util.concurrent.atomic.AtomicLong
@@ -14,13 +17,24 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * Metrics are counts and ages only and contain no identifiers.
  *
- * @property db JDBC access for the count queries.
+ * @property agentRepository Source of the registered agent count.
+ * @property deviceRepository Source of the registered device count.
+ * @property serverRepository Source of the inventory freshness figures.
+ * @property userCreatedRepository Source of the registered user-created mod count.
  * @param registry Meter registry that receives the meters.
  * @param modrinth Client whose requests, failures and cache use are published.
  * @param curseForge CurseForge integration, whose counters are published when it is enabled.
  */
 @Component
-class Observability(private val db: JdbcTemplate, registry: MeterRegistry, modrinth: Modrinth, curseForge: CurseForgeProvider) {
+class Observability(
+    private val agentRepository: ScannerAgentRepository,
+    private val deviceRepository: ClientDeviceRepository,
+    private val serverRepository: MinecraftServerRepository,
+    private val userCreatedRepository: UserCreatedRepository,
+    registry: MeterRegistry,
+    modrinth: Modrinth,
+    curseForge: CurseForgeProvider
+) {
     private val agents = AtomicLong()
     private val devices = AtomicLong()
     private val stale = AtomicLong()
@@ -48,18 +62,10 @@ class Observability(private val db: JdbcTemplate, registry: MeterRegistry, modri
     /** Recomputes the gauge values from the database. */
     @Scheduled(fixedDelay = 60000)
     fun refresh() {
-        agents.set(count("SELECT COUNT(*) FROM scanner_agents WHERE revoked=FALSE"))
-        devices.set(count("SELECT COUNT(*) FROM client_devices WHERE revoked=FALSE"))
-        stale.set(count("SELECT COUNT(*) FROM minecraft_servers WHERE inventory_at IS NULL OR inventory_at < CURRENT_TIMESTAMP - INTERVAL 15 MINUTE"))
-        age.set(count("SELECT COALESCE(MAX(TIMESTAMPDIFF(SECOND,inventory_at,CURRENT_TIMESTAMP)),0) FROM minecraft_servers"))
-        userCreated.set(count("SELECT COUNT(*) FROM user_created_mods WHERE enabled=TRUE"))
+        agents.set(agentRepository.countByRevokedFalse())
+        devices.set(deviceRepository.countByRevokedFalse())
+        stale.set(serverRepository.countStale())
+        age.set(serverRepository.oldestInventoryAgeSeconds() ?: 0)
+        userCreated.set(userCreatedRepository.countByEnabledTrue())
     }
-
-    /**
-     * Runs a single-value count query.
-     *
-     * @param sql Query returning one number.
-     * @return The value, or 0 when the query returns null.
-     */
-    private fun count(sql: String): Long = db.queryForObject(sql, Long::class.java) ?: 0
 }

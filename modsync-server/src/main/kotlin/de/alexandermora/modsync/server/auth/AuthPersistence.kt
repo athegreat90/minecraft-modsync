@@ -188,6 +188,13 @@ interface CredentialRepository : JpaRepository<CredentialEntity, String> {
 @Repository
 interface ClientDeviceRepository : JpaRepository<ClientDevice, String> {
     /**
+     * Counts the devices that may still authenticate.
+     *
+     * @return Devices that were not revoked.
+     */
+    fun countByRevokedFalse(): Long
+
+    /**
      * Row-locks a device so concurrent logins cannot register or claim the same device id twice.
      *
      * @param id Device UUID.
