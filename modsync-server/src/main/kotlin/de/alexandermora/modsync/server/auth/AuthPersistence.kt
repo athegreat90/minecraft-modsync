@@ -131,6 +131,16 @@ interface UserRepository : JpaRepository<UserAccount, String> {
 @Repository
 interface CredentialRepository : JpaRepository<CredentialEntity, String> {
     /**
+     * Finds the credential a bearer token stands for.
+     *
+     * @param tokenHash SHA-512 of the presented token.
+     * @param kind Credential kind, `access` for bearer authentication.
+     * @param now Reference time; the credential must expire after it.
+     * @return The credential, or null when unknown, expired or of another kind.
+     */
+    fun findByTokenHashAndKindAndExpiresAtAfter(tokenHash: String, kind: String, now: Instant): CredentialEntity?
+
+    /**
      * Row-locks an unexpired refresh credential so that concurrent refreshes cannot both redeem the same token.
      *
      * @param hash SHA-512 of the presented token (tokens are never stored in clear).
@@ -187,6 +197,15 @@ interface CredentialRepository : JpaRepository<CredentialEntity, String> {
 /** Repository of [ClientDevice] rows. */
 @Repository
 interface ClientDeviceRepository : JpaRepository<ClientDevice, String> {
+    /**
+     * Counts a device when it may authenticate: not revoked, and its owner is enabled.
+     *
+     * @param id Device UUID.
+     * @return 1 when the device may authenticate, otherwise 0.
+     */
+    @Query("select count(d) from ClientDevice d, UserAccount u where d.id = :id and d.revoked = false and u.id = d.userId and u.enabled = true")
+    fun countActive(id: String): Long
+
     /**
      * Counts the devices that may still authenticate.
      *
