@@ -1,5 +1,6 @@
 package de.alexandermora.modsync.server
 
+import de.alexandermora.modsync.server.auth.UserRepository
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.CommandLineRunner
 import org.springframework.boot.autoconfigure.SpringBootApplication
@@ -31,6 +32,7 @@ class ServerApplication {
      * startup fails fast otherwise so the server never runs without an administrator.
      *
      * @param db JDBC access used for the seeding statements.
+     * @param users Repository used to find out whether any user exists.
      * @param passwords Encoder that hashes the bootstrap password.
      * @param user Username of the bootstrap administrator.
      * @param file Path of the file holding the bootstrap password; may be blank once a user exists.
@@ -38,13 +40,14 @@ class ServerApplication {
      */
     @Bean fun initialize(
         db: JdbcTemplate,
+        users: UserRepository,
         passwords: Argon2PasswordEncoder,
         @Value($$"${modsync.bootstrap-user}") user: String,
         @Value($$"${modsync.bootstrap-password-file}") file: String
     ) =
         CommandLineRunner {
             db.update("INSERT IGNORE INTO system_settings(name,value) VALUES ('control_plane_id',?)", UUID.randomUUID().toString())
-            if (db.queryForObject("SELECT COUNT(*) FROM users", Long::class.java) == 0L) {
+            if (users.count() == 0L) {
                 require(file.isNotBlank()) { "First startup requires MODSYNC_BOOTSTRAP_PASSWORD_FILE" }
                 val password = Files.readString(Path.of(file)).trimEnd('\r', '\n')
                 require(password.length in 16..256) { PASSWORD_LENGTHS_ERROR }

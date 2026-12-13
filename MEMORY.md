@@ -933,3 +933,9 @@ Status on branch `feature/curseforge-integration`:
 - Rejected: shortening the scheduler (only fixes one machine); a dedicated heartbeat endpoint (additive API for a value the report already carries; revisit if mods folders get large, the check-in rescan is marked `shortcut:` in `AutoSync.checkIn`); an "offline since" field in `CoverageRow` (API change; the UI shows last seen plus age instead).
 - Diagnostics: client logs failed uploads (previously swallowed by `runCatching`) and stores `lastReportAt`/`lastReportResult` in `auto.json` for `auto status`; server logs accepted/ignored reports without file names and "back online after N min".
 - Risk item 3 (changes what the server reports as online); additive, previous statuses pinned by tests.
+
+## SELECTs through Spring Data JPA (0.22.1, branch refactor/spring-data-jpa-selects, 2026-12-13)
+
+- Scope: only SELECTs in `modsync-server/src/main`; writes stay `JdbcTemplate`. One commit per file, Sonar gate before each, one PR, one patch bump.
+- Decisions: tables without an entity get `@Immutable` read-only mappings; reads that share a transaction with JDBC writes return projections, not managed entities (first-level cache would be stale after a JDBC UPDATE); `FOR UPDATE` becomes `@Lock(PESSIMISTIC_WRITE)` proved by a concurrency test; DB `CURRENT_TIMESTAMP` in auth and observability moves to the injected `Clock`.
+- Done: `ServerApplication` user count now `UserRepository.count()` (pinned by a second-start test).

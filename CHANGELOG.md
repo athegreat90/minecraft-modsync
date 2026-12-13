@@ -6,6 +6,14 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-13
+
+Internal refactor, no behaviour, API, wire or schema change; nothing to migrate.
+
+### Changed
+
+- The server reads its data through Spring Data JPA instead of hand-written `SELECT` statements (`JdbcTemplate`), one file at a time. Writes (`INSERT`, `UPDATE`, `DELETE`) are unchanged. Converted so far: the bootstrap user check.
+
 ## [0.22.0] - 2026-12-13
 
 No API, protocol or database change; nothing to migrate. `auto.json` gains two optional fields, so older settings files keep working. Server and clients may be upgraded in any order; the "online" fix needs both, because the server now tolerates silence and the client now reports on every pass.
