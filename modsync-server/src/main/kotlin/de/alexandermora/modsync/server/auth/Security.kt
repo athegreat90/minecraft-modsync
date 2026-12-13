@@ -1,6 +1,7 @@
 package de.alexandermora.modsync.server.auth
 
 import de.alexandermora.modsync.domain.sha512
+import de.alexandermora.modsync.server.agent.ScannerAgentRepository
 import de.alexandermora.modsync.protocol.COMPONENT_VERSION
 import de.alexandermora.modsync.protocol.PROTOCOL
 import de.alexandermora.modsync.protocol.versionAtLeast
@@ -13,7 +14,6 @@ import org.springframework.context.annotation.Bean
 import org.springframework.core.Ordered
 import org.springframework.core.annotation.Order
 import org.springframework.context.annotation.Configuration
-import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.configurers.HeadersConfigurer
 import org.springframework.security.config.http.SessionCreationPolicy
@@ -68,7 +68,9 @@ class SecurityConfiguration {
      * Ordered last so the dashboard chain gets the first chance to match.
      *
      * @param http Security builder.
-     * @param db JDBC access used by [Guard] to look up credentials.
+     * @param credentials Credential lookups used by [Guard].
+     * @param agents Agent checks used by [Guard].
+     * @param devices Device checks used by [Guard].
      * @param maintenance Whether the server rejects all non-read requests with 503.
      * @param clock Optional clock provider used for per-minute rate limiting.
      * @return The API chain.
@@ -76,7 +78,9 @@ class SecurityConfiguration {
     @Bean @Order(Ordered.LOWEST_PRECEDENCE)
     fun chain(
         http: HttpSecurity,
-        db: JdbcTemplate,
+        credentials: CredentialRepository,
+        agents: ScannerAgentRepository,
+        devices: ClientDeviceRepository,
         @Value($$"${modsync.maintenance}") maintenance: Boolean,
         clock: ObjectProvider<Clock>,
     ): SecurityFilterChain {
@@ -89,7 +93,7 @@ class SecurityConfiguration {
                     .requestMatchers("/api/v1/agent/**").hasRole("AGENT")
                     .requestMatchers("/api/v1/**").hasAnyRole("CLIENT", "ADMIN").anyRequest().denyAll()
             }.exceptionHandling { it.authenticationEntryPoint { _, res, _ -> res.sendError(401) } }
-            .addFilterBefore(Guard(db, maintenance, clock.getIfAvailable { Clock.systemUTC() }), UsernamePasswordAuthenticationFilter::class.java)
+            .addFilterBefore(Guard(credentials, agents, devices, maintenance, clock.getIfAvailable { Clock.systemUTC() }), UsernamePasswordAuthenticationFilter::class.java)
         return http.build()
     }
 }
@@ -99,11 +103,19 @@ class SecurityConfiguration {
  * Credentials are looked up by SHA-512 hash and must belong to an unrevoked agent, or to an unrevoked device of an enabled user. Request bodies
  * above 2 MiB are rejected with 413 before reaching controllers.
  *
- * @property db JDBC access for credential, agent and device lookups.
+ * @property credentials Credential lookups by token hash.
+ * @property agents Agent revocation check.
+ * @property devices Device and owner check.
  * @property maintenance Whether non-GET/HEAD requests are rejected with 503.
- * @property clock Clock used for per-minute authentication rate limiting.
+ * @property clock Clock used for per-minute authentication rate limiting and for the expiry of access tokens.
  */
-class Guard(private val db: JdbcTemplate, private val maintenance: Boolean, private val clock: Clock = Clock.systemUTC()): OncePerRequestFilter() {
+class Guard(
+    private val credentials: CredentialRepository,
+    private val agents: ScannerAgentRepository,
+    private val devices: ClientDeviceRepository,
+    private val maintenance: Boolean,
+    private val clock: Clock = Clock.systemUTC()
+): OncePerRequestFilter() {
     private val rate = ConcurrentHashMap<String, Pair<Long, Int>>()
 
     /**
@@ -145,13 +157,10 @@ class Guard(private val db: JdbcTemplate, private val maintenance: Boolean, priv
         }
         if (req.requestURI.startsWith("/api/v1/") && req.requestURI != "/api/v1/info" && (req.getHeader("X-ModSync-Protocol") != PROTOCOL.toString() || !versionAtLeast(req.getHeader("X-ModSync-Version") ?: "", COMPONENT_VERSION))) { res.sendError(426); return }
         req.getHeader("Authorization")?.takeIf { it.startsWith("Bearer ") && it.length <= 512 }?.substring(7)?.let { token ->
-            val rows = db.queryForList("SELECT * FROM credentials WHERE token_hash=? AND expires_at>CURRENT_TIMESTAMP(6) AND kind='access'", sha512(token.toByteArray()))
-            rows.singleOrNull()?.let { row ->
-                val subject = row["subject_id"].toString(); val role = row["role"].toString(); val device = row["device_id"]?.toString()
-                val active = if (role == "AGENT") db.queryForObject("SELECT COUNT(*) FROM scanner_agents WHERE id=? AND revoked=FALSE", Long::class.java, subject) == 1L
-                    else device != null && db.queryForObject(
-                        "SELECT COUNT(*) FROM client_devices d JOIN users u ON u.id=d.user_id " +
-                            "WHERE d.id=? AND d.revoked=FALSE AND u.enabled=TRUE", Long::class.java, device) == 1L
+            credentials.findByTokenHashAndKindAndExpiresAtAfter(sha512(token.toByteArray()), "access", clock.instant())?.let { credential ->
+                val subject = credential.subjectId; val role = credential.role; val device = credential.deviceId
+                val active = if (role == "AGENT") agents.existsByIdAndRevokedFalse(subject)
+                    else device != null && devices.countActive(device) == 1L
                 if (active) {
                     SecurityContextHolder.getContext().authentication = UsernamePasswordAuthenticationToken(subject, null, listOf(SimpleGrantedAuthority("ROLE_$role")))
                     req.setAttribute("deviceId", device)

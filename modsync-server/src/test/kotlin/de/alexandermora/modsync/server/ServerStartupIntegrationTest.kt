@@ -27,6 +27,26 @@ class ServerStartupIntegrationTest {
 
     @TempDir lateinit var state: Path
 
+    @Test fun `a start after the first one creates no second administrator and needs no password file`() {
+        val password = state.resolve("bootstrap-password")
+        Files.writeString(password, "fixture-only-bootstrap-password")
+
+        fun start(file: String) =
+            SpringApplicationBuilder(ServerApplication::class.java).run(
+                "--server.port=0",
+                "--spring.datasource.url=${database.jdbcUrl}",
+                "--spring.datasource.username=${database.username}",
+                "--spring.datasource.password=${database.password}",
+                "--modsync.bootstrap-password-file=$file"
+            )
+        start("$password").close()
+        start("").use { context ->
+            val db = context.getBean(JdbcTemplate::class.java)
+            assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM users WHERE username='admin'", Long::class.java))
+            assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM system_settings WHERE name='control_plane_id'", Long::class.java))
+        }
+    }
+
     @Test fun `fresh backend runs Flyway before bootstrap`() {
         val password = state.resolve("bootstrap-password")
         Files.writeString(password, "fixture-only-bootstrap-password")

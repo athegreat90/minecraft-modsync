@@ -14,6 +14,7 @@ import de.alexandermora.modsync.server.auth.CredentialService
 import de.alexandermora.modsync.server.common.AuditEventRepository
 import de.alexandermora.modsync.server.common.AuditService
 import de.alexandermora.modsync.server.inventory.ClassificationOverrideRepository
+import de.alexandermora.modsync.server.inventory.InventoryEntry
 import de.alexandermora.modsync.server.inventory.InventoryEntryRepository
 import de.alexandermora.modsync.server.inventory.InventoryService
 import de.alexandermora.modsync.server.inventory.InventorySnapshotRepository
@@ -42,6 +43,7 @@ class InventoryIntegrationTest {
     private lateinit var agents: AgentService
     private lateinit var inventory: InventoryService
     private lateinit var tx: TransactionTemplate
+    private lateinit var entries: InventoryEntryRepository
 
     @BeforeEach fun prepare() {
         val source = DriverManagerDataSource(database.jdbcUrl, database.username, database.password)
@@ -73,11 +75,12 @@ class InventoryIntegrationTest {
                 CredentialService(credentials),
                 audit
             )
+        entries = factory.getRepository(InventoryEntryRepository::class.java)
         inventory =
             InventoryService(
                 servers,
                 factory.getRepository(InventorySnapshotRepository::class.java),
-                factory.getRepository(InventoryEntryRepository::class.java),
+                entries,
                 factory.getRepository(ClassificationOverrideRepository::class.java),
                 audit
             )
@@ -102,6 +105,22 @@ class InventoryIntegrationTest {
         SnapshotBegin(id, UUID.randomUUID().toString(), generation, sequence, "2026-01-01T00:00:00Z", inventoryDigest(emptyList()), 0)
 
     private fun acceptedSnapshot(server: String) = db.queryForObject("SELECT snapshot_id FROM minecraft_servers WHERE id=?", String::class.java, server)
+
+    @Test fun `stored payload size counts bytes, not characters, and is zero for an empty snapshot`() {
+        val agent = agent()
+        val server = server()
+        val assignment = tx.execute { agents.transfer("test", server, Transfer(agent, "mods")) }
+        val begin = snapshot(server, assignment.generation, 1)
+        tx.execute { inventory.begin(agent, begin) }
+        assertEquals(0L, entries.payloadBytes(begin.scanId).toLong())
+
+        tx.execute {
+            entries.saveAndFlush(InventoryEntry(begin.scanId, 0, "ab"))
+            entries.saveAndFlush(InventoryEntry(begin.scanId, 1, "\u00f1\u00f1\u00f1"))
+        }
+
+        assertEquals(8L, entries.payloadBytes(begin.scanId).toLong())
+    }
 
     @Test fun `retry is idempotent and older snapshot cannot overwrite`() {
         val agent = agent()

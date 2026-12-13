@@ -23,8 +23,12 @@ import de.alexandermora.modsync.server.modupdate.ModUpdateCheck
 import de.alexandermora.modsync.server.modupdate.ModUpdateCheckRepository
 import de.alexandermora.modsync.server.modupdate.ModUpdateEntry
 import de.alexandermora.modsync.server.modupdate.ModUpdateJobCreated
+import de.alexandermora.modsync.server.modupdate.ModUpdateJobEntity
 import de.alexandermora.modsync.server.modupdate.ModUpdateJobsView
+import de.alexandermora.modsync.server.modupdate.ModUpdatePlanEntity
 import de.alexandermora.modsync.server.modupdate.ModUpdatePreview
+import de.alexandermora.modsync.server.modupdate.ModUpdateStore
+import jakarta.persistence.EntityManagerFactory
 import kotlinx.serialization.encodeToString
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
@@ -33,6 +37,8 @@ import org.junit.jupiter.api.TestInstance
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -41,7 +47,13 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -193,6 +205,73 @@ class ModUpdateJobIntegrationTest {
         assertEquals(listOf(rollback, job), history.map { it.id })
         assertEquals(UpdateJobState.ROLLED_BACK, history.last().state)
         assertTrue(history.none { it.rollbackable })
+    }
+
+    /** The store reads back what the approval wrote, and a locked job keeps a second transaction waiting until the first one ends. */
+    @Test fun theStoreReadsWhatWasWrittenAndHoldsTheJobLockUntilTheTransactionEnds() {
+        val fixture = Fixture()
+        fixture.ready()
+        val plan = assertNotNull(fixture.preview().plan)
+        val key = UUID.randomUUID().toString()
+        val job = fixture.job(fixture.approve(plan.id, key))
+        val store = context.getBean(ModUpdateStore::class.java)
+        val tx = TransactionTemplate(context.getBean(PlatformTransactionManager::class.java))
+
+        val stored = assertNotNull(store.jobByKey(key))
+        assertEquals(listOf(job, fixture.server, fixture.agent, plan.id), listOf(stored.id, stored.serverId, stored.agentId, stored.planId))
+        assertEquals(UpdateJobState.QUEUED, stored.state)
+        assertNull(store.jobByKey(UUID.randomUUID().toString()))
+        val em = context.getBean(EntityManagerFactory::class.java).createEntityManager()
+        try {
+            val row = assertNotNull(em.find(ModUpdateJobEntity::class.java, job))
+            assertEquals(listOf(key, fixture.server, "QUEUED", "UPDATE"), listOf(row.idempotencyKey, row.activeServer, row.state, row.kind))
+            assertNull(row.report)
+            assertTrue(assertNotNull(em.find(ModUpdatePlanEntity::class.java, plan.id)).payload.contains(plan.id))
+        } finally {
+            em.close()
+        }
+        assertEquals(plan.id, assertNotNull(store.plan(plan.id)).id)
+        assertNull(store.plan(UUID.randomUUID().toString()))
+        assertTrue(store.planUsed(plan.id))
+        assertFalse(store.planUsed(UUID.randomUUID().toString()))
+        assertEquals(listOf(job), store.history(fixture.server).map { it.id })
+        val settings = assertNotNull(store.settings(fixture.server))
+        assertEquals(fixture.agent, settings.agentId)
+        assertTrue(settings.allowed)
+        assertEquals(setOf(AgentCapability.INVENTORY, AgentCapability.MOD_UPDATE, AgentCapability.MOD_ROLLBACK), settings.capabilities)
+        assertNull(store.settings(UUID.randomUUID().toString()))
+        assertEquals(job, tx.execute { store.lockActiveJob(fixture.server)?.id })
+        assertEquals(job, tx.execute { store.lockClaimable(fixture.agent)?.id })
+        assertEquals(fixture.agent, tx.execute { store.lockSettings(fixture.server)?.agentId })
+
+        val holding = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val finished = AtomicBoolean(false)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val first =
+                pool.submit(
+                    Callable {
+                        tx.execute {
+                            store.lockJob(job)?.id.also {
+                                holding.countDown()
+                                release.await(20, TimeUnit.SECONDS)
+                            }
+                        }
+                    }
+                )
+            assertTrue(holding.await(20, TimeUnit.SECONDS))
+            val second = pool.submit(Callable { tx.execute { store.lockJob(job)?.id }.also { finished.set(true) } })
+
+            Thread.sleep(1000)
+            assertFalse(finished.get(), "the second transaction must wait for the lock")
+            release.countDown()
+            assertEquals(job, first.get(20, TimeUnit.SECONDS))
+            assertEquals(job, second.get(20, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
     }
 
     @Test fun writingNeedsBothTheAdministratorAndTheAgent() {

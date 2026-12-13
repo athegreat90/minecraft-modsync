@@ -90,6 +90,13 @@ interface ScannerAgentRepository : JpaRepository<ScannerAgent, String> {
     fun existsByIdAndRevokedFalse(id: String): Boolean
 
     /**
+     * Counts the agents that may still authenticate.
+     *
+     * @return Agents that were not revoked.
+     */
+    fun countByRevokedFalse(): Long
+
+    /**
      * Lists agents that have not been revoked.
      *
      * @return Active agents.

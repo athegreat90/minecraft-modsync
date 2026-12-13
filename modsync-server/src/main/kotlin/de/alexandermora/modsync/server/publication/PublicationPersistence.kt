@@ -5,6 +5,7 @@ import de.alexandermora.modsync.protocol.PublicationRecord
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import org.springframework.data.domain.PageRequest
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
 import java.sql.Timestamp
@@ -28,31 +29,27 @@ object ReviewState {
 }
 
 /**
- * Plain JDBC persistence of per-server publication policy and publication history.
+ * Persistence of per-server publication policy and publication history: writes use plain JDBC, reads go through [PublicationReads].
  *
- * @property db JDBC access.
+ * @property db JDBC access for the statements that change data.
+ * @property reads Spring Data repository for every read.
  */
 @Repository
-class PublicationPersistence(private val db: JdbcTemplate) {
+class PublicationPersistence(private val db: JdbcTemplate, private val reads: PublicationReads) {
     /**
      * Reads a server's publication policy.
      *
      * @param serverId Server UUID.
      * @return The policy, or null when the server does not exist.
      */
-    fun policy(serverId: String): PublicationPolicy? =
-        db
-            .queryForList("SELECT publication_policy FROM minecraft_servers WHERE id = ?", String::class.java, serverId)
-            .firstOrNull()
-            ?.let(PublicationPolicy::valueOf)
+    fun policy(serverId: String): PublicationPolicy? = reads.policyOf(serverId)?.let(PublicationPolicy::valueOf)
 
     /**
      * Reads the publication policy of every server in one query.
      *
      * @return Policies keyed by server UUID.
      */
-    fun policies(): Map<String, PublicationPolicy> =
-        db.query("SELECT id, publication_policy FROM minecraft_servers") { rs, _ -> rs.getString(1) to PublicationPolicy.valueOf(rs.getString(2)) }.toMap()
+    fun policies(): Map<String, PublicationPolicy> = reads.policies().associate { it.serverId to it.policy }
 
     /**
      * Stores a server's publication policy.
@@ -112,11 +109,8 @@ class PublicationPersistence(private val db: JdbcTemplate) {
      *   the newest evaluation concerned another snapshot (or none exists), so nothing is known about this one yet.
      */
     fun unresolved(serverId: String, scanId: String): Map<String, String>? {
-        val newest =
-            db
-                .query("SELECT scan_id, unresolved FROM publication_history WHERE server_id = ? ORDER BY id DESC LIMIT 1", { rs, _ -> rs.getString(1) to rs.getString(2) }, serverId)
-                .firstOrNull()
-        return newest?.takeIf { it.first == scanId }?.let { (_, json) -> json?.let { Json.decodeFromString(UNRESOLVED, it) } ?: emptyMap() }
+        val newest = reads.findFirstByServerIdOrderByIdDesc(serverId)
+        return newest?.takeIf { it.scanId == scanId }?.let { it.unresolved?.let { json -> Json.decodeFromString(UNRESOLVED, json) } ?: emptyMap() }
     }
 
     /**
@@ -125,13 +119,7 @@ class PublicationPersistence(private val db: JdbcTemplate) {
      * @param outcome Outcome name.
      * @return Server UUIDs.
      */
-    fun serversWithNewest(outcome: String): List<String> =
-        db
-            .queryForList(
-                "SELECT h.server_id FROM publication_history h JOIN (SELECT MAX(id) AS id FROM publication_history GROUP BY server_id) n ON n.id = h.id WHERE h.outcome = ?",
-                String::class.java,
-                outcome
-            ).filterNotNull()
+    fun serversWithNewest(outcome: String): List<String> = reads.serversWithNewest(outcome)
 
     /**
      * Reads the outcome of a server's newest publication attempt.
@@ -139,8 +127,7 @@ class PublicationPersistence(private val db: JdbcTemplate) {
      * @param serverId Server UUID.
      * @return The outcome name, or null when the server was never evaluated.
      */
-    fun newestOutcome(serverId: String): String? =
-        db.queryForList("SELECT outcome FROM publication_history WHERE server_id = ? ORDER BY id DESC LIMIT 1", String::class.java, serverId).firstOrNull()
+    fun newestOutcome(serverId: String): String? = reads.findFirstByServerIdOrderByIdDesc(serverId)?.outcome
 
     /**
      * Lists recent publication attempts, newest first.
@@ -150,21 +137,16 @@ class PublicationPersistence(private val db: JdbcTemplate) {
      * @return Records in descending order; shadow notes follow the detail.
      */
     fun history(serverId: String, limit: Int): List<PublicationRecord> =
-        db.query(
-            "SELECT id, scan_id, policy, outcome, revision, detail, actor, created_at, shadow FROM publication_history WHERE server_id = ? ORDER BY id DESC LIMIT ?",
-            { rs, _ ->
-                PublicationRecord(
-                    rs.getLong(1),
-                    rs.getString(2),
-                    PublicationPolicy.valueOf(rs.getString(3)),
-                    rs.getString(4),
-                    rs.getObject(5) as Long?,
-                    listOfNotNull(rs.getString(6), rs.getString(9)?.let { "Shadow: $it" }).joinToString(". "),
-                    rs.getString(7),
-                    rs.getTimestamp(8).toInstant().toString()
-                )
-            },
-            serverId,
-            limit
-        )
+        reads.findByServerIdOrderByIdDesc(serverId, PageRequest.of(0, limit)).map {
+            PublicationRecord(
+                it.id,
+                it.scanId,
+                PublicationPolicy.valueOf(it.policy),
+                it.outcome,
+                it.revision,
+                listOfNotNull(it.detail, it.shadow?.let { shadow -> "Shadow: $shadow" }).joinToString(". "),
+                it.actor,
+                it.createdAt.toString()
+            )
+        }
 }

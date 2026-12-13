@@ -6,6 +6,14 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-13
+
+Internal refactor, no behaviour, API, wire or schema change; nothing to migrate.
+
+### Changed
+
+- The server reads its data through Spring Data JPA instead of hand-written `SELECT` statements (`JdbcTemplate`), one file at a time. Writes (`INSERT`, `UPDATE`, `DELETE`) are unchanged. Converted so far: the bootstrap user check, the control-plane id of `/api/v1/info`, the stored snapshot size (HQL `octet_length`), every read of the client inventory (the per-instance row lock is now `@Lock(PESSIMISTIC_WRITE)`), the publication policy and history, the mod-update plans, jobs and settings (the active-job count no longer needs a native query), the inventory health gauges and the bearer-token lookups of the request guard.
+
 ## [0.22.0] - 2026-12-13
 
 No API, protocol or database change; nothing to migrate. `auto.json` gains two optional fields, so older settings files keep working. Server and clients may be upgraded in any order; the "online" fix needs both, because the server now tolerates silence and the client now reports on every pass.

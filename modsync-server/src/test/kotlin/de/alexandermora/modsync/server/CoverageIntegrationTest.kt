@@ -8,13 +8,20 @@ import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.protocol.ClientInventoryReport
 import de.alexandermora.modsync.protocol.ClientModEntry
 import de.alexandermora.modsync.server.clientinventory.ClientInventoryPersistence
+import de.alexandermora.modsync.server.clientinventory.ClientInventoryReads
 import de.alexandermora.modsync.server.clientinventory.CoverageService
 import de.alexandermora.modsync.server.clientinventory.LatestManifestSource
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.springframework.data.jpa.repository.support.JpaRepositoryFactory
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.orm.jpa.JpaTransactionManager
+import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean
+import org.springframework.orm.jpa.SharedEntityManagerCreator
+import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -26,6 +33,7 @@ class CoverageIntegrationTest {
 
     private lateinit var db: JdbcTemplate
     private lateinit var persistence: ClientInventoryPersistence
+    private lateinit var tx: TransactionTemplate
     private val hashA = "a".repeat(128)
     private val hashB = "b".repeat(128)
     private val server = UUID.randomUUID().toString()
@@ -38,8 +46,18 @@ class CoverageIntegrationTest {
             .dataSource(source)
             .load()
             .migrate()
+        val emf =
+            LocalContainerEntityManagerFactoryBean().apply {
+                dataSource = source
+                setPackagesToScan("de.alexandermora.modsync.server")
+                jpaVendorAdapter = HibernateJpaVendorAdapter()
+                setJpaPropertyMap(mapOf("hibernate.type.preferred_instant_jdbc_type" to "TIMESTAMP"))
+                afterPropertiesSet()
+            }
+        val factory = JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(emf.`object`!!))
         db = JdbcTemplate(source)
-        persistence = ClientInventoryPersistence(db)
+        tx = TransactionTemplate(JpaTransactionManager(emf.`object`!!))
+        persistence = ClientInventoryPersistence(db, factory.getRepository(ClientInventoryReads::class.java))
         db.update("INSERT IGNORE INTO minecraft_servers (id, name, minecraft_version, loader) VALUES (?,?,?,?)", server, "s", "1.21.1", "neoforge")
     }
 
@@ -50,11 +68,13 @@ class CoverageIntegrationTest {
         val instance = UUID.randomUUID().toString()
         db.update("INSERT INTO users (id, username, password_hash, role) VALUES (?,?,?,?)", user, "u-$user", "x", "CLIENT")
         db.update("INSERT INTO client_devices (id, user_id) VALUES (?,?)", device, user)
-        persistence.registerAndLock(instance, device, "main")
-        persistence.replace(
-            ClientInventoryReport(instance, "main", server, mc, "neoforge", sequence = 1, activity = activity, mods = mods, detail = detail),
-            at
-        )
+        tx.executeWithoutResult {
+            persistence.registerAndLock(instance, device, "main")
+            persistence.replace(
+                ClientInventoryReport(instance, "main", server, mc, "neoforge", sequence = 1, activity = activity, mods = mods, detail = detail),
+                at
+            )
+        }
         return instance
     }
 

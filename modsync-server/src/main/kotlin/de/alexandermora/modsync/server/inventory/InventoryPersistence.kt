@@ -34,6 +34,9 @@ import java.time.Instant
  * @property inventoryAt Time of the latest accepted or confirmed inventory.
  * @property snapshotId Accepted snapshot UUID, or null.
  * @property revision Latest published manifest revision, 0 when none.
+ * @property publicationPolicy Publication policy name, read-only here: only the publication persistence changes it, with plain JDBC.
+ * @property updatesAllowed Whether an administrator allowed updates; read-only here, changed with plain JDBC.
+ * @property agentCapabilities Comma separated capabilities the agent reported; read-only here, changed with plain JDBC.
  */
 @Entity
 @Table(name = "minecraft_servers")
@@ -51,7 +54,10 @@ class MinecraftServer(
     @Column(name = "policy_revision", nullable = false) var policyRevision: Long = 0,
     @Column(name = "inventory_at") var inventoryAt: Instant? = null,
     @JdbcTypeCode(SqlTypes.CHAR) @Column(name = "snapshot_id", length = 36) var snapshotId: String? = null,
-    @Column(nullable = false) var revision: Long = 0
+    @Column(nullable = false) var revision: Long = 0,
+    @Column(name = "publication_policy", insertable = false, updatable = false, length = 20) var publicationPolicy: String = "MANUAL",
+    @Column(name = "updates_allowed", insertable = false, updatable = false) var updatesAllowed: Boolean = false,
+    @Column(name = "agent_capabilities", insertable = false, updatable = false, length = 100) var agentCapabilities: String? = null
 )
 
 /**
@@ -155,6 +161,24 @@ class ClassificationOverride(
 @Repository
 interface MinecraftServerRepository : JpaRepository<MinecraftServer, String> {
     /**
+     * Counts the servers whose inventory is missing or was last confirmed more than 15 minutes ago.
+     *
+     * Measured with the database clock, because the confirmation time is often written by the database too.
+     *
+     * @return Number of stale servers.
+     */
+    @Query("select count(s) from MinecraftServer s where s.inventoryAt is null or s.inventoryAt < current_timestamp - 15 minute")
+    fun countStale(): Long
+
+    /**
+     * Measures how long ago the least recently confirmed inventory was confirmed, with the database clock.
+     *
+     * @return Whole seconds, or null when no server ever had an inventory.
+     */
+    @Query("select (current_timestamp - min(s.inventoryAt)) by second from MinecraftServer s")
+    fun oldestInventoryAgeSeconds(): Long?
+
+    /**
      * Advances the policy revision atomically, so manifest previews taken before are refused on publication.
      * Clears the persistence context.
      *
@@ -208,7 +232,7 @@ interface MinecraftServerRepository : JpaRepository<MinecraftServer, String> {
      * @param server Server UUID.
      * @return 0 or 1.
      */
-    @Query(value = "SELECT COUNT(*) FROM mod_update_job WHERE active_server=:server", nativeQuery = true)
+    @Query("select count(j) from ModUpdateJobEntity j where j.activeServer = :server")
     fun activeUpdateJobs(server: String): Long
 
     /**
@@ -281,7 +305,7 @@ interface InventoryEntryRepository : JpaRepository<InventoryEntry, InventoryEntr
      * @param snapshot Snapshot UUID.
      * @return Total payload bytes (0 when empty).
      */
-    @Query(value = "SELECT COALESCE(SUM(OCTET_LENGTH(payload)),0) FROM inventory_entries WHERE snapshot_id=:snapshot", nativeQuery = true)
+    @Query("select coalesce(sum(octet_length(e.payload)), 0) from InventoryEntry e where e.snapshotId = :snapshot")
     fun payloadBytes(snapshot: String): Number
 }
 

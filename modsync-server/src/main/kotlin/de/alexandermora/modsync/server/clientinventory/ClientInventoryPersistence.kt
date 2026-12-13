@@ -32,12 +32,13 @@ data class StoredInstance(
 )
 
 /**
- * Plain JDBC persistence for registered client instances and their verified mod inventories.
+ * Persistence for registered client instances and their verified mod inventories: writes use plain JDBC, reads go through [ClientInventoryReads].
  *
- * @property db JDBC access.
+ * @property db JDBC access for the statements that change data.
+ * @property reads Spring Data repository for every read.
  */
 @Repository
-class ClientInventoryPersistence(private val db: JdbcTemplate) {
+class ClientInventoryPersistence(private val db: JdbcTemplate, private val reads: ClientInventoryReads) {
     /**
      * Registers the instance for the device when it is unknown and locks its row for the current transaction.
      *
@@ -48,7 +49,7 @@ class ClientInventoryPersistence(private val db: JdbcTemplate) {
      */
     fun registerAndLock(instanceId: String, deviceId: String, name: String): String {
         db.update("INSERT IGNORE INTO client_instances (id, device_id, name) VALUES (?, ?, ?)", instanceId, deviceId, name)
-        return db.queryForObject("SELECT device_id FROM client_instances WHERE id = ? FOR UPDATE", String::class.java, instanceId)!!
+        return reads.lockOwner(instanceId) ?: error("Instance $instanceId vanished after registration")
     }
 
     /**
@@ -57,8 +58,7 @@ class ClientInventoryPersistence(private val db: JdbcTemplate) {
      * @param instanceId Instance UUID.
      * @return The stored sequence, or null when no inventory was ever accepted.
      */
-    fun sequence(instanceId: String): Long? =
-        db.queryForList("SELECT sequence FROM client_instance_inventory WHERE instance_id = ?", Long::class.java, instanceId).firstOrNull()
+    fun sequence(instanceId: String): Long? = reads.sequenceOf(instanceId)
 
     /**
      * Reads when the stored inventory of an instance was accepted.
@@ -66,8 +66,7 @@ class ClientInventoryPersistence(private val db: JdbcTemplate) {
      * @param instanceId Instance UUID.
      * @return The acceptance time, or null when no inventory was ever accepted.
      */
-    fun verifiedAt(instanceId: String): Instant? =
-        db.queryForList("SELECT verified_at FROM client_instance_inventory WHERE instance_id = ?", java.sql.Timestamp::class.java, instanceId).firstOrNull()?.toInstant()
+    fun verifiedAt(instanceId: String): Instant? = reads.verifiedAtOf(instanceId)
 
     /**
      * Reports whether a Minecraft server with the supplied id exists.
@@ -75,8 +74,7 @@ class ClientInventoryPersistence(private val db: JdbcTemplate) {
      * @param serverId Server UUID.
      * @return True when the server is registered.
      */
-    fun serverExists(serverId: String): Boolean =
-        db.queryForObject("SELECT COUNT(*) FROM minecraft_servers WHERE id = ?", Int::class.java, serverId)!! > 0
+    fun serverExists(serverId: String): Boolean = reads.serverExists(serverId)
 
     /**
      * Loads every instance that selected the given server together with its latest inventory metadata.
@@ -84,24 +82,7 @@ class ClientInventoryPersistence(private val db: JdbcTemplate) {
      * @param serverId Server UUID.
      * @return One row per instance; mods are loaded separately by [modsForServer] to avoid per-row queries.
      */
-    fun instancesForServer(serverId: String): List<StoredInstance> =
-        db.query(
-            "SELECT i.instance_id, c.name, i.minecraft_version, i.loader, i.activity, i.applied_revision, i.verified_at, i.activity_detail " +
-                "FROM client_instance_inventory i JOIN client_instances c ON c.id = i.instance_id WHERE i.server_id = ? ORDER BY c.name, i.instance_id",
-            { rs, _ ->
-                StoredInstance(
-                    rs.getString(1),
-                    rs.getString(2),
-                    rs.getString(3),
-                    rs.getString(4),
-                    ClientActivity.valueOf(rs.getString(5)),
-                    rs.getObject(6) as Long?,
-                    rs.getTimestamp(7).toInstant(),
-                    rs.getString(8)
-                )
-            },
-            serverId
-        )
+    fun instancesForServer(serverId: String): List<StoredInstance> = reads.instancesForServer(serverId)
 
     /**
      * Reads the hashes an instance installed itself (not ModSync), the only files that count as evidence.
@@ -109,8 +90,7 @@ class ClientInventoryPersistence(private val db: JdbcTemplate) {
      * @param instanceId Instance UUID.
      * @return The unmanaged hashes of the stored inventory; empty when none was stored.
      */
-    fun unmanagedHashes(instanceId: String): Set<String> =
-        db.queryForList("SELECT sha512 FROM client_instance_mods WHERE instance_id = ? AND managed = FALSE", String::class.java, instanceId).filterNotNull().toSet()
+    fun unmanagedHashes(instanceId: String): Set<String> = reads.unmanagedHashes(instanceId).toSet()
 
     /**
      * Loads the installed mods of all instances that selected the given server in a single query.
@@ -118,16 +98,7 @@ class ClientInventoryPersistence(private val db: JdbcTemplate) {
      * @param serverId Server UUID.
      * @return Installed mods grouped by instance UUID.
      */
-    fun modsForServer(serverId: String): Map<String, List<ClientModEntry>> {
-        val rows =
-            db.query(
-                "SELECT m.instance_id, m.sha512, m.file_name, m.project_id, m.version_id, m.managed FROM client_instance_mods m " +
-                    "JOIN client_instance_inventory i ON i.instance_id = m.instance_id WHERE i.server_id = ?",
-                { rs, _ -> rs.getString(1) to ClientModEntry(rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getBoolean(6)) },
-                serverId
-            )
-        return rows.groupBy({ it.first }, { it.second })
-    }
+    fun modsForServer(serverId: String): Map<String, List<ClientModEntry>> = reads.modsForServer(serverId).groupBy({ it.instanceId }, { it.mod })
 
     /**
      * Replaces the stored inventory of an instance with the report content.
