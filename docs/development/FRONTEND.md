@@ -7,7 +7,7 @@ The administration interface lives in `frontend/` and ships inside `modsync-serv
 ```text
 frontend/src/app/
   core/        auth (session, guard, csrf), http (interceptors), api (typed client + models), navigation, theme (ThemeService)
-  features/    authentication, dashboard, servers, users, account (lazy-loaded routes)
+  features/    authentication, dashboard, servers, user-created, users, account (lazy-loaded routes)
   shared/      layouts (application shell), components (theme switcher)
 frontend/src/styles.scss              imports only: bootstrap, themes, utilities (order matters)
 frontend/src/styles/_bootstrap.scss   Bootstrap 5.3 as CSS only: Sass variables, the partials and utilities the app uses
@@ -17,6 +17,8 @@ frontend/src/styles/_utilities.scss   the few rules Bootstrap cannot express (fo
 frontend/public/theme-init.js         applies the saved theme before first paint (same-origin script, CSP-safe)
 frontend/e2e/                         real-browser checks (Playwright), local only
 ```
+
+Keep client routes in `app.routes.ts` and direct-load mappings in `SpaController` in sync. `DashboardIntegrationTest` checks both signed-in and anonymous requests. With the local real-server environment below, run `npm run test:e2e -- real-server --grep "My mods" --browser=all --workers=1` to verify direct navigation, reload and a new tab in Chromium, Firefox and WebKit.
 
 Standalone components, strict TypeScript, signals, `OnPush`, lazy routes, typed reactive forms, functional interceptors and guards. The prefix is `ms`. Components hold presentation state only; the server decides every security and business question. Commands that change data (policy, classification, account actions, provider links) go through the shared `runCommand` helper in `core/api/run-command.ts`, which clears the previous messages, shows the success text and reloads, or shows a safe error message; keep new pages on it rather than copying the pattern (SonarQube flags duplicated blocks on new code).
 
