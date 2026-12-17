@@ -28,6 +28,29 @@ test.describe('real server', () => {
     await expect(page.locator('nav#nav')).toBeAttached();
   }
 
+  test('My mods opens directly, on reload and in a new tab', async ({ page, context }) => {
+    const url = `${baseUrl}/ui/user-created`;
+    const guest = await context.request.get(url, { maxRedirects: 0 });
+    expect(guest.status()).toBe(302);
+    expect(new URL(guest.headers()['location'], url).pathname).toBe('/ui/login');
+    await signIn(page);
+
+    async function checkMyMods(tab: Page, navigation: 'open' | 'reload' | 'hard reload'): Promise<void> {
+      const response = navigation === 'open' ? await tab.goto(url) : await tab.reload();
+      // Firefox can revalidate the cached document on an ordinary reload.
+      expect(navigation === 'reload' ? [200, 304] : [200]).toContain(response?.status());
+      await expect(tab).toHaveURL(url);
+      await expect(tab.getByRole('heading', { name: 'My mods', level: 1 })).toBeVisible();
+    }
+
+    await checkMyMods(page, 'open');
+    await checkMyMods(page, 'reload');
+    // Disable the shared HTTP cache for both the hard reload and the new tab.
+    await context.route('**/*', (route) => route.continue());
+    await checkMyMods(page, 'hard reload');
+    await checkMyMods(await context.newPage(), 'open');
+  });
+
   test('the theme chosen before sign-in survives sign-in, pages and sign-out', async ({ page }) => {
     const csp = await watchCsp(page);
     await page.goto(`${baseUrl}/ui/login`);

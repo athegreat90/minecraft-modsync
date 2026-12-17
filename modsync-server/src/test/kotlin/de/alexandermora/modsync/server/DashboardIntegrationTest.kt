@@ -97,6 +97,49 @@ class DashboardIntegrationTest {
         assertEquals(404, browser.json("GET", "/ui/api/servers/${UUID.randomUUID()}").statusCode())
         assertEquals(200, browser.get("/ui").statusCode())
         assertEquals(200, browser.get("/ui/servers/$serverId").statusCode())
+        assertAngularRoutes(browser)
+        assertUnknownResources(browser)
+    }
+
+    /** Every Angular page must also work as a direct request through Spring Security. */
+    private fun assertAngularRoutes(signedIn: TestBrowser) {
+        val anonymous = TestBrowser(base)
+        val shell = anonymous.get("/ui/index.html").body()
+        assertTrue(shell.contains("<ms-root"))
+        val paths = angularPaths()
+        assertTrue("/ui/user-created" in paths)
+        for (path in paths) {
+            val response = signedIn.get(path)
+            assertEquals(200, response.statusCode(), path)
+            assertTrue(response.body() == shell, "Expected Angular shell at $path")
+            val guest = anonymous.get(path)
+            if (path == "/ui/login") {
+                assertEquals(200, guest.statusCode(), path)
+                assertTrue(guest.body() == shell)
+            } else {
+                assertEquals(302, guest.statusCode(), path)
+                assertEquals("/ui/login", guest.location(), path)
+            }
+        }
+    }
+
+    // The guarded parent has an empty path, so its children are relative to /ui.
+    private fun angularPaths(): Set<String> {
+        val routes = Files.readString(Path.of("../frontend/src/app/app.routes.ts"))
+        val literals = Regex("""\bpath\s*:\s*['"]([^'"]*)['"]""").findAll(routes).map { it.groupValues[1] }.toList()
+        assertEquals(Regex("""\bpath\s*:""").findAll(routes).count(), literals.size, "Expected literal Angular paths")
+        val paths = literals.filterNot { it == "**" }.map { "/ui/" + it.replace(":id", serverId) }
+        return paths.toSet() + "/ui"
+    }
+
+    /** An absent API endpoint or asset must never resolve to the application shell. */
+    private fun assertUnknownResources(browser: TestBrowser) {
+        val shell = browser.get("/ui/index.html").body()
+        for (path in listOf("/ui/api/unknown", "/ui/api/does-not-exist", "/ui/missing.js")) {
+            val response = browser.get(path)
+            assertEquals(404, response.statusCode(), path)
+            assertFalse(response.body() == shell, path)
+        }
     }
 
     /** Server-controlled text is returned as JSON data with a strict type and security headers, never as markup. */

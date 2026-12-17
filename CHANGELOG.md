@@ -6,6 +6,10 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening My mods directly, reloading it or opening it in a new tab now loads the dashboard at `/ui/user-created` for signed-in administrators.
+
 ## [0.22.1] - 2026-12-13
 
 Internal refactor, no behaviour, API, wire or schema change; nothing to migrate.

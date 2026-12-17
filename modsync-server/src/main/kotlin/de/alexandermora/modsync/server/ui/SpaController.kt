@@ -23,6 +23,7 @@ class SpaController {
         "/ui/",
         "/ui/login",
         "/ui/account",
+        "/ui/user-created",
         "/ui/servers/{id}",
         "/ui/servers/{id}/updates",
         "/ui/users",
