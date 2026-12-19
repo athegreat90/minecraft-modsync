@@ -8,6 +8,8 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ### Fixed
 
+- Scanning mods or planning a sync now identifies the unreadable, corrupt, or malformed JAR by its filename and explains how to recover, without exposing local paths or leaving a partial scan or plan.
+
 - Opening My mods directly, reloading it or opening it in a new tab now loads the dashboard at `/ui/user-created` for signed-in administrators.
 - Saving personal profiles at the same time no longer fails with HTTP 500 (MariaDB deadlocks). A new profile is now inserted without first locking the empty spot of its id, its artifact rows are no longer deleted before they exist, and a write chosen as a deadlock victim is replayed up to twice in a fresh transaction. Ownership never moves: a profile id that another user created first is refused with `409`.
 - Saving a personal profile no longer holds a database lock or connection while Modrinth is asked: every artifact is checked first, then the profile, its artifact rows and the audit event are written in one short transaction.

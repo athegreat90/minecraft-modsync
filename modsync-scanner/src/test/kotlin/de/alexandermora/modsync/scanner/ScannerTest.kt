@@ -34,6 +34,205 @@ class ScannerTest {
         assertFails { Scanner().scan(dir) }
     }
 
+    @Test fun `corrupt jar names its basename, recovery and keeps the cause`() {
+        Files.writeString(dir.resolve("broken.jar"), "broken")
+        val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+        assertIs<IllegalArgumentException>(failure)
+        assertEquals("broken.jar", failure.fileName)
+        assertTrue(failure.message!!.contains("'broken.jar'"), failure.message)
+        assertTrue(failure.message!!.contains("Replace it or re-download it"), failure.message)
+        assertIs<ZipException>(failure.cause)
+        assertFalse(failure.message!!.contains(dir.toString()), failure.message)
+        assertFalse(failure.message!!.contains("ZipException"), failure.message)
+    }
+
+    @Test fun `truncated jar fails the whole scan even beside valid jars`() {
+        val good = jar("a-good.jar", "modLoader=\"javafml\"")
+        val bytes = Files.readAllBytes(good)
+        Files.write(dir.resolve("b-truncated.jar"), bytes.copyOf(bytes.size / 2))
+        jar("c-good.jar", "modLoader=\"javafml\"")
+        val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+        assertEquals("b-truncated.jar", failure.fileName)
+    }
+
+    @Test fun `unreadable jar reports permission guidance deterministically`() {
+        jar("locked.jar", "modLoader=\"javafml\"")
+        val scanner = Scanner(512L * 1024 * 1024, 10000, false) { throw java.nio.file.AccessDeniedException(it.toString(), null, "denied") }
+        val failure = assertFailsWith<JarScanException> { scanner.scan(dir) }
+        assertEquals("locked.jar", failure.fileName)
+        assertTrue(failure.message!!.contains("permission denied"), failure.message)
+        assertTrue(failure.message!!.contains("readable"), failure.message)
+        assertIs<java.nio.file.AccessDeniedException>(failure.cause)
+        assertFalse(failure.message!!.contains(dir.toString()), failure.message)
+    }
+
+    /** Writes a DEFLATED metadata entry whose central-directory header declares [declared] bytes instead of the real size. */
+    private fun jarWithDeclaredSize(name: String, content: ByteArray, declared: Long): Path {
+        val p = dir.resolve(name)
+        ZipOutputStream(Files.newOutputStream(p)).use {
+            it.putNextEntry(ZipEntry("META-INF/neoforge.mods.toml"))
+            it.write(content)
+            it.closeEntry()
+        }
+        val bytes = Files.readAllBytes(p)
+        val buf =
+            java.nio.ByteBuffer
+                .wrap(bytes)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        var i = 0
+        while (i <= bytes.size - 4) {
+            val sig = buf.getInt(i)
+            if (sig == 0x02014b50) buf.putInt(i + 24, declared.toInt()) // central directory: uncompressed size
+            i++
+        }
+        Files.write(p, bytes)
+        return p
+    }
+
+    @Test fun `deflated entry with understated size is a corrupt jar`() {
+        jarWithDeclaredSize("liar.jar", ByteArray(5000) { 'a'.code.toByte() }, 10)
+        val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+        assertEquals("liar.jar", failure.fileName)
+        assertTrue(failure.message!!.contains("corrupt or not a valid archive"), failure.message)
+        assertIs<ZipException>(failure.cause)
+    }
+
+    @Test fun `deflated entry with overstated size below the limit is a corrupt jar`() {
+        jarWithDeclaredSize("liar2.jar", "modLoader=\"javafml\"\n".toByteArray(), 5000)
+        val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+        assertEquals("liar2.jar", failure.fileName)
+        assertIs<ZipException>(failure.cause)
+    }
+
+    @Test fun `deflated entry with one real byte beyond the declared limit is rejected`() {
+        val limit = 1048576
+        val prefix = "modLoader=\"javafml\"\n#".toByteArray()
+        // Valid metadata fills exactly the accepted limit; one more real byte follows while the header declares the limit.
+        val content = ByteArray(limit + 1) { 'a'.code.toByte() }
+        prefix.copyInto(content)
+        jarWithDeclaredSize("huge.jar", content, limit.toLong())
+        val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+        assertEquals("huge.jar", failure.fileName)
+        assertTrue(failure.message!!.contains("corrupt or not a valid archive"), failure.message)
+        assertIs<ZipException>(failure.cause)
+    }
+
+    @Test fun `damaged manifest entry fails the manifest lookup as a corrupt jar`() {
+        val p = dir.resolve("bad-manifest.jar")
+        val manifestName = "META-INF/MANIFEST.MF"
+        ZipOutputStream(Files.newOutputStream(p)).use {
+            it.putNextEntry(ZipEntry("META-INF/neoforge.mods.toml"))
+            it.write("[[mods]]\nmodId=\"bad\"\nversion=\"\${file.jarVersion}\"".toByteArray())
+            it.closeEntry()
+            it.putNextEntry(ZipEntry(manifestName))
+            it.write(ByteArray(5000) { 'a'.code.toByte() })
+            it.closeEntry()
+        }
+        // Understate the size of the manifest entry only, so the metadata entry stays readable.
+        val bytes = Files.readAllBytes(p)
+        val buf =
+            java.nio.ByteBuffer
+                .wrap(bytes)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val nameBytes = manifestName.toByteArray()
+        var patched = 0
+        var i = 0
+        while (i <= bytes.size - 46) {
+            if (buf.getInt(i) == 0x02014b50 && buf.getShort(i + 28).toInt() == nameBytes.size &&
+                bytes.copyOfRange(i + 46, i + 46 + nameBytes.size).contentEquals(nameBytes)
+            ) {
+                buf.putInt(i + 24, 10)
+                patched++
+            }
+            i++
+        }
+        assertEquals(1, patched)
+        Files.write(p, bytes)
+        val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+        assertEquals("bad-manifest.jar", failure.fileName)
+        assertTrue(failure.message!!.contains("'bad-manifest.jar'"), failure.message)
+        assertTrue(failure.message!!.contains("corrupt or not a valid archive"), failure.message)
+        assertTrue(failure.message!!.contains("Replace it or re-download it"), failure.message)
+        assertFalse(failure.message!!.contains("malformed mod metadata"), failure.message)
+        assertIs<ZipException>(failure.cause)
+        assertFalse(failure.message!!.contains(dir.toString()), failure.message)
+    }
+
+    @Test fun `malformed toml metadata names the jar and hides the metadata`() {
+        jar("a-good.jar", "modLoader=\"javafml\"")
+        jar("bad-toml.jar", "modLoader=\"javafml\"\nsecretToken = = \"hunter2\"")
+        val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+        assertEquals("bad-toml.jar", failure.fileName)
+        assertTrue(failure.message!!.contains("malformed mod metadata"), failure.message)
+        assertTrue(failure.message!!.contains("Replace it or re-download it"), failure.message)
+        assertNotNull(failure.cause)
+        assertFalse(failure.message!!.contains("hunter2") || failure.message!!.contains(dir.toString()), failure.message)
+    }
+
+    @Test fun `toml metadata with a wrong field type names the jar and keeps the cause`() {
+        jar("wrong-type.jar", "mods = 123")
+        val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+        assertEquals("wrong-type.jar", failure.fileName)
+        assertTrue(failure.message!!.contains("malformed mod metadata"), failure.message)
+        assertTrue(failure.message!!.contains("Replace it or re-download it"), failure.message)
+        assertIs<org.tomlj.TomlInvalidTypeException>(failure.cause)
+    }
+
+    @Test fun `oversized manifest keeps its limit error instead of malformed metadata`() {
+        val p = dir.resolve("big-manifest.jar")
+        ZipOutputStream(Files.newOutputStream(p)).use {
+            it.putNextEntry(ZipEntry("META-INF/neoforge.mods.toml"))
+            it.write("[[mods]]\nmodId=\"big\"\nversion=\"\${file.jarVersion}\"".toByteArray())
+            it.closeEntry()
+            it.putNextEntry(ZipEntry("META-INF/MANIFEST.MF"))
+            it.write(ByteArray(1048576 + 1) { 'a'.code.toByte() })
+            it.closeEntry()
+        }
+        val failure = assertFailsWith<IllegalArgumentException> { Scanner().scan(dir) }
+        assertEquals(IllegalArgumentException::class, failure::class)
+        assertEquals("Metadata exceeds limit", failure.message)
+    }
+
+    @Test fun `malformed fabric json metadata names the jar and hides the metadata`() {
+        val p = dir.resolve("bad-fabric.jar")
+        ZipOutputStream(Files.newOutputStream(p)).use {
+            it.putNextEntry(ZipEntry("fabric.mod.json"))
+            it.write("{\"id\": hunter2".toByteArray())
+            it.closeEntry()
+        }
+        val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+        assertEquals("bad-fabric.jar", failure.fileName)
+        assertTrue(failure.message!!.contains("malformed mod metadata"), failure.message)
+        assertFalse(failure.message!!.contains("hunter2"), failure.message)
+        assertNotNull(failure.cause)
+    }
+
+    @Test fun `crafted file name cannot inject lines or grow without bound`() {
+        val failure = JarScanException("evil\nINFO fake\r\u2028\u2029\u0085.jar" + "x".repeat(500), java.io.IOException("secret /home/user/token"))
+        val message = failure.message!!
+        assertTrue(message.none { it == '\n' || it == '\r' || it == '\u2028' || it == '\u2029' || it == '\u0085' }, message)
+        assertFalse(message.contains("secret"), message)
+        assertTrue(message.length < 400, message)
+    }
+
+    @Test fun `long names sharing a prefix stay distinguishable`() {
+        val prefix = "p".repeat(150)
+        val one = JarScanException("$prefix-1.0.0.jar", java.io.IOException("x"))
+        val two = JarScanException("$prefix-1.0.1.jar", java.io.IOException("x"))
+        assertNotEquals(one.message, two.message)
+        assertTrue(one.message!!.contains("-1.0.0.jar"), one.message)
+        assertTrue(two.message!!.contains("-1.0.1.jar"), two.message)
+    }
+
+    @Test fun `valid jars still scan in order with metadata and hashes`() {
+        val b = jar("b.jar", "modLoader=\"javafml\"\n[[mods]]\nmodId=\"bee\"\nversion=\"1\"")
+        val a = jar("a.jar", "modLoader=\"javafml\"\n[[mods]]\nmodId=\"ay\"\nversion=\"1\"")
+        val entries = Scanner().scan(dir)
+        assertEquals(listOf("a.jar", "b.jar"), entries.map { it.fileName })
+        assertEquals(listOf(fileHash(a), fileHash(b)), entries.map { it.sha512 })
+        assertEquals(listOf(listOf("ay"), listOf("bee")), entries.map { it.modIds })
+    }
+
     @Test fun `symlink cannot escape mods directory`() {
         val target = Files.createTempFile("outside", ".jar")
         try {

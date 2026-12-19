@@ -1,6 +1,11 @@
 package de.alexandermora.modsync.scanner
 
 import de.alexandermora.modsync.domain.*
+import org.tomlj.TomlInvalidTypeException
+import java.io.IOException
+import java.io.InputStream
+import java.io.UncheckedIOException
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -16,7 +21,19 @@ import java.util.zip.ZipFile
  * @property maxFiles Largest accepted number of JAR files.
  * @property curseForgeHashes Also compute the SHA-1 and CurseForge fingerprint of every JAR, which needs a second read.
  */
-class Scanner(private val maxJarBytes: Long = 512L * 1024 * 1024, private val maxFiles: Int = 10000, private val curseForgeHashes: Boolean = false) {
+class Scanner(
+    private val maxJarBytes: Long = 512L * 1024 * 1024,
+    private val maxFiles: Int = 10000,
+    private val curseForgeHashes: Boolean = false
+) {
+    private var openStream: (Path) -> InputStream = { Files.newInputStream(it, NOFOLLOW_LINKS) }
+
+    /** Test seam: same as the public constructor, with a replaceable file opener to simulate unreadable files. */
+    internal constructor(maxJarBytes: Long, maxFiles: Int, curseForgeHashes: Boolean, openStream: (Path) -> InputStream) :
+        this(maxJarBytes, maxFiles, curseForgeHashes) {
+        this.openStream = openStream
+    }
+
     /**
      * Scans the top-level `.jar` files of a mods directory.
      *
@@ -42,27 +59,32 @@ class Scanner(private val maxJarBytes: Long = 512L * 1024 * 1024, private val ma
         var metadataBytes = 0L
         val entries =
             paths.map { path ->
-                require(!Files.isSymbolicLink(path) && path.toRealPath().parent == root) { "Symlinks are not accepted" }
-                val before = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-                require(before.isRegularFile && before.size() <= maxJarBytes && safeFileName(path.fileName.toString())) { "Unsafe or oversized JAR" }
-                val hashes = hash(path)
                 val mods = mutableListOf<ModInfo>()
                 val metadata = mutableMapOf<String, String>()
                 val evidence = mutableListOf<Evidence>()
-                ZipFile(path.toFile()).use { zip ->
-                    require(zip.size() <= 100000) { "Archive has too many entries" }
-                    for (name in listOf("META-INF/neoforge.mods.toml", "META-INF/mods.toml", "fabric.mod.json", "META-INF/jarjar/metadata.json")) {
-                        val entry = zip.getEntry(name) ?: continue
-                        val bytes = readBounded(zip, entry)
-                        metadataBytes += bytes.size
-                        require(metadataBytes <= 2 * 1024 * 1024) { "Inventory metadata exceeds scanner memory budget" }
-                        val text = bytes.toString(Charsets.UTF_8)
-                        metadata[name] = text
-                        mods += ModMetadataParser.parse(name, text) { manifestVersion(zip) }
-                        evidence += Evidence("jar-metadata", name)
+                val (before, hashes) =
+                    reading(path) {
+                        require(!Files.isSymbolicLink(path) && path.toRealPath().parent == root) { "Symlinks are not accepted" }
+                        val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+                        require(attributes.isRegularFile && attributes.size() <= maxJarBytes && safeFileName(path.fileName.toString())) { "Unsafe or oversized JAR" }
+                        attributes to hash(path)
+                    }
+                reading(path) {
+                    ZipFile(path.toFile()).use { zip ->
+                        require(zip.size() <= 100000) { "Archive has too many entries" }
+                        for (name in listOf("META-INF/neoforge.mods.toml", "META-INF/mods.toml", "fabric.mod.json", "META-INF/jarjar/metadata.json")) {
+                            val entry = zip.getEntry(name) ?: continue
+                            val bytes = readBounded(zip, entry)
+                            metadataBytes += bytes.size
+                            require(metadataBytes <= 2 * 1024 * 1024) { "Inventory metadata exceeds scanner memory budget" }
+                            val text = bytes.toString(Charsets.UTF_8)
+                            metadata[name] = text
+                            mods += parseMetadata(path, name, text, zip)
+                            evidence += Evidence("jar-metadata", name)
+                        }
                     }
                 }
-                val after = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+                val after = reading(path) { Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS) }
                 require(before.size() == after.size() && before.lastModifiedTime() == after.lastModifiedTime() && before.fileKey() == after.fileKey()) { "JAR changed during scan; snapshot discarded" }
                 val distinctMods = mods.distinctBy { it.id }
                 ModEntry(
@@ -100,6 +122,48 @@ class Scanner(private val maxJarBytes: Long = 512L * 1024 * 1024, private val ma
     }
 
     /**
+     * Runs one read of a JAR and reports any I/O failure as a [JarScanException] that keeps the original cause.
+     *
+     * Validation failures (`require`) pass through unchanged.
+     *
+     * @param path JAR being read.
+     * @param block The read.
+     * @return Whatever [block] returns.
+     */
+    private fun <T> reading(path: Path, block: () -> T): T =
+        try {
+            block()
+        } catch (e: IOException) {
+            throw JarScanException(path.fileName.toString(), e)
+        } catch (e: UncheckedIOException) {
+            throw JarScanException(path.fileName.toString(), e)
+        }
+
+    /**
+     * Parses one metadata entry and reports malformed content as a [JarScanException] that keeps the parser failure as cause.
+     *
+     * Failures of the manifest lookup (limits, I/O) are not metadata problems and pass through unchanged.
+     */
+    private fun parseMetadata(path: Path, name: String, text: String, zip: ZipFile): List<ModInfo> {
+        var lookupFailure: IllegalArgumentException? = null
+        try {
+            return ModMetadataParser.parse(name, text) {
+                try {
+                    manifestVersion(zip)
+                } catch (e: IllegalArgumentException) {
+                    lookupFailure = e
+                    throw e
+                }
+            }
+        } catch (e: IllegalArgumentException) {
+            if (e === lookupFailure) throw e
+            throw JarScanException(path.fileName.toString(), e, malformedMetadata = true)
+        } catch (e: TomlInvalidTypeException) {
+            throw JarScanException(path.fileName.toString(), e, malformedMetadata = true)
+        }
+    }
+
+    /**
      * SHA-1, only to compare with what CurseForge publishes (it offers nothing stronger than SHA-1). It never
      * authorizes an install: SHA-512 stays the identity of the file.
      */
@@ -117,7 +181,7 @@ class Scanner(private val maxJarBytes: Long = 512L * 1024 * 1024, private val ma
         val sha1 = if (curseForgeHashes) curseForgeSha1() else null
         var total = 0L
         var kept = 0L
-        forEachChunk(path) { buffer, count ->
+        forEachChunk(path, openStream) { buffer, count ->
             total += count
             require(total <= maxJarBytes)
             sha512.update(buffer, 0, count)
@@ -128,7 +192,7 @@ class Scanner(private val maxJarBytes: Long = 512L * 1024 * 1024, private val ma
         }
         if (sha1 == null) return FileHashes(sha512.digest().toHex())
         val fingerprint = CurseForgeFingerprint(kept)
-        forEachChunk(path, fingerprint::update)
+        forEachChunk(path, openStream, fingerprint::update)
         return FileHashes(sha512.digest().toHex(), sha1.digest().toHex(), fingerprint.value())
     }
 
@@ -142,6 +206,9 @@ class Scanner(private val maxJarBytes: Long = 512L * 1024 * 1024, private val ma
     private fun readBounded(zip: ZipFile, entry: ZipEntry): ByteArray {
         require(entry.size in 0..MAX_METADATA_BYTES) { "Metadata exceeds limit" }
         val bytes = zip.getInputStream(entry).use { it.readNBytes(MAX_METADATA_BYTES + 1) }
+        if (bytes.size.toLong() != entry.size) {
+            throw java.util.zip.ZipException("Entry size does not match its declared uncompressed size")
+        }
         require(bytes.size <= MAX_METADATA_BYTES)
         return bytes
     }
@@ -174,6 +241,57 @@ fun fileHash(path: Path): String {
     return digest.digest().toHex()
 }
 
+/**
+ * A JAR in the mods directory could not be read.
+ *
+ * The message names only a sanitized, bounded file name and a recovery action, so it is safe to show on one
+ * line. The original exception stays available as [cause]. It is an [IllegalArgumentException] so existing
+ * handlers show the message and never mistake a local failure for an unavailable server.
+ *
+ * @property fileName Sanitized basename of the offending JAR.
+ */
+class JarScanException(rawFileName: String, cause: Throwable, malformedMetadata: Boolean = false) :
+    IllegalArgumentException(describe(rawFileName, cause, malformedMetadata), cause) {
+    val fileName: String = displayName(rawFileName)
+
+    private companion object {
+        // Accepted JAR names are at most 240 characters, so this keeps the full name (version suffix and extension) distinguishable.
+        const val MAX_NAME_CODE_POINTS = 240
+
+        fun displayName(raw: String): String {
+            val out = StringBuilder()
+            var count = 0
+            var index = 0
+            while (index < raw.length && count < MAX_NAME_CODE_POINTS) {
+                val cp = raw.codePointAt(index)
+                index += Character.charCount(cp)
+                val type = Character.getType(cp)
+                val unsafe =
+                    type == Character.CONTROL.toInt() || type == Character.FORMAT.toInt() || type == Character.LINE_SEPARATOR.toInt() ||
+                        type == Character.PARAGRAPH_SEPARATOR.toInt() || type == Character.SURROGATE.toInt() || type == Character.UNASSIGNED.toInt() ||
+                        type == Character.PRIVATE_USE.toInt() || cp == '\''.code
+                out.appendCodePoint(if (unsafe) '?'.code else cp)
+                count++
+            }
+            if (index < raw.length) out.append("...")
+            return out.toString()
+        }
+
+        fun describe(raw: String, cause: Throwable, malformedMetadata: Boolean): String {
+            val name = displayName(raw)
+            return if (malformedMetadata) {
+                "Mod JAR '$name' has malformed mod metadata. Replace it or re-download it, or move it out of the mods directory, then run again."
+            } else if (cause is AccessDeniedException) {
+                "Cannot read mod JAR '$name': permission denied. Check that the file is readable by the user running modsync, then run again."
+            } else if (cause is java.util.zip.ZipException) {
+                "Mod JAR '$name' is corrupt or not a valid archive. Replace it or re-download it, or move it out of the mods directory, then run again."
+            } else {
+                "Cannot read mod JAR '$name'. Check that the file exists and is readable, replace or re-download it if it is damaged, then run again."
+            }
+        }
+    }
+}
+
 /** Digests of one scanned file; the CurseForge ones are null unless the scanner was asked for them. */
 private class FileHashes(val sha512: String, val sha1: String? = null, val fingerprint: Long? = null)
 
@@ -181,12 +299,14 @@ private class FileHashes(val sha512: String, val sha1: String? = null, val finge
  * Streams a file in 64 KiB chunks without following symlinks.
  *
  * @param path File to read.
+ * @param open Opens the file for reading; replaceable so tests can simulate unreadable files deterministically.
  * @param consume Receives the buffer and how many bytes of it are valid.
  */
 private fun forEachChunk(
     path: Path,
+    open: (Path) -> InputStream = { Files.newInputStream(it, NOFOLLOW_LINKS) },
     consume: (ByteArray, Int) -> Unit
-) = Files.newInputStream(path, NOFOLLOW_LINKS).use { input ->
+) = open(path).use { input ->
     val buffer = ByteArray(65536)
     while (true) {
         val count = input.read(buffer)

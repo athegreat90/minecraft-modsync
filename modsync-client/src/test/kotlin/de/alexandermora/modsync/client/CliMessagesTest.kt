@@ -138,6 +138,22 @@ class CliMessagesTest {
         )
     }
 
+    /** A corrupt JAR fails `mods scan` and `sync plan` with its basename and a recovery action, and plans nothing. */
+    @Test
+    fun corruptJarIsActionable() {
+        val serverId = UUID.randomUUID().toString()
+        val manifest = Manifest(serverId, 1, "1.21.1", "neoforge", null, emptyList(), "2026-01-01T00:00:00Z", "d")
+        startServer { path -> if (path.endsWith("/manifest")) wire.encodeToString(Manifest.serializer(), manifest) else "[]" }
+        Files.writeString(Files.createDirectories(instance.resolve("mods")).resolve("broken.jar"), "broken")
+        val plan = home.resolve("plan.json")
+        val scan = cli("mods", "scan", "--instance", "main")
+        assertFails(scan, "'broken.jar'", "Replace it or re-download it")
+        assertFalse(scan.third.contains(home.toString()), scan.third)
+        assertFails(cli("sync", "plan", "--instance", "main", "--server", serverId, "--out", plan.toString()), "'broken.jar'", "Replace it or re-download it")
+        assertFalse(Files.exists(plan))
+        assertFails(cli("sync", "cached", "--server", serverId), "Nothing is cached")
+    }
+
     /** A blocked plan file is refused with and without `--dry-run`, saying how to recover. */
     @Test
     fun syncApplyBlockedPlan() {
