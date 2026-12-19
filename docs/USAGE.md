@@ -354,6 +354,10 @@ modsync doctor
 modsync interactive --tui-home DIR   # JLine TUI from modsync-client-tui (or env MODSYNC_TUI_HOME); needs Java 25
 ```
 
+Importing a profile answers `503` when it cannot be stored right now; nothing is saved and running the same import again is safe. The JSON body names the reason: `PROVIDER_UNAVAILABLE` (Modrinth cannot be asked; try again later) or `PROFILE_SAVE_BUSY` (other saves kept colliding with it; wait the `Retry-After` seconds, normally 1). A profile id that belongs to another user is refused with `409`. So is a profile listing two projects whose ids differ only in letter case (code `PROFILE_PROJECT_ID_COLLISION`): the server stores project ids as one key in that case, so remove one of the two artifacts and import again; nothing was saved. While the server is in maintenance mode every change, imports included, answers a plain `503` without that body or `Retry-After`. The CLI currently prints only the HTTP status of a failed request, not the code.
+
+Profile ids are UUIDs in their full 36-character form (`8-4-4-4-12` hex digits). Upper-case letters are accepted in the request path and stored lower-case, so both spellings are the same profile, but the `id` inside the imported profile must be the lower-case form (otherwise `400`); shortened forms such as `1-1-4000-8000-1` are refused with `400`.
+
 ## 6. End-to-end example
 
 | # | Who | Command |

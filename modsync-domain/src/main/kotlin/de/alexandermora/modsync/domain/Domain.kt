@@ -115,6 +115,18 @@ import java.util.UUID
  */
 @Serializable data class PersonalProfile(val id: String, val name: String, val artifacts: List<Artifact>)
 /**
+ * The personal artifacts of a plan that none of the user's current profiles authorizes.
+ *
+ * An artifact is authorized only when a profile lists exactly that artifact: same project, version, file, hash and
+ * metadata, as the server stored it.
+ *
+ * @param personal Client-only artifacts a plan would install.
+ * @param profiles The user's profiles as the server returns them now.
+ * @return The artifacts no profile lists, in plan order; empty when all are authorized.
+ */
+fun unauthorizedPersonalArtifacts(personal: List<Artifact>, profiles: List<PersonalProfile>): List<Artifact> =
+    personal.filter { artifact -> profiles.none { artifact in it.artifacts } }
+/**
  * One step of a sync plan.
  *
  * @property kind Action to perform.

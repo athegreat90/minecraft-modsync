@@ -9,6 +9,19 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 ### Fixed
 
 - Opening My mods directly, reloading it or opening it in a new tab now loads the dashboard at `/ui/user-created` for signed-in administrators.
+- Saving personal profiles at the same time no longer fails with HTTP 500 (MariaDB deadlocks). A new profile is now inserted without first locking the empty spot of its id, its artifact rows are no longer deleted before they exist, and a write chosen as a deadlock victim is replayed up to twice in a fresh transaction. Ownership never moves: a profile id that another user created first is refused with `409`.
+- Saving a personal profile no longer holds a database lock or connection while Modrinth is asked: every artifact is checked first, then the profile, its artifact rows and the audit event are written in one short transaction.
+- One profile has one id. A personal profile id in upper case is the same profile as its lower-case spelling and is stored lower-case; shortened UUID spellings (`1-1-4000-8000-1`), which used to create separate rows, are refused with `400`. Rows already stored under such a spelling are listed as before but can no longer be updated.
+- A mod the administrator registered as user-created is no longer sent to Modrinth by a profile import while earlier artifacts are being looked up: the registry is checked before Modrinth is contacted and again right before each batch of at most 100 hashes is sent, besides the final check before anything is stored.
+- A profile save that failed with an unknown commit outcome (lost connection), a failed rollback or a constraint violation is no longer replayed when a deadlock also appears in its cause chain.
+- Replacing a personal profile whose stored artifact rows no longer matched its payload (rows left over by an older version or a manual change, or a payload that no longer decodes) now stores exactly the new artifacts; such a profile can again be replaced by its owner.
+- Replacing personal profiles whose ids sort next to each other at the same time deadlocks far less often in MariaDB (none in our local tests, against several per hundred saves before; a deadlock is still replayed). A replacement now deletes its previous artifact rows by exact key, so a healthy profile no longer locks the neighbouring profile's rows (a profile whose rows do not match its payload, or a save that read an outdated row count, still deletes by profile id); isolation and retries are unchanged.
+- A personal profile listing two project ids that differ only in letter case (for example `CaseX` and `casex`) no longer fails with HTTP 500. It is refused with `409` and the JSON code `PROFILE_PROJECT_ID_COLLISION`, the stored profile stays as it was, and project ids are still stored exactly as sent. No schema change.
+
+### Changed
+
+- A personal profile save with artifacts no longer opens two extra read-only database transactions. The ownership and user-created checks before Modrinth is asked, and the check before each batch of hashes, are now single statements, which saves about ten statements per save with one hash batch (an uncontended 3-artifact replacement sends 18 instead of 28). Every check still runs where it did before.
+- `PUT /api/v1/personal/{id}` answers `503` with a JSON `Failure` body instead of `500` when Modrinth cannot be asked (`PROVIDER_UNAVAILABLE`), and `503` with `Retry-After: 1` when the save kept colliding with other saves or waited too long for a lock (`PROFILE_SAVE_BUSY`). Nothing is stored in either case, and repeating the request is safe. Documented in the OpenAPI contract. No schema change; nothing to migrate.
 
 ## [0.22.1] - 2026-12-13
 
