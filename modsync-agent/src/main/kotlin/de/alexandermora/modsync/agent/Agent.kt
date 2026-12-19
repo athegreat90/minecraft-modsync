@@ -400,11 +400,27 @@ class Agent : Runnable {
 fun main(args: Array<String>) {
     val cli = CommandLine(Agent())
     cli.setExecutionExceptionHandler { ex, _, _ ->
-        logger.error { "Agent command failed: ${ex.javaClass.simpleName}; inspect configuration and server status" }
+        logger.error { commandFailureLine(ex) }
         1
     }
     exitProcess(cli.execute(*args))
 }
+
+/**
+ * Builds the log line for a failed one-shot agent command.
+ *
+ * A corrupt or unreadable JAR carries a sanitized, actionable message and is shown as is; every other failure
+ * stays generic so no internal detail leaks.
+ *
+ * @param error Why the command failed.
+ * @return One line for the log.
+ */
+internal fun commandFailureLine(error: Throwable): String =
+    if (error is JarScanException) {
+        "Agent command failed: ${error.message}"
+    } else {
+        "Agent command failed: ${error.javaClass.simpleName}; inspect configuration and server status"
+    }
 
 /**
  * Builds the log line for a failed step of the agent loop.
@@ -416,6 +432,9 @@ fun main(args: Array<String>) {
 internal fun failureLine(what: String, error: Exception): Pair<Boolean, String> =
     if (isServerUnavailable(error)) {
         true to "$what: server unavailable, retrying (${failureReason(error)})"
+    } else if (error is JarScanException) {
+        // Already sanitized, single-line and bounded; failureReason would cut the recovery action at 300 characters.
+        false to "$what: JarScanException: ${error.message}"
     } else {
         false to "$what: ${failureReason(error)}"
     }
