@@ -119,6 +119,10 @@ def build():
         operation={'operationId':method.lower()+'_'+re.sub(r'[^a-zA-Z0-9]+','_',path).strip('_'),'x-authority':role,'security':[] if role=='public' else [{'bearerAuth':[]}], 'responses':{'200':{'description':'Success','content':{'application/json':{'schema':schema}}}}}
         for code,description in [(400,'Invalid request'),(401,'Authentication required or invalid'),(403,'Insufficient authority'),(404,'Resource not found'),(409,'Conflict, stale ownership, snapshot or manifest'),(413,'Request exceeds limit'),(426,'Protocol or minimum version incompatible'),(429,'Rate limit exceeded'),(503,'Maintenance or dependency unavailable')]:
             operation['responses'][str(code)]={'description':description}
+        if path=='personal/{id}':  # the only operation with typed 409 and 503 bodies so far
+            standard_error={'type':'object','description':"Spring's standard error body",'properties':{'timestamp':{'type':'string'},'status':{'type':'integer'},'error':{'type':'string'},'path':{'type':'string'}},'additionalProperties':True}
+            operation['responses']['409']={'description':"Conflict. The id belongs to another user, or an artifact is refused: Spring's standard error body. Two artifacts whose project ids the server stores as one key (they differ only in letter case): a Failure body with code PROFILE_PROJECT_ID_COLLISION. Nothing is stored and repeating the same request fails the same way",'content':{'application/json':{'schema':{'anyOf':[model_schema('Failure'),standard_error]}}}}
+            operation['responses']['503']={'description':'Modrinth unavailable (code PROVIDER_UNAVAILABLE); or the save kept colliding with concurrent saves or waited too long for a lock and was rolled back (code PROFILE_SAVE_BUSY, retry after Retry-After seconds). Maintenance mode also answers 503, from the request filter, without a Failure body or Retry-After','headers':{'Retry-After':{'description':'Seconds to wait before retrying; sent with PROFILE_SAVE_BUSY','schema':{'type':'integer'}}},'content':{'application/json':{'schema':model_schema('Failure')}}}
         parameters=[]
         if path!='info':
             parameters += [{'name':'X-ModSync-Protocol','in':'header','required':True,'schema':{'type':'integer','enum':[1]}},{'name':'X-ModSync-Version','in':'header','required':True,'schema':{'type':'string','example':'0.2.0'}}]
@@ -128,7 +132,7 @@ def build():
         if parameters: operation['parameters']=parameters
         if request: operation['requestBody']={'required':True,'content':{'application/json':{'schema':model_schema(request)}}}
         paths.setdefault('/api/v1/'+path,{})[method.lower()]=operation
-    return {'openapi':'3.1.0','info':{'title':'Minecraft ModSync API','version':'0.22.2','description':'Protocol 1; staged snapshots and immutable manifests. Administrator/user/agent scopes are described per operation.'},'paths':paths,'components':{'securitySchemes':{'bearerAuth':{'type':'http','scheme':'bearer'}},'schemas':schemas()}}
+    return {'openapi':'3.1.0','info':{'title':'Minecraft ModSync API','version':'0.22.3','description':'Protocol 1; staged snapshots and immutable manifests. Administrator/user/agent scopes are described per operation.'},'paths':paths,'components':{'securitySchemes':{'bearerAuth':{'type':'http','scheme':'bearer'}},'schemas':schemas()}}
 
 def main():
     path=ROOT/'docs/architecture/openapi.json'

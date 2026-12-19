@@ -316,7 +316,7 @@ class Client: Runnable {
         require(current == plan.manifest) { "Published manifest changed; generate a new plan" }
         val profiles=wire.decodeFromString<List<PersonalProfile>>(api.request("/api/v1/personal"))
         val personal=plan.operations.mapNotNull { it.artifact }.filter { it.classification == Classification.CLIENT_ONLY }
-        require(personal.all { a -> profiles.any { a in it.artifacts } }) { "Personal artifacts are no longer authorized" }
+        require(unauthorizedPersonalArtifacts(personal, profiles).isEmpty()) { "Personal artifacts are no longer authorized" }
         if (dry) { plan.operations.forEach(::println); return }
         Installer(root.instance(instance)).apply(plan)
         runCatching { api.request("/api/v1/sync/reports", "POST", wire.encodeToString(SyncReport(current.serverId,current.revision,"SUCCESS"))) }

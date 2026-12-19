@@ -31,6 +31,17 @@ object SharedMariaDb {
             }
     }
 
+    /**
+     * Whether [jdbcUrl] is the URL of a database this object created in its own container during this run.
+     *
+     * @param jdbcUrl URL to check.
+     * @return True only for a URL [forClass] returned.
+     */
+    fun issued(jdbcUrl: String): Boolean = perClass.values.any { it.jdbcUrl == jdbcUrl }
+
+    /** The host name the container's MariaDB reports as `@@hostname` (the container id), to recognise the server behind a URL. */
+    val serverHostname: String get() = checkNotNull(container.containerInfo.config.hostName) { "the test container reports no host name" }
+
     /** Returns an isolated database dedicated to [owner]. */
     fun forClass(owner: Class<*>): IsolatedDb =
         perClass.computeIfAbsent(owner) {

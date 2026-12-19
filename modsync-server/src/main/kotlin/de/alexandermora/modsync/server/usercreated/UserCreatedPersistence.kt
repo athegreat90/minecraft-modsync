@@ -165,12 +165,12 @@ interface UserCreatedRepository : JpaRepository<UserCreatedEntity, Long> {
     fun countByEnabledTrue(): Long
 
     /**
-     * Tells whether an enabled registration last matched exactly this file, on any server.
+     * Tells whether an enabled registration last matched any of these files, on any server.
      *
-     * @param lastSeenSha512 File hash.
+     * @param lastSeenSha512 File hashes; never empty.
      * @return Whether one did.
      */
-    fun existsByEnabledTrueAndLastSeenSha512(lastSeenSha512: String): Boolean
+    fun existsByEnabledTrueAndLastSeenSha512In(lastSeenSha512: Collection<String>): Boolean
 
     /**
      * Reads the registration with an identity in a scope.

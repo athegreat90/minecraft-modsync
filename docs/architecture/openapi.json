@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Minecraft ModSync API",
-    "version": "0.22.2",
+    "version": "0.22.3",
     "description": "Protocol 1; staged snapshots and immutable manifests. Administrator/user/agent scopes are described per operation."
   },
   "paths": {
@@ -2307,7 +2307,37 @@
             "description": "Resource not found"
           },
           "409": {
-            "description": "Conflict, stale ownership, snapshot or manifest"
+            "description": "Conflict. The id belongs to another user, or an artifact is refused: Spring's standard error body. Two artifacts whose project ids the server stores as one key (they differ only in letter case): a Failure body with code PROFILE_PROJECT_ID_COLLISION. Nothing is stored and repeating the same request fails the same way",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Failure"
+                    },
+                    {
+                      "type": "object",
+                      "description": "Spring's standard error body",
+                      "properties": {
+                        "timestamp": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "integer"
+                        },
+                        "error": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": true
+                    }
+                  ]
+                }
+              }
+            }
           },
           "413": {
             "description": "Request exceeds limit"
@@ -2319,7 +2349,22 @@
             "description": "Rate limit exceeded"
           },
           "503": {
-            "description": "Maintenance or dependency unavailable"
+            "description": "Modrinth unavailable (code PROVIDER_UNAVAILABLE); or the save kept colliding with concurrent saves or waited too long for a lock and was rolled back (code PROFILE_SAVE_BUSY, retry after Retry-After seconds). Maintenance mode also answers 503, from the request filter, without a Failure body or Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying; sent with PROFILE_SAVE_BUSY",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
           }
         },
         "parameters": [

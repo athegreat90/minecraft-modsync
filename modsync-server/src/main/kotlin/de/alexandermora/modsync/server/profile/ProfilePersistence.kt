@@ -66,12 +66,24 @@ class PersonalProfileMod(
     /**
      * Row-locks a profile so concurrent saves of the same profile serialize.
      *
+     * Call it only for a profile known to exist: on an absent id MariaDB locks the gap where the id would go, and two
+     * creates holding the same gap deadlock as soon as both insert.
+     *
      * @param id Profile UUID.
      * @return The locked profile, or null.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from PersonalProfileEntity p where p.id = :id")
     fun lockById(id: String): PersonalProfileEntity?
+
+    /**
+     * The owner of a profile without loading the profile: a plain, non-locking read of one column.
+     *
+     * @param id Profile UUID.
+     * @return The owner's UUID, or null when the profile does not exist.
+     */
+    @Query("select p.userId from PersonalProfileEntity p where p.id = :id")
+    fun findOwnerById(id: String): String?
 
     /**
      * Lists a user's profiles sorted by name.
@@ -93,4 +105,28 @@ class PersonalProfileMod(
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from PersonalProfileMod m where m.profileId = :profile")
     fun deleteByProfile(profile: String): Int
+
+    /**
+     * Deletes the named artifact rows of a profile by full primary key. Each existing row is locked alone; unlike
+     * [deleteByProfile], no gap is locked, so a neighbouring profile can still insert next to these rows.
+     *
+     * @param profile Profile UUID.
+     * @param projects Project ids whose rows are removed; all of them should exist.
+     * @return Number of rows removed.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from PersonalProfileMod m where m.profileId = :profile and m.projectId in :projects")
+    fun deleteProjects(
+        profile: String,
+        projects: Collection<String>
+    ): Int
+
+    /**
+     * Counts a profile's artifact rows as the transaction's snapshot sees them, without locking anything: a plain
+     * consistent read, so no row or gap lock is taken next to a neighbouring profile.
+     *
+     * @param profileId Profile UUID.
+     * @return Number of rows visible to the snapshot.
+     */
+    fun countByProfileId(profileId: String): Long
 }
