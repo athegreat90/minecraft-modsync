@@ -8,6 +8,7 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ### Fixed
 
+- A provider's `429` or `5xx` answer is now acted on as soon as its headers arrive: a slow, failing or oversized error body can no longer hide the status, delay or retry, and concurrent rate-limit resets and queued or interrupted requests are counted and delayed correctly.
 - Scanning mods or planning a sync now identifies the unreadable, corrupt, or malformed JAR by its filename and explains how to recover, without exposing local paths or leaving a partial scan or plan.
 
 - Opening My mods directly, reloading it or opening it in a new tab now loads the dashboard at `/ui/user-created` for signed-in administrators.
