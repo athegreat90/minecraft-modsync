@@ -1,21 +1,29 @@
 package de.alexandermora.modsync.protocol
 
 import kotlinx.serialization.json.JsonElement
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
+import java.nio.ByteBuffer
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Flow
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.LongAdder
 import kotlin.random.Random
 
 /** User agent ModSync identifies itself with to mod providers. */
-const val PROVIDER_USER_AGENT = "Minecraft-ModSync/0.22.4 (self-hosted mod inventory)"
+const val PROVIDER_USER_AGENT = "Minecraft-ModSync/0.22.5 (self-hosted mod inventory)"
 
 /** How long a provider answer is reused. */
 const val PROVIDER_CACHE_MILLIS = 3_600_000L
@@ -69,6 +77,38 @@ class ProviderServerError(
     val status: Int,
     val retryAfterSeconds: Long? = null
 ) : IOException(message)
+
+/** Leaves five seconds of the 45-second foreground limit for non-provider work. */
+const val FOREGROUND_BUDGET_MILLIS = 40_000L
+
+/** Opt-in monotonic deadline shared by synchronous provider calls on this thread. */
+object ProviderBudget {
+    private val deadline = ThreadLocal<Long?>()
+
+    /**
+     * Runs [block] under the earlier of the enclosing deadline and [millis] from now.
+     * This bounds provider waits, not arbitrary work in the block.
+     */
+    fun <T> within(
+        millis: Long = FOREGROUND_BUDGET_MILLIS,
+        block: () -> T
+    ): T {
+        require(millis in 0..Long.MAX_VALUE / 1_000_000)
+        val outer = deadline.get()
+        val own = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis)
+        deadline.set(if (outer != null && outer - own < 0) outer else own)
+        try {
+            return block()
+        } finally {
+            if (outer == null) deadline.remove() else deadline.set(outer)
+        }
+    }
+
+    /** Milliseconds left for provider work, or null outside a budget. */
+    fun remainingMillis(): Long? = remainingNanos()?.let { TimeUnit.NANOSECONDS.toMillis(it) }
+
+    internal fun remainingNanos(): Long? = deadline.get()?.let { (it - System.nanoTime()).coerceAtLeast(0) }
+}
 
 /**
  * A provider answered with an error status that retrying cannot fix.
@@ -147,7 +187,8 @@ class TtlCache<V : Any>(
  *
  * Redirects are never followed, so no header is forwarded elsewhere, and responses are capped at 8 MiB. At most four
  * requests run at once; 429, 5xx and I/O failures are retried with jittered backoff, honouring `Retry-After`, and then
- * reported as unavailable. When the provider reports no remaining requests, later calls wait for the announced reset.
+ * reported as unavailable. Each exchange, including the body, has at most 30 seconds. [ProviderBudget] can bound
+ * all attempts and queue waits together. When the provider reports no remaining requests, later calls wait for the announced reset.
  *
  * @property provider Provider name used in error messages.
  * @property endpoint Base URI, ending in a slash.
@@ -235,9 +276,14 @@ class ProviderHttp(
         repeat(ATTEMPTS) { attempt ->
             var delay = FIRST_DELAY_MILLIS shl attempt
             try {
-                val reply = exchange(path, body)
+                val reply = exchange(path, body, failure)
                 if (reply.status !in SUCCESS) failures.increment()
                 if (reply.status != TOO_MANY_REQUESTS && reply.status < SERVER_ERROR) {
+                    if (reply.body == null) {
+                        require(reply.status in SUCCESS)
+                        failures.increment()
+                        throw unavailable("$provider response too large", null)
+                    }
                     if (reply.status !in SUCCESS) throw ProviderHttpError(reply.status, "$provider HTTP ${reply.status}")
                     return wire.parseToJsonElement(reply.body)
                 }
@@ -250,10 +296,16 @@ class ProviderHttp(
                         ProviderServerError(reason, reply.status, reply.retryAfterSeconds)
                     }
             } catch (error: IOException) {
-                failures.increment()
                 failure = error
             }
-            if (attempt < ATTEMPTS - 1) Thread.sleep(delay + Random.nextLong(JITTER_MILLIS))
+            if (attempt < ATTEMPTS - 1) {
+                val pause = delay + Random.nextLong(JITTER_MILLIS)
+                cooldownNanos(failure)
+                if (pause >= (ProviderBudget.remainingMillis() ?: Long.MAX_VALUE)) {
+                    throw unavailable("$provider temporarily unavailable", failure)
+                }
+                Thread.sleep(pause)
+            }
         }
         throw unavailable("$provider temporarily unavailable", failure)
     }
@@ -261,67 +313,148 @@ class ProviderHttp(
     /** One HTTP answer: status, body and the bounded `Retry-After` seconds, if any. */
     private class Reply(
         val status: Int,
-        val body: String,
+        val body: String?,
         val retryAfterSeconds: Long?
     )
 
     /** Nanoseconds since this client was created; monotonic. */
     private fun elapsed() = System.nanoTime() - origin
 
+    /** A reset beyond the workflow deadline cannot be waited out, even when the local retry delay fits. */
+    private fun cooldownNanos(previous: Throwable?): Long {
+        val wait = resumeAt.get() - elapsed()
+        val remaining = ProviderBudget.remainingNanos() ?: return wait
+        if (wait <= 0 || wait < remaining) return wait
+        val seconds = TimeUnit.NANOSECONDS.toSeconds(wait - 1) + 1
+        val cause =
+            when {
+                previous is ProviderServerError -> previous
+                previous is ProviderRateLimited && (previous.retryAfterSeconds ?: 0) >= seconds -> previous
+                else -> ProviderRateLimited("$provider is rate limited", seconds)
+            }
+        throw unavailable("$provider temporarily unavailable", cause)
+    }
+
+    private fun expired() = unavailable("$provider temporarily unavailable", HttpTimeoutException("Provider deadline expired"))
+
     /** Takes a slot once the shared cooldown is over; the slot is not held while waiting, and nothing leaks on interrupt. */
-    private fun admit() {
+    private fun admit(previous: Throwable?) {
         while (true) {
-            val wait = resumeAt.get() - elapsed()
+            val wait = cooldownNanos(previous)
             if (wait > 0) TimeUnit.NANOSECONDS.sleep(wait)
-            slots.acquire()
+            val remaining = ProviderBudget.remainingNanos()
+            if (remaining == null) {
+                slots.acquire()
+            } else if (remaining == 0L || !slots.tryAcquire(remaining, TimeUnit.NANOSECONDS)) {
+                throw expired()
+            }
             if (resumeAt.get() <= elapsed()) return
             slots.release()
         }
     }
 
-    /**
-     * One HTTP exchange. Status and rate-limit headers count on arrival; the body of a retryable error is never read,
-     * so a slow, failing or oversized one cannot replace them.
-     */
+    /** Collects a body of at most [MAX_RESPONSE_BYTES]; any more cancels the transfer and completes with null. */
+    private class BoundedBody(
+        private val ignore: Boolean
+    ) : HttpResponse.BodySubscriber<ByteArray?> {
+        private val collected = ByteArrayOutputStream()
+        private val body = CompletableFuture<ByteArray?>()
+        private var subscription: Flow.Subscription? = null
+
+        override fun onSubscribe(subscription: Flow.Subscription) {
+            this.subscription = subscription
+            if (ignore) {
+                body.complete(ByteArray(0))
+                subscription.cancel()
+            } else {
+                subscription.request(Long.MAX_VALUE)
+            }
+        }
+
+        override fun onNext(item: List<ByteBuffer>) {
+            for (buffer in item) {
+                if (buffer.remaining() > MAX_RESPONSE_BYTES - collected.size()) {
+                    body.complete(null)
+                    subscription?.cancel()
+                    return
+                }
+                collected.write(ByteArray(buffer.remaining()).also(buffer::get))
+            }
+        }
+
+        override fun onError(throwable: Throwable) {
+            body.completeExceptionally(throwable)
+        }
+
+        override fun onComplete() {
+            body.complete(collected.toByteArray())
+        }
+
+        override fun getBody(): CompletionStage<ByteArray?> = body
+    }
+
+    /** Apply reset headers immediately. Retryable errors need no body at all. */
+    private fun response(info: HttpResponse.ResponseInfo): HttpResponse.BodySubscriber<Reply> {
+        val answered = info.headers()
+
+        fun seconds(name: String) =
+            answered
+                .firstValue(name)
+                .orElse("")
+                .toLongOrNull()
+                ?.coerceIn(1, MAX_WAIT_SECONDS)
+
+        val status = info.statusCode()
+        if (answered.firstValue("X-Ratelimit-Remaining").orElse("") == "0") {
+            seconds("X-Ratelimit-Reset")?.let {
+                val until = elapsed() + TimeUnit.SECONDS.toNanos(it)
+                resumeAt.updateAndGet { current -> maxOf(current, until) }
+            }
+        }
+        val retryAfter = seconds("Retry-After")
+        val body = BoundedBody(status == TOO_MANY_REQUESTS || status >= SERVER_ERROR)
+        return HttpResponse.BodySubscribers.mapping(body) { bytes ->
+            Reply(status, bytes?.toString(Charsets.UTF_8), retryAfter)
+        }
+    }
+
+    /** Cancel unfinished transfers on interrupt or timeout, including after the headers arrived. */
+    private fun await(
+        pending: CompletableFuture<HttpResponse<Reply>>,
+        started: Long,
+        timeout: Long
+    ): Reply =
+        try {
+            pending.get(timeout - (System.nanoTime() - started), TimeUnit.NANOSECONDS).body()
+        } catch (error: TimeoutException) {
+            throw HttpTimeoutException("$provider did not answer in time").apply { initCause(error) }
+        } catch (error: ExecutionException) {
+            throw error.cause?.takeIf { it is IOException || it is RuntimeException } ?: IOException("$provider request failed", error)
+        } finally {
+            pending.cancel(true)
+        }
+
     private fun exchange(
         path: String,
-        body: String?
+        body: String?,
+        previous: Throwable?
     ): Reply {
-        val builder = HttpRequest.newBuilder(endpoint.resolve(path)).timeout(Duration.ofSeconds(30))
+        val builder = HttpRequest.newBuilder(endpoint.resolve(path))
         headers.forEach { (name, value) -> builder.header(name, value) }
         if (body != null) builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body))
-        admit()
+        admit(previous)
         try {
+            val started = System.nanoTime()
+            val timeout = minOf(ProviderBudget.remainingNanos() ?: Long.MAX_VALUE, TimeUnit.SECONDS.toNanos(30))
+            if (timeout <= 0) throw expired()
+            val request = builder.timeout(Duration.ofNanos(timeout)).build()
+            if (System.nanoTime() - started >= timeout) throw expired()
+            val pending = http.sendAsync(request, ::response)
             requests.increment()
-            val response = http.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream())
-            val answered = response.headers()
-
-            fun seconds(name: String) =
-                answered
-                    .firstValue(name)
-                    .orElse("")
-                    .toLongOrNull()
-                    ?.coerceIn(1, MAX_WAIT_SECONDS)
-
-            val status = response.statusCode()
-            if (answered.firstValue("X-Ratelimit-Remaining").orElse("") == "0") {
-                seconds("X-Ratelimit-Reset")?.let {
-                    val until = elapsed() + TimeUnit.SECONDS.toNanos(it)
-                    resumeAt.updateAndGet { current -> maxOf(current, until) }
-                }
-            }
-            val retryAfter = seconds("Retry-After")
-            if (status == TOO_MANY_REQUESTS || status >= SERVER_ERROR) {
-                try {
-                    response.body().close()
-                } catch (_: IOException) {
-                    // Only status and headers matter here.
-                }
-                return Reply(status, "", retryAfter)
-            }
-            val bytes = response.body().use { it.readNBytes(MAX_RESPONSE_BYTES + 1) }
-            require(bytes.size <= MAX_RESPONSE_BYTES)
-            return Reply(status, bytes.toString(Charsets.UTF_8), retryAfter)
+            return await(pending, started, timeout)
+        } catch (error: IOException) {
+            failures.increment()
+            throw error
         } finally {
             slots.release()
         }
