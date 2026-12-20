@@ -979,3 +979,9 @@ Keep explicit Spring shell mappings so unknown API and asset requests retain the
 - Scope: only retryable 429/5xx transport, the shared cooldown and the request stats in `ProviderHttp`; ordinary 4xx (including oversized), redirects, success parsing/cache, the 8 MiB limit, 4 attempts, backoff and jitter and the cap of 4 concurrent requests are unchanged. No overall request budget or endpoint bound is claimed.
 - Decision: status and rate-limit headers are processed on arrival (`ofInputStream`) and the body of a 429/5xx is closed unread, so a stalled, failing or oversized error body cannot replace them (it used to throw `IllegalArgumentException` or stall). `ProviderRateLimited` keeps its `(String)` constructor via `@JvmOverloads` and gains a nullable `retryAfterSeconds` (1..60).
 - Cooldown: kept on a monotonic clock and only raised (atomic max), so a shorter reset never shortens a longer one; it is rechecked after a slot is taken, and the slot is released while waiting. The request's own `Retry-After` sleep stays separate from it. A request counts only when actually sent, so an interrupted queued request is not counted.
+
+## 2026-12-20 - Bounded provider exchanges (0.22.5)
+
+- Each exchange has a 30-second ceiling through body completion. Interrupts and timeouts cancel unfinished transfers. The subscriber handles retryable statuses on headers and caps other bodies at 8 MiB; oversized successes fail without entering the cache.
+- `ProviderBudget.within` opts synchronous workflows into one monotonic deadline (40 seconds by default), including queue, cooldown and retry waits. Nested scopes can only shorten it. An expired wait sends and counts no request.
+- No endpoint opts in yet. REST mapping, provider-specific validation and publication recovery remain separate changes.

@@ -13,6 +13,7 @@ import org.junit.jupiter.params.provider.ValueSource
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.URI
+import java.net.http.HttpTimeoutException
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
@@ -342,6 +343,142 @@ class ProviderHttpTest {
         assertEquals(ProviderHttpStats(4, 4), http.stats())
         assertEquals(wire.parseToJsonElement(OK_BODY), http.get("thing"))
         assertNotNull(http.cached("thing"))
+    }
+
+    @Test
+    fun aSuccessfulResponseAtTheCapIsAccepted() {
+        replies += Scripted(200, "\"" + "x".repeat(8 * 1024 * 1024 - 2) + "\"")
+        assertNotNull(http.get("thing"))
+        assertEquals(ProviderHttpStats(1, 0), http.stats())
+    }
+
+    @Test
+    fun anOversizedSuccessIsAnUncachedOutageAndTheSameLookupRecovers() {
+        replies += Scripted(200, "x".repeat(OVERSIZED_BYTES))
+        replies += Scripted(200)
+        assertFailsWith<ProviderUnavailable> { http.get("thing") }
+        assertEquals(ProviderHttpStats(1, 1), http.stats())
+        assertNull(http.cached("thing"))
+        assertEquals(wire.parseToJsonElement(OK_BODY), http.get("thing"))
+    }
+
+    @Test
+    fun nestedBudgetsShareTimeAndUnwindAfterFailure() {
+        assertNull(ProviderBudget.remainingMillis())
+        ProviderBudget.within(5_000) {
+            ProviderBudget.within(60_000) { assertTrue(ProviderBudget.remainingMillis()!! <= 5_000) }
+            assertFailsWith<IllegalStateException> {
+                ProviderBudget.within(100) {
+                    assertTrue(ProviderBudget.remainingMillis()!! <= 100)
+                    error("stop")
+                }
+            }
+            assertTrue(ProviderBudget.remainingMillis()!! > 100)
+        }
+        assertNull(ProviderBudget.remainingMillis())
+    }
+
+    private fun outage(millis: Long) =
+        assertFailsWith<ProviderUnavailable> { ProviderBudget.within(millis) { http.get("busy") } }
+
+    @ParameterizedTest
+    @CsvSource("429,", "503,", "429, 10", "503, 10", "503, 60")
+    fun aLongRetryDelayEndsTheWorkflowWithoutAnotherSend(
+        status: Int,
+        reset: Long?
+    ) {
+        val headers = reset?.let { exhausted(it) }.orEmpty() + ("Retry-After" to "60")
+        replies += Scripted(status, headers = headers)
+        val cause = outage(5_000).cause
+        if (status == 429) {
+            assertEquals(60L, assertIs<ProviderRateLimited>(cause).retryAfterSeconds)
+        } else {
+            assertEquals(status, assertIs<ProviderServerError>(cause).status)
+            assertEquals(60L, cause.retryAfterSeconds)
+        }
+        assertEquals(ProviderHttpStats(1, 1), http.stats())
+        assertNull(http.cached("busy"))
+        assertEquals(1, seen.size)
+    }
+
+    @Test
+    fun aLongResetRejectsEvenAFittingRetryAndSubsequentCallsWithoutSending() {
+        replies += Scripted(429, headers = mapOf("Retry-After" to "2", "X-Ratelimit-Remaining" to "0", "X-Ratelimit-Reset" to "60"))
+        val start = System.nanoTime()
+        repeat(2) { assertTrue(assertIs<ProviderRateLimited>(outage(5_000).cause).retryAfterSeconds!! in 59L..60L) }
+        assertTrue(System.nanoTime() - start < ms(1_500))
+        assertEquals(ProviderHttpStats(1, 1), http.stats())
+        assertEquals(1, seen.size)
+    }
+
+    @Test
+    fun queuedExpiryAndAnAlreadySpentBudgetDoNotCountAsRequests() {
+        assertIs<HttpTimeoutException>(outage(0).cause)
+        val busy = fillSlots(emptyMap())
+        assertIs<HttpTimeoutException>(outage(250).cause)
+        assertEquals(ProviderHttpStats(4, 0), http.stats())
+        assertTrue(arrivalsOf("/busy").isEmpty())
+        busy.first().release()
+        busy.forEach { it.future.await() }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun theDeadlineCoversHeadersAndBodyAndTheNextLookupRecovers(headersSent: Boolean) {
+        val first = AtomicBoolean(true)
+        val release = CountDownLatch(1)
+        serve("/busy") { exchange ->
+            if (first.getAndSet(false)) {
+                if (headersSent) {
+                    exchange.sendResponseHeaders(200, 0)
+                    exchange.responseBody.flush()
+                }
+                release.await(STALL_SECONDS, TimeUnit.SECONDS)
+            } else {
+                exchange.reply(200)
+            }
+        }
+        val start = System.nanoTime()
+        assertIs<HttpTimeoutException>(outage(1_000).cause)
+        assertTrue(System.nanoTime() - start in ms(750)..ms(5_000))
+        assertNull(http.cached("busy"))
+        assertEquals(ProviderHttpStats(1, 1), http.stats())
+        release.countDown()
+        assertEquals(wire.parseToJsonElement(OK_BODY), http.get("busy"))
+        assertEquals(2, arrivalsOf("/busy").size)
+    }
+
+    @Test
+    fun interruptCancelsAnActiveBodyAndFreesItsSlot() {
+        val held = List(SLOTS - 1) { Held("held$it", 200, emptyMap()) }
+        val started = CountDownLatch(1)
+        val disconnected = CountDownLatch(1)
+        serve("/busy") { exchange ->
+            exchange.sendResponseHeaders(200, 0)
+            exchange.responseBody.flush()
+            started.countDown()
+            try {
+                while (!Thread.currentThread().isInterrupted) {
+                    exchange.responseBody.write(1)
+                    exchange.responseBody.flush()
+                    Thread.sleep(POLL_MILLIS)
+                }
+            } catch (_: IOException) {
+                disconnected.countDown()
+            }
+        }
+        val task = FutureTask(Callable { runCatching { http.send("busy") }.exceptionOrNull() to Thread.currentThread().isInterrupted })
+        val caller = thread(isDaemon = true) { task.run() }
+        assertTrue(started.await(AWAIT_SECONDS, TimeUnit.SECONDS))
+        caller.interrupt()
+        val (error, interrupted) = task.await()
+        assertIs<InterruptedException>(assertIs<ProviderUnavailable>(error).cause)
+        assertTrue(interrupted)
+        assertTrue(disconnected.await(AWAIT_SECONDS, TimeUnit.SECONDS))
+        replies += Scripted(200)
+        ProviderBudget.within(2_000) { http.send("recovered") }
+        held.forEach { it.release() }
+        held.forEach { it.future.await() }
     }
 
     private fun HttpExchange.reply(
