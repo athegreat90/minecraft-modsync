@@ -9,12 +9,13 @@ import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.LongAdder
 import kotlin.random.Random
 
 /** User agent ModSync identifies itself with to mod providers. */
-const val PROVIDER_USER_AGENT = "Minecraft-ModSync/0.22.3 (self-hosted mod inventory)"
+const val PROVIDER_USER_AGENT = "Minecraft-ModSync/0.22.4 (self-hosted mod inventory)"
 
 /** How long a provider answer is reused. */
 const val PROVIDER_CACHE_MILLIS = 3_600_000L
@@ -47,9 +48,26 @@ open class ProviderUnavailable(
  * Cause of a [ProviderUnavailable] when the provider was still rate limiting at the last attempt.
  *
  * @param message What happened.
+ * @property retryAfterSeconds The provider's `Retry-After` in whole seconds, bounded to 1..60, or null when it sent none.
  */
-class ProviderRateLimited(
-    message: String
+class ProviderRateLimited
+    @JvmOverloads
+    constructor(
+        message: String,
+        val retryAfterSeconds: Long? = null
+    ) : IOException(message)
+
+/**
+ * Cause of a [ProviderUnavailable] when the provider's last attempt ended in a retryable server error.
+ *
+ * @param message What happened.
+ * @property status HTTP status code of the last attempt.
+ * @property retryAfterSeconds The provider's `Retry-After` in whole seconds, bounded to 1..60, or null when it sent none.
+ */
+class ProviderServerError(
+    message: String,
+    val status: Int,
+    val retryAfterSeconds: Long? = null
 ) : IOException(message)
 
 /**
@@ -159,7 +177,9 @@ class ProviderHttp(
     /** Limits requests in flight. */
     private val slots = Semaphore(MAX_CONCURRENT_REQUESTS)
 
-    /** No request is sent before this time, in epoch milliseconds. */
+    private val origin = System.nanoTime()
+
+    /** No request is sent before this [elapsed] time; it only ever grows. */
     private val resumeAt = AtomicLong()
 
     /** Counts since this client was created, for monitoring. */
@@ -215,7 +235,6 @@ class ProviderHttp(
         repeat(ATTEMPTS) { attempt ->
             var delay = FIRST_DELAY_MILLIS shl attempt
             try {
-                requests.increment()
                 val reply = exchange(path, body)
                 if (reply.status !in SUCCESS) failures.increment()
                 if (reply.status != TOO_MANY_REQUESTS && reply.status < SERVER_ERROR) {
@@ -224,7 +243,12 @@ class ProviderHttp(
                 }
                 reply.retryAfterSeconds?.let { delay = it * MILLIS_PER_SECOND }
                 val reason = "$provider HTTP ${reply.status}"
-                failure = if (reply.status == TOO_MANY_REQUESTS) ProviderRateLimited(reason) else IOException(reason)
+                failure =
+                    if (reply.status == TOO_MANY_REQUESTS) {
+                        ProviderRateLimited(reason, reply.retryAfterSeconds)
+                    } else {
+                        ProviderServerError(reason, reply.status, reply.retryAfterSeconds)
+                    }
             } catch (error: IOException) {
                 failures.increment()
                 failure = error
@@ -241,21 +265,35 @@ class ProviderHttp(
         val retryAfterSeconds: Long?
     )
 
-    /** One HTTP exchange. */
+    /** Nanoseconds since this client was created; monotonic. */
+    private fun elapsed() = System.nanoTime() - origin
+
+    /** Takes a slot once the shared cooldown is over; the slot is not held while waiting, and nothing leaks on interrupt. */
+    private fun admit() {
+        while (true) {
+            val wait = resumeAt.get() - elapsed()
+            if (wait > 0) TimeUnit.NANOSECONDS.sleep(wait)
+            slots.acquire()
+            if (resumeAt.get() <= elapsed()) return
+            slots.release()
+        }
+    }
+
+    /**
+     * One HTTP exchange. Status and rate-limit headers count on arrival; the body of a retryable error is never read,
+     * so a slow, failing or oversized one cannot replace them.
+     */
     private fun exchange(
         path: String,
         body: String?
     ): Reply {
-        val wait = resumeAt.get() - System.currentTimeMillis()
-        if (wait > 0) Thread.sleep(wait)
         val builder = HttpRequest.newBuilder(endpoint.resolve(path)).timeout(Duration.ofSeconds(30))
         headers.forEach { (name, value) -> builder.header(name, value) }
         if (body != null) builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body))
-        slots.acquire()
+        admit()
         try {
+            requests.increment()
             val response = http.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream())
-            val bytes = response.body().use { it.readNBytes(MAX_RESPONSE_BYTES + 1) }
-            require(bytes.size <= MAX_RESPONSE_BYTES)
             val answered = response.headers()
 
             fun seconds(name: String) =
@@ -264,10 +302,26 @@ class ProviderHttp(
                     .orElse("")
                     .toLongOrNull()
                     ?.coerceIn(1, MAX_WAIT_SECONDS)
+
+            val status = response.statusCode()
             if (answered.firstValue("X-Ratelimit-Remaining").orElse("") == "0") {
-                seconds("X-Ratelimit-Reset")?.let { resumeAt.set(System.currentTimeMillis() + it * MILLIS_PER_SECOND) }
+                seconds("X-Ratelimit-Reset")?.let {
+                    val until = elapsed() + TimeUnit.SECONDS.toNanos(it)
+                    resumeAt.updateAndGet { current -> maxOf(current, until) }
+                }
             }
-            return Reply(response.statusCode(), bytes.toString(Charsets.UTF_8), seconds("Retry-After"))
+            val retryAfter = seconds("Retry-After")
+            if (status == TOO_MANY_REQUESTS || status >= SERVER_ERROR) {
+                try {
+                    response.body().close()
+                } catch (_: IOException) {
+                    // Only status and headers matter here.
+                }
+                return Reply(status, "", retryAfter)
+            }
+            val bytes = response.body().use { it.readNBytes(MAX_RESPONSE_BYTES + 1) }
+            require(bytes.size <= MAX_RESPONSE_BYTES)
+            return Reply(status, bytes.toString(Charsets.UTF_8), retryAfter)
         } finally {
             slots.release()
         }
