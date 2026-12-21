@@ -4,6 +4,7 @@ import de.alexandermora.modsync.curseforge.CurseForge
 import de.alexandermora.modsync.curseforge.CurseForgeUnavailable
 import de.alexandermora.modsync.domain.ModEntry
 import de.alexandermora.modsync.modrinth.Modrinth
+import de.alexandermora.modsync.protocol.ProviderBudget
 import de.alexandermora.modsync.server.catalog.CatalogService
 import de.alexandermora.modsync.server.config.CurseForgeProvider
 import de.alexandermora.modsync.server.inventory.InventoryService
@@ -39,7 +40,10 @@ class CatalogServiceTest {
         Mockito.`when`(inventory.acceptedSnapshot("srv")).thenReturn("scan")
         Mockito.`when`(inventory.entries("scan")).thenReturn(listOf(ModEntry("a.jar", "a".repeat(128), 1)))
         val expected = mapOf("a".repeat(128) to JsonObject(emptyMap()))
-        Mockito.`when`(modrinth.identify(listOf("a".repeat(128)))).thenReturn(expected)
+        Mockito.`when`(modrinth.identify(listOf("a".repeat(128)))).thenAnswer {
+            check((ProviderBudget.remainingMillis() ?: 0) in 1L..40_000L)
+            expected
+        }
         assertEquals(expected, service.identified("srv"))
     }
 
@@ -61,8 +65,15 @@ class CatalogServiceTest {
     fun curseForgeProjectsAreAnsweredByCurseForge() {
         val older = JsonObject(mapOf("id" to JsonPrimitive(1)))
         val newest = JsonObject(mapOf("id" to JsonPrimitive(2)))
-        Mockito.`when`(curseForge.compatibleFiles(7, "1.21.1", "neoforge")).thenReturn(listOf(older, newest))
-        Mockito.`when`(curseForge.changelog(7, 2)).thenReturn("<p>Fixed</p>")
+        var remaining = 0L
+        Mockito.`when`(curseForge.compatibleFiles(7, "1.21.1", "neoforge")).thenAnswer {
+            remaining = checkNotNull(ProviderBudget.remainingMillis())
+            listOf(older, newest)
+        }
+        Mockito.`when`(curseForge.changelog(7, 2)).thenAnswer {
+            check(checkNotNull(ProviderBudget.remainingMillis()) <= remaining)
+            "<p>Fixed</p>"
+        }
 
         val files = service.compatibleVersions("curseforge:7", "1.21.1", "neoforge")
 

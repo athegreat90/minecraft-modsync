@@ -8,6 +8,8 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ### Fixed
 
+- Catalog lookups and personal profile saves now share one provider deadline per request and return sanitized, typed provider errors instead of unexpected HTTP 500 responses.
+
 - Invalid provider replies no longer poison lookup caches. Refused Modrinth lookups cannot authorize fallback or automatic publication based on client observations.
 
 - Provider requests now time out even when a successful response stalls after its headers. A response over 8 MiB is treated as an outage on success and is never cached.

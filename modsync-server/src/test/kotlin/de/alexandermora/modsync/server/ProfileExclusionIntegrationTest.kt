@@ -120,7 +120,7 @@ class ProfileExclusionIntegrationTest : ProfileApiHarness() {
 
         val refused = put(alice, profile(id, "unknown", listOf(artifact("known-other"), unknown)))
 
-        assertEquals(500, refused.status, refused.body)
+        assertEquals(409, refused.status, refused.body)
         assertTrue(unknown.sha512 in identifiedHashes())
         assertNothingCommitted(id)
     }

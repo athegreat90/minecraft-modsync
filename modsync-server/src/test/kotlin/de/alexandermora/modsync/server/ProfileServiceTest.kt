@@ -87,6 +87,14 @@ class ProfileServiceTest {
         Mockito.verifyNoInteractions(modrinth)
     }
 
+    /** A valid identification response may omit an unknown artifact. */
+    @Test
+    fun unknownArtifactIsAConflict() {
+        val request = profileOf("a")
+        Mockito.doReturn(emptyMap<String, Artifact>()).`when`(modrinth).artifacts(Mockito.anyList())
+        assertEquals(HttpStatus.CONFLICT, assertFailsWith<ResponseStatusException> { service.save("user", id, request) }.statusCode)
+    }
+
     /** A Modrinth outage is a typed 503, not a 500 or a refusal. */
     @Test
     fun modrinthOutageIsUnavailable() {

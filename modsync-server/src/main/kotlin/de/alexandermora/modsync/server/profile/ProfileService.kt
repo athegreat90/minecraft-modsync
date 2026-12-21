@@ -7,10 +7,12 @@ import de.alexandermora.modsync.domain.Evidence
 import de.alexandermora.modsync.domain.PersonalProfile
 import de.alexandermora.modsync.modrinth.Modrinth
 import de.alexandermora.modsync.modrinth.ModrinthUnavailable
+import de.alexandermora.modsync.protocol.ProviderBudget
 import de.alexandermora.modsync.protocol.wire
 import de.alexandermora.modsync.server.common.AuditService
 import de.alexandermora.modsync.server.common.Conflict
 import de.alexandermora.modsync.server.common.ServiceUnavailable
+import de.alexandermora.modsync.server.common.reject
 import de.alexandermora.modsync.server.common.requireState
 import de.alexandermora.modsync.server.usercreated.UserCreatedRepository
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -160,7 +162,9 @@ class ProfileService(
         user: String,
         path: String,
         requested: PersonalProfile
-    ): PersonalProfile {
+    ): PersonalProfile = ProviderBudget.within { saveWithinBudget(user, path, requested) }
+
+    private fun saveWithinBudget(user: String, path: String, requested: PersonalProfile): PersonalProfile {
         check(!TransactionSynchronizationManager.isActualTransactionActive()) { "A profile save must not join a caller's transaction" }
         // One spelling per profile: UUID.fromString also accepts shortened forms that would be distinct keys.
         require(PROFILE_ID.matches(path))
@@ -362,13 +366,13 @@ class ProfileService(
      */
     private fun clientOnlyArtifacts(profile: PersonalProfile): List<Artifact> =
         try {
-            runCatching {
-                profile.artifacts.forEach { requested ->
+            with(profile) {
+                artifacts.forEach { requested ->
                     val serverSide = modrinth.project(requested.projectId)["server_side"]?.jsonPrimitive?.contentOrNull
                     requireState(serverSide == "unsupported", "Personal profile requires confirmed client-only Modrinth projects")
                 }
                 val identified =
-                    profile.artifacts
+                    artifacts
                         .map { it.sha512 }
                         .distinct()
                         .chunked(IDENTIFY_BATCH)
@@ -376,12 +380,12 @@ class ProfileService(
                             refuseUserCreated(batch)
                             modrinth.artifacts(batch).entries
                         }.associate { it.toPair() }
-                profile.artifacts.map { requested ->
-                    val found = identified[requested.sha512] ?: error("Artifact is not available from Modrinth; manual resolution required")
+                artifacts.map { requested ->
+                    val found = identified[requested.sha512] ?: reject("Artifact is not available from Modrinth; manual resolution required")
                     requireState(found.projectId == requested.projectId, "Project/hash mismatch")
                     found.copy(classification = Classification.CLIENT_ONLY, evidence = listOf(Evidence("modrinth", "Server environment unsupported")))
                 }
-            }.onFailure { logger.warn(it) { "profile metadata validation failed" } }.getOrThrow()
+            }
         } catch (error: ModrinthUnavailable) {
             throw ServiceUnavailable("PROVIDER_UNAVAILABLE", "Modrinth is temporarily unavailable", cause = error)
         }

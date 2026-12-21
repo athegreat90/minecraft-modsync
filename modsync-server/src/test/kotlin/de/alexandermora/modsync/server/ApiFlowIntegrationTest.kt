@@ -6,6 +6,8 @@ import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.domain.ModEntry
 import de.alexandermora.modsync.domain.PersonalProfile
 import de.alexandermora.modsync.domain.inventoryDigest
+import de.alexandermora.modsync.modrinth.Modrinth
+import de.alexandermora.modsync.modrinth.ModrinthUnavailable
 import de.alexandermora.modsync.protocol.Assignment
 import de.alexandermora.modsync.protocol.Credentials
 import de.alexandermora.modsync.protocol.Enrollment
@@ -14,6 +16,7 @@ import de.alexandermora.modsync.protocol.EnrollmentToken
 import de.alexandermora.modsync.protocol.Heartbeat
 import de.alexandermora.modsync.protocol.Login
 import de.alexandermora.modsync.protocol.OverrideRequest
+import de.alexandermora.modsync.protocol.ProviderRateLimited
 import de.alexandermora.modsync.protocol.PublishRequest
 import de.alexandermora.modsync.protocol.RefreshRequest
 import de.alexandermora.modsync.protocol.ServerRegistration
@@ -28,11 +31,17 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.function.Executable
+import org.mockito.Mockito
+import org.springframework.beans.factory.config.BeanDefinitionCustomizer
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.context.ApplicationContextInitializer
@@ -75,6 +84,9 @@ class ApiFlowIntegrationTest {
 
     private val database = SharedMariaDb.forClass(ApiFlowIntegrationTest::class.java)
     private val clock = MutableClock()
+
+    /** Isolated provider client: never reaches the network; only a test that stubs it makes it fail. */
+    private val modrinth: Modrinth = Mockito.mock(Modrinth::class.java)
     private val state: Path = Files.createTempDirectory("modsync-api-test")
     private lateinit var context: ConfigurableApplicationContext
     private lateinit var base: String
@@ -93,6 +105,7 @@ class ApiFlowIntegrationTest {
                 .initializers(
                     ApplicationContextInitializer<GenericApplicationContext> { ctx ->
                         ctx.registerBean("apiClock", Clock::class.java, Supplier { clock })
+                        ctx.registerBean("isolatedModrinth", Modrinth::class.java, Supplier { modrinth }, BeanDefinitionCustomizer { it.isPrimary = true })
                     }
                 ).run(
                     "--server.port=0",
@@ -116,7 +129,8 @@ class ApiFlowIntegrationTest {
         token: String? = null,
         body: String? = null,
         version: String = "0.3.1",
-        waitOnRateLimit: Boolean = true
+        waitOnRateLimit: Boolean = true,
+        inspect: (HttpResponse<String>) -> Unit = {}
     ): Pair<Int, String> {
         val builder =
             HttpRequest
@@ -131,6 +145,7 @@ class ApiFlowIntegrationTest {
             clock.advanceSeconds(61)
             response = http.send(request, HttpResponse.BodyHandlers.ofString())
         }
+        inspect(response)
         return response.statusCode() to response.body()
     }
 
@@ -374,6 +389,37 @@ class ApiFlowIntegrationTest {
         assertTrue(clientError(preview(scan, artifact(a, "pa").copy(fileName = "../a.jar"), artifact(b, "pb"))))
         val unscanned = Artifact("pu", "1", "u.jar", "e".repeat(128), 1, null, setOf("1.21.1"), setOf("neoforge"), Classification.CLIENT_REQUIRED)
         assertTrue(clientError(preview(scan, artifact(a, "pa"), artifact(b, "pb"), unscanned)))
+        // A provider rate limit while verifying a downloadable artifact keeps the plain 503 contract: no 429, no Retry-After.
+        Mockito
+            .`when`(modrinth.artifacts(listOf(hash)))
+            .thenThrow(ModrinthUnavailable("private-marker", ProviderRateLimited("private-marker", 7L)))
+        val limitedBody = wire.encodeToString(PublishRequest.serializer(), PublishRequest(scan, listOf(artifact(a, "pa").copy(url = "https://cdn.modrinth.com/test.jar"), artifact(b, "pb"))))
+
+        fun field(json: JsonObject, name: String) = json.getValue(name).jsonPrimitive.content
+        assertAll(
+            listOf("preview", "publish").map { action ->
+                Executable {
+                    val path = "/api/v1/admin/servers/${d.serverId}/$action"
+                    val answer =
+                        call("POST", path, d.admin, limitedBody, waitOnRateLimit = false) { response ->
+                            assertTrue(response.headers().firstValue("Retry-After").isEmpty, "Retry-After on $path")
+                            assertTrue(response.headers().firstValue("X-Correlation-ID").isPresent, "no correlation id on $path")
+                        }
+                    assertEquals(503, answer.first, answer.second)
+                    val json = Json.parseToJsonElement(answer.second).jsonObject
+                    assertEquals("503", field(json, "status"), answer.second)
+                    assertEquals("Service Unavailable", field(json, "error"), answer.second)
+                    assertEquals(path, field(json, "path"), answer.second)
+                    assertTrue(field(json, "timestamp").isNotBlank(), answer.second)
+                    assertTrue(json.keys.none { it == "code" || it == "correlationId" }, "typed provider failure fields: ${answer.second}")
+                    listOf("private-marker", "PROVIDER_RATE_LIMITED", "rate limit").forEach {
+                        assertTrue(!answer.second.contains(it, ignoreCase = true), "'$it' leaked: ${answer.second}")
+                    }
+                }
+            }
+        )
+        assertEquals(404, call("GET", "/api/v1/servers/${d.serverId}/manifest", d.admin).first)
+        Mockito.reset(modrinth)
         assertEquals(200, preview(scan, artifact(a, "pa"), artifact(b, "pb")).first)
         assertEquals(200, call("POST", "/api/v1/admin/servers/${d.serverId}/publish", d.admin, wire.encodeToString(PublishRequest.serializer(), PublishRequest(scan, listOf(artifact(a, "pa"), artifact(b, "pb"))))).first)
         assertEquals(404, call("POST", "/api/v1/admin/servers/${UUID.randomUUID()}/preview", d.admin, wire.encodeToString(PublishRequest.serializer(), PublishRequest(scan, emptyList()))).first)
