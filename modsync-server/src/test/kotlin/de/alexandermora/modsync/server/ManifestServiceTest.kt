@@ -131,6 +131,28 @@ class ManifestServiceTest {
         assertEquals(listOf(candidate), knowledge.recorded)
     }
 
+    /** Pending approvals complete a preview only for the caller that passes them, and never replace a stored approval. */
+    @Test
+    fun pendingApprovalsAreTransientAndDoNotReplaceStoredOnes() {
+        val hash = "a".repeat(128)
+        val request = previewable(hash)
+        knowledge.identities[hash] = request.artifacts.single()
+        val pending = mapOf(hash to ClassificationOverride(serverId, hash, "SERVER_ONLY", "Automatically"))
+        Mockito.`when`(inventory.overridesFor(serverId)).thenReturn(emptyMap())
+
+        fun classification() =
+            service
+                .preview(serverId, request, pending)
+                .artifacts
+                .single()
+                .classification
+
+        assertFailsWith<ResponseStatusException> { service.preview(serverId, request) }
+        assertEquals(Classification.SERVER_ONLY, classification())
+        Mockito.`when`(inventory.overridesFor(serverId)).thenReturn(mapOf(hash to ClassificationOverride(serverId, hash, "BOTH_REQUIRED", "Checked")))
+        assertEquals(Classification.BOTH_REQUIRED, classification())
+    }
+
     /** Prepares a server with one scanned, approved, downloadable file and returns the request that previews it. */
     private fun previewable(hash: String): PublishRequest {
         val scan = "22222222-2222-2222-2222-222222222222"

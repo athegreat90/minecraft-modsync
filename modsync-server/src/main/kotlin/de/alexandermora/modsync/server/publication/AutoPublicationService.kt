@@ -11,10 +11,14 @@ import de.alexandermora.modsync.domain.provider
 import de.alexandermora.modsync.modrinth.Modrinth
 import de.alexandermora.modsync.modrinth.ModrinthUnavailable
 import de.alexandermora.modsync.protocol.OverrideRequest
+import de.alexandermora.modsync.protocol.ProviderBudget
+import de.alexandermora.modsync.protocol.ProviderHttpError
+import de.alexandermora.modsync.protocol.ProviderUnavailable
 import de.alexandermora.modsync.protocol.PublishRequest
 import de.alexandermora.modsync.server.common.MaintenanceMode
 import de.alexandermora.modsync.server.inventory.ClassificationOverride
 import de.alexandermora.modsync.server.inventory.InventoryService
+import de.alexandermora.modsync.server.inventory.MinecraftServer
 import de.alexandermora.modsync.server.knowledge.ProjectClassifications
 import de.alexandermora.modsync.server.knowledge.ProjectOrigin
 import de.alexandermora.modsync.server.knowledge.PublicModKnowledge
@@ -209,9 +213,10 @@ interface ManifestGateway {
      *
      * @param serverId Server UUID.
      * @param request Publish request.
+     * @param pending Approvals automatic publication will store once the preview succeeded, by exact hash; counted for this preview only.
      * @return The candidate manifest.
      */
-    fun preview(serverId: String, request: PublishRequest): Manifest
+    fun preview(serverId: String, request: PublishRequest, pending: Map<String, ClassificationOverride> = emptyMap()): Manifest
 
     /**
      * Publishes a validated candidate.
@@ -245,13 +250,14 @@ class ManifestServiceGateway(private val manifests: ManifestService) : ManifestG
         }
 
     /**
-     * Previews a candidate manifest.
+     * Previews a candidate manifest, counting [pending] approvals that are not stored yet.
      *
      * @param serverId Server UUID.
      * @param request Publish request.
+     * @param pending Approvals to count for this preview only.
      * @return Candidate manifest.
      */
-    override fun preview(serverId: String, request: PublishRequest): Manifest = manifests.preview(serverId, request)
+    override fun preview(serverId: String, request: PublishRequest, pending: Map<String, ClassificationOverride>): Manifest = manifests.preview(serverId, request, pending)
 
     /**
      * Publishes a candidate manifest.
@@ -427,16 +433,24 @@ class AutoPublicationService(
      * compatibility validation, no-change check against the latest manifest, publication.
      *
      * @param scanId Committed snapshot id.
-     * @return The recorded outcome name, or null when the policy is MANUAL and nothing was recorded.
+     * @return The recorded outcome name, or null when nothing was recorded: the policy is MANUAL, or the server changed
+     *   while the evaluation waited for a provider and its results were dropped.
      */
     fun evaluate(scanId: String): String? = evaluate(scanId, null)
 
-    /** [evaluate]; a retry passes the revision it may publish on top of, and gives up once someone else published. */
-    private fun evaluate(scanId: String, retryOnTopOf: Long?): String? {
+    /**
+     * [evaluate]; a retry passes the revision it may publish on top of, and gives up once someone else published.
+     * Resolution, environment lookup, fallback and preview share one [ProviderBudget], not one per step.
+     */
+    private fun evaluate(scanId: String, retryOnTopOf: Long?): String? = ProviderBudget.within { evaluateWithinBudget(scanId, retryOnTopOf) }
+
+    /** The body of [evaluate], run under its provider budget. */
+    private fun evaluateWithinBudget(scanId: String, retryOnTopOf: Long?): String? {
         val serverId = inventory.committedSnapshot(scanId).serverId
+        // Read before the policy: a change in between then fails the check below instead of slipping through it.
+        val (policyRevision, revision) = inventory.server(serverId).let { it.policyRevision to it.revision }
         val policy = persistence.policy(serverId) ?: return null
         if (policy == PublicationPolicy.MANUAL) return null
-        val attempt = Attempt(serverId, scanId, policy)
         val latest = manifests.latest(serverId)
         if (retryOnTopOf != null && (latest?.revision ?: 0) != retryOnTopOf) return null
         val entries = inventory.entries(scanId)
@@ -465,8 +479,14 @@ class AutoPublicationService(
         // An administrator's approval of a file in this snapshot decides its project at once, for the other files of it too.
         val trusted = fromManifest + decided + administratorDecisions(entries, found, overrides)
         val inference = inferenceFor(serverId, policy, entries, approved, trusted, found, own)
-        val decision = decidePublication(policy, entries, approved, trusted, { found[it] ?: Resolution.NotFound }, published, own, inference)
-        remember(serverId, entries, found, overrides, fromManifest, decided, decision.inferred())
+        // A manual file carries over only while its lookup answered: an unavailable provider decides nothing, removal included.
+        val carryable = published.filterKeys { found[it] != Resolution.TemporarilyUnavailable }
+        val decision = decidePublication(policy, entries, approved, trusted, { found[it] ?: Resolution.NotFound }, carryable, own, inference)
+        // What a provider failure leaves undecided is remembered and approved only once the evaluation settles for good.
+        val waiting = entries.filter { it.sha512 !in approved }.associate { it.fileName to ReviewState.PENDING_PROVIDER }
+        // A manual switch bumps no revision, so the policy itself is compared as well.
+        val unchanged = { server: MinecraftServer -> server.snapshotId == scanId && server.policyRevision == policyRevision && server.revision == revision && persistence.policy(serverId) == policy }
+        val attempt = Attempt(serverId, scanId, policy, unchanged, waiting) { remember(serverId, entries, found, overrides, fromManifest, decided, decision.inferred()) }
         return when (decision) {
             is PublicationDecision.ReviewRequired -> recordReview(attempt, entries, found, decision, latest)
             is PublicationDecision.Ready -> publishReady(attempt, decision, latest, retryOnTopOf)
@@ -536,12 +556,11 @@ class AutoPublicationService(
         found: Map<String, Resolution>,
         decision: PublicationDecision.ReviewRequired,
         latest: Manifest?
-    ): String {
+    ): String? {
         decision.reasons.forEach { (file, reason) -> logger.warn { "Needs review: $file - $reason" } }
-        val recorded = recordApprovals(attempt, decision.approvals, "partial")
-        if (recorded > 0) logger.info { "Recorded $recorded approvals although ${decision.files.size} files could not be judged" }
         val files = decision.files.joinToString(", ")
         val open = decision.reasons.mapValues { if (it.value == UNAVAILABLE) ReviewState.PENDING_PROVIDER else ReviewState.NEEDS_REVIEW }
+        // A provider that could not answer decides nothing yet: no approval and no project is stored until the retry settles it.
         if (decision.temporary) {
             // A file that cannot be judged only for now keeps the retry going, whatever else still needs review.
             val unavailable = decision.reasons.filterValues { it == UNAVAILABLE }.keys
@@ -550,10 +569,19 @@ class AutoPublicationService(
             val detail = "A mod provider was unavailable for: ${unavailable.joinToString(", ")}. It is retried automatically.$review"
             return record(attempt, TEMPORARILY_UNAVAILABLE, detail, latest?.revision, unresolved = open)
         }
-        return record(attempt, REVIEW_REQUIRED, "Needs review: $files", shadow = shadowNotes(attempt.policy, entries, found, decision), unresolved = open)
+        // Only read, so it is gathered before the lock is taken.
+        val shadow = shadowNotes(attempt.policy, entries, found, decision)
+        return settled(attempt, decision.approvals, "partial") { _, recorded ->
+            if (recorded > 0) logger.info { "Recorded $recorded approvals although ${decision.files.size} files could not be judged" }
+            record(attempt, REVIEW_REQUIRED, "Needs review: $files", shadow = shadow, unresolved = open)
+        }
     }
 
-    /** Records the approvals, previews and publishes; null when a retry finds that someone else published meanwhile. */
+    /**
+     * Previews with the new approvals pending, then stores them, and publishes; null when a retry finds that someone else
+     * published meanwhile, or the server changed during the preview. A provider failure while previewing leaves nothing
+     * stored and is retried; a conflict keeps the approvals, as a review of the files does. Storing them is atomic, see [settled].
+     */
     private fun publishReady(
         attempt: Attempt,
         decision: PublicationDecision.Ready,
@@ -562,11 +590,27 @@ class AutoPublicationService(
     ): String? {
         val carried = decision.approvals.count { it.reason.contains("carried over") }
         logger.info { "Decision ready: ${decision.artifacts.size} artifacts, ${decision.approvals.size} new approvals ($carried carried over from the latest manifest)" }
-        return try {
-            recordApprovals(attempt, decision.approvals, "ready")
-            val candidate = manifests.preview(attempt.serverId, PublishRequest(attempt.scanId, decision.artifacts))
-            // Publishing is refused if the revision moves after the preview; this covers the lookups before it.
-            if (retryOnTopOf != null && candidate.revision != retryOnTopOf + 1) return null
+        val previewed =
+            try {
+                manifests.preview(attempt.serverId, PublishRequest(attempt.scanId, decision.artifacts), pending(attempt, decision.approvals))
+            } catch (error: ResponseStatusException) {
+                if (error.causedByProvider()) return recordOutage(attempt, latest)
+                val outcome = if (error.statusCode.is4xxClientError) REVIEW_REQUIRED else FAILED
+                return settled(attempt, decision.approvals, "ready") { _, _ -> record(attempt, outcome, reasonOf(error.statusCode, error.reason)) }
+            } catch (error: IllegalArgumentException) {
+                return settled(attempt, decision.approvals, "ready") { _, _ -> record(attempt, REVIEW_REQUIRED, "Invalid manifest candidate: ${error.message ?: error.javaClass.simpleName}") }
+            } catch (error: ProviderUnavailable) {
+                logger.warn(error) { "A mod provider was unavailable while the manifest of server ${attempt.serverId} was validated" }
+                return recordOutage(attempt, latest)
+            } catch (error: ProviderHttpError) {
+                logger.warn(error) { "A mod provider refused a request while the manifest of server ${attempt.serverId} was validated" }
+                return recordOutage(attempt, latest)
+            }
+        // Publishing is refused if the revision moves after the preview; this covers the lookups before it.
+        if (retryOnTopOf != null && previewed.revision != retryOnTopOf + 1) return null
+        return settled(attempt, decision.approvals, "ready") { server, _ ->
+            // The approvals just stored moved the policy revision the preview could only anticipate.
+            val candidate = previewed.copy(policyRevision = server.policyRevision)
             // The preview validated these files: remember them even when no new manifest is needed (a server-only update).
             knowledge.recordVerified(attempt.serverId, decision.artifacts)
             if (latest != null && effectiveClientRequirements(candidate) == effectiveClientRequirements(latest)) {
@@ -575,12 +619,45 @@ class AutoPublicationService(
                 val published = manifests.publish(SYSTEM_ACTOR, candidate, attempt.scanId)
                 record(attempt, PUBLISHED, "Published automatically", published.revision)
             }
-        } catch (error: ResponseStatusException) {
-            record(attempt, if (error.statusCode.is4xxClientError) REVIEW_REQUIRED else FAILED, reasonOf(error.statusCode, error.reason))
-        } catch (error: IllegalArgumentException) {
-            record(attempt, REVIEW_REQUIRED, "Invalid manifest candidate: ${error.message ?: error.javaClass.simpleName}")
         }
     }
+
+    /**
+     * Settles an evaluation once all provider work is done: the approvals, [Attempt.remember] and [writes] (given the locked
+     * server and the approvals stored; returns the outcome) share one transaction, so a failure leaves none of them. Returns
+     * null and writes nothing when the server changed since the evaluation began, so a stale result never wins.
+     */
+    private fun settled(attempt: Attempt, approvals: List<Approval>, path: String, writes: (MinecraftServer, Int) -> String): String? {
+        val outcome =
+            inventory.withLockedServer(attempt.serverId, attempt.unchanged) { server ->
+                attempt.remember()
+                writes(server, recordApprovals(attempt, approvals, path))
+            }
+        if (outcome == null) logger.info { "Server ${attempt.serverId} changed while snapshot ${attempt.scanId} was evaluated; nothing was settled" }
+        return outcome
+    }
+
+    /** Whether a provider failed somewhere behind this failure, as opposed to a conflict or a semantic miss of our own. */
+    private fun Throwable.causedByProvider(): Boolean = generateSequence(this) { it.cause }.take(MAX_CAUSES).any { it is ProviderUnavailable || it is ProviderHttpError }
+
+    /** Records that a provider failed after the files were judged. Nothing was decided; the same snapshot is retried on top of the revision in place. */
+    private fun recordOutage(attempt: Attempt, latest: Manifest?): String =
+        record(
+            attempt,
+            TEMPORARILY_UNAVAILABLE,
+            "A mod provider was temporarily unavailable while the manifest was validated. It is retried automatically.",
+            latest?.revision,
+            unresolved = attempt.waiting
+        )
+
+    /** The approvals as the preview should count them before they are stored. */
+    private fun pending(attempt: Attempt, approvals: List<Approval>): Map<String, ClassificationOverride> =
+        approvals.associate { approval ->
+            approval.sha512 to
+                ClassificationOverride(attempt.serverId, approval.sha512, approval.classification.name, approval.reason).also {
+                    it.source = if (approval.replaces) ClassificationOverride.SOURCE_USER_CREATED else ClassificationOverride.SOURCE_AUTO
+                }
+        }
 
     /** Records the approvals of one evaluation; user-created ones replace an earlier approval, the others never do. */
     private fun recordApprovals(
@@ -597,8 +674,8 @@ class AutoPublicationService(
 
     /**
      * Remembers per project what this evaluation confirmed: an administrator's approval of a file decides its whole
-     * project, and a project known only from the latest manifest is kept once that manifest is replaced. Failing to
-     * remember never blocks publication; the next evaluation tries again.
+     * project, and a project known only from the latest manifest is kept once that manifest is replaced. It runs inside
+     * the settling transaction, so a failure to remember rolls the whole settlement back.
      */
     private fun remember(
         serverId: String,
@@ -620,11 +697,18 @@ class AutoPublicationService(
                     else -> null
                 }
             }
-        runCatching { projects.remember(serverId, wanted + inferred) }.onFailure { logger.warn(it) { "Could not remember project classifications of server $serverId" } }
+        projects.remember(serverId, wanted + inferred)
     }
 
-    /** The server and snapshot one evaluation works on. */
-    private data class Attempt(val serverId: String, val scanId: String, val policy: PublicationPolicy)
+    /** The server and snapshot one evaluation works on; [unchanged] guards, and [remember] runs inside, [settled]; [waiting] files stay pending after a provider failure. */
+    private data class Attempt(
+        val serverId: String,
+        val scanId: String,
+        val policy: PublicationPolicy,
+        val unchanged: (MinecraftServer) -> Boolean,
+        val waiting: Map<String, String> = emptyMap(),
+        val remember: () -> Unit = {}
+    )
 
     /**
      * Records a publication outcome in the history.
@@ -724,5 +808,8 @@ class AutoPublicationService(
 
         /** Attempts after which the doubled delay has reached [LONGEST_RETRY]; older ones change nothing. */
         private const val ATTEMPTS_TO_LONGEST_RETRY = 5
+
+        /** Causes followed when looking for a provider failure. */
+        private const val MAX_CAUSES = 8
     }
 }

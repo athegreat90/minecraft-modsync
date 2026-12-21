@@ -11,6 +11,7 @@ import de.alexandermora.modsync.protocol.wire
 import de.alexandermora.modsync.server.common.AuditEventRepository
 import de.alexandermora.modsync.server.common.AuditService
 import de.alexandermora.modsync.server.common.MaintenanceMode
+import de.alexandermora.modsync.server.inventory.ClassificationOverride
 import de.alexandermora.modsync.server.inventory.ClassificationOverrideRepository
 import de.alexandermora.modsync.server.inventory.InventoryEntryRepository
 import de.alexandermora.modsync.server.inventory.InventoryService
@@ -45,18 +46,27 @@ import java.sql.Timestamp
 import java.time.Instant
 import java.util.UUID
 
-/** Gateway recording publications and optionally failing preview. */
-class FakeManifests(var latest: Manifest? = null, var previewFailure: ResponseStatusException? = null) : ManifestGateway {
+/** Gateway recording publications, running [duringPreview] first on every preview and optionally failing it. */
+class FakeManifests(var latest: Manifest? = null, var previewFailure: ResponseStatusException? = null, var duringPreview: () -> Unit = {}) : ManifestGateway {
     val published = mutableListOf<Manifest>()
+
+    /** Failure thrown by [publish] before anything is recorded, to simulate a publication that breaks after approvals were settled. */
+    var publishFailure: RuntimeException? = null
+
+    /** The approvals each automatic preview counted as pending. */
+    val pending = mutableListOf<Map<String, ClassificationOverride>>()
 
     override fun latest(serverId: String) = latest
 
-    override fun preview(serverId: String, request: PublishRequest): Manifest {
+    override fun preview(serverId: String, request: PublishRequest, pending: Map<String, ClassificationOverride>): Manifest {
+        this.pending += pending
+        duringPreview()
         previewFailure?.let { throw it }
         return Manifest(serverId, (latest?.revision ?: 0) + 1, "1.21.1", "neoforge", null, request.artifacts, "2026-01-01T00:00:00Z", "d")
     }
 
     override fun publish(actor: String, manifest: Manifest, scanId: String): Manifest {
+        publishFailure?.let { throw it }
         published += manifest
         latest = manifest
         return manifest

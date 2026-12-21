@@ -8,6 +8,8 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ### Fixed
 
+- Automatic publication now treats a provider outage or refusal at any step of one evaluation, including the manifest preview, as temporary: it shares one 40-second provider budget, records a sanitized `TEMPORARILY_UNAVAILABLE` attempt for the same snapshot, and stores no approval, project classification, verified file, audit event or manifest until the retry succeeds. Conflicts of its own still need review and keep their approvals.
+
 - Catalog lookups and personal profile saves now share one provider deadline per request and return sanitized, typed provider errors instead of unexpected HTTP 500 responses.
 
 - Invalid provider replies no longer poison lookup caches. Refused Modrinth lookups cannot authorize fallback or automatic publication based on client observations.
