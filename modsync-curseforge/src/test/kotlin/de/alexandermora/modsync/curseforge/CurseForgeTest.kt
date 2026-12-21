@@ -268,8 +268,8 @@ class CurseForgeTest {
     fun malformedPageIsNotCached() {
         reply = { 200 to """{"data":[{"id":1,"dependencies":[{}]}]}""" }
         assertFailsWith<CurseForgeUnavailable> { curseForge.compatibleFiles(1, "1.21.1", "neoforge") }
-        reply = { 200 to """{"data":[]}""" }
-        assertTrue(curseForge.compatibleFiles(1, "1.21.1", "neoforge").isEmpty())
+        reply = { 200 to """{"data":[${file()}]}""" }
+        assertEquals(1, curseForge.compatibleFiles(1, "1.21.1", "neoforge").size)
         assertEquals(2, requests.size)
     }
 

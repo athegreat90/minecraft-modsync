@@ -18,8 +18,8 @@ class ModrinthTest {
     private val queries = CopyOnWriteArrayList<String>()
 
     private fun validVersion(id: String, project: String, hash: String, dependency: String = "") =
-        """{"id":"$id","project_id":"$project","game_versions":[],"loaders":[],"dependencies":[$dependency],
-        "files":[{"filename":"p.jar","size":1,"url":"https://cdn.modrinth.com/p.jar","hashes":{"sha512":"$hash"}}]}"""
+        """{"id":"$id","project_id":"$project","game_versions":["1.21.1"],"loaders":["neoforge"],"dependencies":[$dependency],
+        "files":[{"primary":true,"filename":"p.jar","size":1,"url":"https://cdn.modrinth.com/p.jar","hashes":{"sha512":"$hash"}}]}"""
 
     @BeforeTest
     fun startServer() {
@@ -232,15 +232,8 @@ class ModrinthTest {
         overrideBody = response("null")
         assertFailsWith<ModrinthUnavailable> { api.artifacts(listOf(hash)) }
         overrideBody = response(""""lib"""")
-        assertEquals(
-            "lib",
-            api
-                .artifacts(listOf(hash))
-                .getValue(hash)
-                .dependencies
-                .single()
-                .projectId
-        )
+        val artifact = api.artifacts(listOf(hash)).getValue(hash)
+        assertEquals("lib", artifact.dependencies.single().projectId)
         assertEquals(2, requests.size)
     }
 
@@ -262,19 +255,20 @@ class ModrinthTest {
     @Test fun malformedFieldsDoNotPoisonGetCache() {
         val api = client()
 
-        fun recover(body: String, read: () -> Unit) {
+        fun recover(body: String, restored: String? = null, read: () -> Unit) {
             overrideBody = body
             val error = assertFailsWith<ModrinthUnavailable> { read() }
             assertIs<de.alexandermora.modsync.protocol.ProviderDecodingError>(error.cause)
-            overrideBody = null
+            overrideBody = restored
             read()
         }
         recover("[{}]") { api.compatibleVersions("a", "m", "l") }
         recover("""[{"game_versions":[{}],"loaders":[]}]""") { api.compatibleVersions("b", "m", "l") }
-        recover("""{"id":"abc","client_side":[]}""") { api.environment("abc") }
-        recover("""{"hits":[{"slug":{}}]}""") { api.search("x", "m", "l", 1) }
+        recover("""{"id":"sided","client_side":[]}""") { api.environment("sided") }
+        recover("""{"id":"other","slug":"wrong"}""", """{"id":"p","slug":"abc"}""") { api.environment("abc") }
+        recover("""{"hits":[{"slug":{}}]}""", """{"hits":[{"slug":"abc","title":"A"}]}""") { api.search("x", "m", "l", 1) }
         recover("""{"project_id":false}""") { api.version("abc") }
         assertFailsWith<IllegalArgumentException> { api.project("../bad") }
-        assertEquals(10, requests.size)
+        assertEquals(12, requests.size)
     }
 }
