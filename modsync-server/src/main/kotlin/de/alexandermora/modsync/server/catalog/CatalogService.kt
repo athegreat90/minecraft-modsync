@@ -3,6 +3,7 @@ package de.alexandermora.modsync.server.catalog
 import de.alexandermora.modsync.curseforge.CurseForgeUnavailable
 import de.alexandermora.modsync.domain.CURSEFORGE_ID_PREFIX
 import de.alexandermora.modsync.modrinth.Modrinth
+import de.alexandermora.modsync.protocol.ProviderBudget
 import de.alexandermora.modsync.server.config.CurseForgeProvider
 import de.alexandermora.modsync.server.inventory.InventoryService
 import de.alexandermora.modsync.server.usercreated.UserCreatedLookup
@@ -35,7 +36,9 @@ class CatalogService(
      * @param serverId Server UUID.
      * @return Modrinth projects keyed by SHA-512 (unknown and user-created hashes are absent).
      */
-    fun identified(serverId: String): Map<String, JsonObject> {
+    fun identified(serverId: String): Map<String, JsonObject> = ProviderBudget.within { identifySnapshot(serverId) }
+
+    private fun identifySnapshot(serverId: String): Map<String, JsonObject> {
         val entries = inventory.entries(inventory.acceptedSnapshot(serverId))
         val own = userCreated.match(serverId, entries)
         return modrinth.identify(entries.map { it.sha512 }.filterNot { it in own })
@@ -51,7 +54,10 @@ class CatalogService(
      * untrusted) when there is one.
      * @throws ResponseStatusException 404 when CurseForge is not enabled, 503 when it could not answer.
      */
-    fun compatibleVersions(project: String, minecraft: String, loader: String): List<JsonObject> {
+    fun compatibleVersions(project: String, minecraft: String, loader: String): List<JsonObject> =
+        ProviderBudget.within { versions(project, minecraft, loader) }
+
+    private fun versions(project: String, minecraft: String, loader: String): List<JsonObject> {
         if (!project.startsWith(CURSEFORGE_ID_PREFIX)) return modrinth.compatibleVersions(project, minecraft, loader)
         val client = curseForge.client ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "CurseForge is not enabled")
         val id = requireNotNull(project.removePrefix(CURSEFORGE_ID_PREFIX).toLongOrNull()) { "Invalid CurseForge project id" }

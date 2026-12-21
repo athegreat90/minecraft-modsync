@@ -162,6 +162,18 @@ python scripts/admin.py --config ~/.modsync-admin/config.json --method POST --da
 5. `POST …/publish` with the same body. Artifacts are rebuilt from Modrinth by hash; manual artifacts have no URL and must match the scan.
 6. If publish says the policy or snapshot changed, run preview again.
 
+`GET admin/servers/SERVER_UUID/identified` and `GET mods/PROJECT/updates` ask a mod provider and share a 40-second provider budget across all calls, retries and waits in one request. The end-to-end limit for provider faults is 45 seconds. When the provider cannot answer, the reply is a JSON `Failure` body with a stable code, never a plain `500`:
+
+| Status | Code | Meaning and recovery |
+|---|---|---|
+| `429` | `PROVIDER_RATE_LIMITED` | The provider is limiting requests. Wait the `Retry-After` seconds (1 to 60, default 30) and repeat. |
+| `502` | `PROVIDER_NOT_FOUND` | The provider does not know the project. Repeating does not help; check the project id. |
+| `502` | `PROVIDER_ERROR` | The provider refused the request or sent an answer that could not be read. Repeating the same request does not help. |
+| `503` | `PROVIDER_UNAVAILABLE` | The provider cannot be reached or reports a server error. Try again later. |
+| `504` | `PROVIDER_TIMEOUT` | The provider did not answer within the time limit. Try again later. |
+
+These are not a local `404`, which means the server (or, for CurseForge projects, the CurseForge integration) is not available to you. Nothing is changed by any of these failures, so repeating the request is safe.
+
 Rate limit: 20 requests/min/IP on login, refresh and enroll.
 
 ### 3.5 Create players
@@ -354,7 +366,7 @@ modsync doctor
 modsync interactive --tui-home DIR   # JLine TUI from modsync-client-tui (or env MODSYNC_TUI_HOME); needs Java 25
 ```
 
-Importing a profile answers `503` when it cannot be stored right now; nothing is saved and running the same import again is safe. The JSON body names the reason: `PROVIDER_UNAVAILABLE` (Modrinth cannot be asked; try again later) or `PROFILE_SAVE_BUSY` (other saves kept colliding with it; wait the `Retry-After` seconds, normally 1). A profile id that belongs to another user is refused with `409`. So is a profile listing two projects whose ids differ only in letter case (code `PROFILE_PROJECT_ID_COLLISION`): the server stores project ids as one key in that case, so remove one of the two artifacts and import again; nothing was saved. While the server is in maintenance mode every change, imports included, answers a plain `503` without that body or `Retry-After`. The CLI currently prints only the HTTP status of a failed request, not the code.
+Importing a profile asks Modrinth within about 40 seconds in all, retries and waits included. When it cannot be stored right now, nothing is saved and running the same import again is safe. The JSON body names the reason. A provider problem is `429` `PROVIDER_RATE_LIMITED` (wait the `Retry-After` seconds, 1 to 60), `502` `PROVIDER_NOT_FOUND` or `PROVIDER_ERROR` (Modrinth does not know a project, refused the request or sent an unreadable answer; repeating does not help until the profile changes), `503` `PROVIDER_UNAVAILABLE` or `504` `PROVIDER_TIMEOUT` (try again later). A busy server is different: `503` `PROFILE_SAVE_BUSY` means other saves kept colliding with this one, so wait the `Retry-After` seconds, normally 1. A profile id that belongs to another user is refused with `409`. So is a profile listing two projects whose ids differ only in letter case (code `PROFILE_PROJECT_ID_COLLISION`): the server stores project ids as one key in that case, so remove one of the two artifacts and import again; nothing was saved. While the server is in maintenance mode every change, imports included, answers a plain `503` without that body or `Retry-After`. The CLI currently prints only the HTTP status of a failed request, not the code.
 
 Profile ids are UUIDs in their full 36-character form (`8-4-4-4-12` hex digits). Upper-case letters are accepted in the request path and stored lower-case, so both spellings are the same profile, but the `id` inside the imported profile must be the lower-case form (otherwise `400`); shortened forms such as `1-1-4000-8000-1` are refused with `400`.
 

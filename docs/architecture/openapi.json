@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Minecraft ModSync API",
-    "version": "0.22.6",
+    "version": "0.22.7",
     "description": "Protocol 1; staged snapshots and immutable manifests. Administrator/user/agent scopes are described per operation."
   },
   "paths": {
@@ -1775,7 +1775,7 @@
             "description": "Insufficient authority"
           },
           "404": {
-            "description": "Resource not found"
+            "description": "Resource not found locally. A project the provider does not know is answered 502 PROVIDER_NOT_FOUND, never 404"
           },
           "409": {
             "description": "Conflict, stale ownership, snapshot or manifest"
@@ -1787,10 +1787,16 @@
             "description": "Protocol or minimum version incompatible"
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "$ref": "#/components/responses/ProviderRateLimited"
           },
           "503": {
-            "description": "Maintenance or dependency unavailable"
+            "$ref": "#/components/responses/ProviderUnavailable"
+          },
+          "502": {
+            "$ref": "#/components/responses/ProviderBadGateway"
+          },
+          "504": {
+            "$ref": "#/components/responses/ProviderTimeout"
           }
         },
         "parameters": [
@@ -2133,7 +2139,7 @@
             "description": "Insufficient authority"
           },
           "404": {
-            "description": "Resource not found"
+            "description": "Resource not found locally. A project the provider does not know is answered 502 PROVIDER_NOT_FOUND, never 404"
           },
           "409": {
             "description": "Conflict, stale ownership, snapshot or manifest"
@@ -2145,10 +2151,16 @@
             "description": "Protocol or minimum version incompatible"
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "$ref": "#/components/responses/ProviderRateLimited"
           },
           "503": {
-            "description": "Maintenance or dependency unavailable"
+            "$ref": "#/components/responses/ProviderUnavailable"
+          },
+          "502": {
+            "$ref": "#/components/responses/ProviderBadGateway"
+          },
+          "504": {
+            "$ref": "#/components/responses/ProviderTimeout"
           }
         },
         "parameters": [
@@ -2304,7 +2316,7 @@
             "description": "Insufficient authority"
           },
           "404": {
-            "description": "Resource not found"
+            "description": "Resource not found locally. A project the provider does not know is answered 502 PROVIDER_NOT_FOUND, never 404"
           },
           "409": {
             "description": "Conflict. The id belongs to another user, or an artifact is refused: Spring's standard error body. Two artifacts whose project ids the server stores as one key (they differ only in letter case): a Failure body with code PROFILE_PROJECT_ID_COLLISION. Nothing is stored and repeating the same request fails the same way",
@@ -2346,7 +2358,7 @@
             "description": "Protocol or minimum version incompatible"
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "$ref": "#/components/responses/ProviderRateLimited"
           },
           "503": {
             "description": "Modrinth unavailable (code PROVIDER_UNAVAILABLE); or the save kept colliding with concurrent saves or waited too long for a lock and was rolled back (code PROFILE_SAVE_BUSY, retry after Retry-After seconds). Maintenance mode also answers 503, from the request filter, without a Failure body or Retry-After",
@@ -2365,6 +2377,12 @@
                 }
               }
             }
+          },
+          "502": {
+            "$ref": "#/components/responses/ProviderBadGateway"
+          },
+          "504": {
+            "$ref": "#/components/responses/ProviderTimeout"
           }
         },
         "parameters": [
@@ -4557,6 +4575,58 @@
           "generation",
           "state"
         ]
+      }
+    },
+    "responses": {
+      "ProviderRateLimited": {
+        "description": "The mod provider is limiting requests (code PROVIDER_RATE_LIMITED). Retry after Retry-After seconds: the provider's value, else 30, kept within 1 to 60",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds to wait before retrying, from 1 to 60",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Failure"
+            }
+          }
+        }
+      },
+      "ProviderBadGateway": {
+        "description": "The mod provider answered, but not with a usable result. Code PROVIDER_NOT_FOUND: it does not know the project. Code PROVIDER_ERROR: it refused the request or sent an answer that could not be read. Retrying the same request does not help. No Retry-After",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Failure"
+            }
+          }
+        }
+      },
+      "ProviderUnavailable": {
+        "description": "The mod provider cannot be asked now (code PROVIDER_UNAVAILABLE): network failure or server error after retries. Retry later. Maintenance mode also answers 503, from the request filter, without a Failure body",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Failure"
+            }
+          }
+        }
+      },
+      "ProviderTimeout": {
+        "description": "The mod provider timed out (40 seconds shared across calls and waits, 45 seconds end to end) (code PROVIDER_TIMEOUT). Nothing is stored; retry later",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Failure"
+            }
+          }
+        }
       }
     }
   }

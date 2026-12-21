@@ -2,6 +2,7 @@ package de.alexandermora.modsync.server.profile
 
 import de.alexandermora.modsync.domain.PersonalProfile
 import de.alexandermora.modsync.server.common.actor
+import de.alexandermora.modsync.server.common.providerEndpoint
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PutMapping
@@ -38,5 +39,5 @@ class ProfileController(private val profiles: ProfileService) {
         @PathVariable id: String,
         @RequestBody profile: PersonalProfile
     ): PersonalProfile =
-        profiles.save(actor(), id, profile)
+        providerEndpoint { profiles.save(actor(), id, profile) }
 }

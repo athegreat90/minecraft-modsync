@@ -72,6 +72,18 @@ def schemas():
     for reference in re.findall(r'#/components/schemas/(\w+)',encoded): assert reference in models,reference
     return models
 
+PROVIDER_PATHS={'admin/servers/{id}/identified','mods/{project}/updates','personal/{id}'}
+
+def provider_responses():
+    """Typed Failure responses shared by the operations that ask a mod provider; bodies carry a fixed message, never provider details."""
+    failure={'application/json':{'schema':model_schema('Failure')}}
+    return {
+        'ProviderRateLimited':{'description':'The mod provider is limiting requests (code PROVIDER_RATE_LIMITED). Retry after Retry-After seconds: the provider\'s value, else 30, kept within 1 to 60','headers':{'Retry-After':{'description':'Seconds to wait before retrying, from 1 to 60','schema':{'type':'integer','minimum':1,'maximum':60}}},'content':failure},
+        'ProviderBadGateway':{'description':'The mod provider answered, but not with a usable result. Code PROVIDER_NOT_FOUND: it does not know the project. Code PROVIDER_ERROR: it refused the request or sent an answer that could not be read. Retrying the same request does not help. No Retry-After','content':failure},
+        'ProviderUnavailable':{'description':'The mod provider cannot be asked now (code PROVIDER_UNAVAILABLE): network failure or server error after retries. Retry later. Maintenance mode also answers 503, from the request filter, without a Failure body','content':failure},
+        'ProviderTimeout':{'description':'The mod provider timed out (40 seconds shared across calls and waits, 45 seconds end to end) (code PROVIDER_TIMEOUT). Nothing is stored; retry later','content':failure},
+    }
+
 def build():
     # method, route, request type, response schema, authority
     routes=[
@@ -119,10 +131,15 @@ def build():
         operation={'operationId':method.lower()+'_'+re.sub(r'[^a-zA-Z0-9]+','_',path).strip('_'),'x-authority':role,'security':[] if role=='public' else [{'bearerAuth':[]}], 'responses':{'200':{'description':'Success','content':{'application/json':{'schema':schema}}}}}
         for code,description in [(400,'Invalid request'),(401,'Authentication required or invalid'),(403,'Insufficient authority'),(404,'Resource not found'),(409,'Conflict, stale ownership, snapshot or manifest'),(413,'Request exceeds limit'),(426,'Protocol or minimum version incompatible'),(429,'Rate limit exceeded'),(503,'Maintenance or dependency unavailable')]:
             operation['responses'][str(code)]={'description':description}
-        if path=='personal/{id}':  # the only operation with typed 409 and 503 bodies so far
+        if path=='personal/{id}':  # personal writes also have local conflicts and busy responses
             standard_error={'type':'object','description':"Spring's standard error body",'properties':{'timestamp':{'type':'string'},'status':{'type':'integer'},'error':{'type':'string'},'path':{'type':'string'}},'additionalProperties':True}
             operation['responses']['409']={'description':"Conflict. The id belongs to another user, or an artifact is refused: Spring's standard error body. Two artifacts whose project ids the server stores as one key (they differ only in letter case): a Failure body with code PROFILE_PROJECT_ID_COLLISION. Nothing is stored and repeating the same request fails the same way",'content':{'application/json':{'schema':{'anyOf':[model_schema('Failure'),standard_error]}}}}
             operation['responses']['503']={'description':'Modrinth unavailable (code PROVIDER_UNAVAILABLE); or the save kept colliding with concurrent saves or waited too long for a lock and was rolled back (code PROFILE_SAVE_BUSY, retry after Retry-After seconds). Maintenance mode also answers 503, from the request filter, without a Failure body or Retry-After','headers':{'Retry-After':{'description':'Seconds to wait before retrying; sent with PROFILE_SAVE_BUSY','schema':{'type':'integer'}}},'content':{'application/json':{'schema':model_schema('Failure')}}}
+        if path in PROVIDER_PATHS:  # operations that ask a mod provider within the foreground time budget
+            operation['responses']['404']={'description':'Resource not found locally. A project the provider does not know is answered 502 PROVIDER_NOT_FOUND, never 404'}
+            for code,name in (('429','ProviderRateLimited'),('502','ProviderBadGateway'),('504','ProviderTimeout')):
+                operation['responses'][code]={'$ref':'#/components/responses/'+name}
+            if path!='personal/{id}': operation['responses']['503']={'$ref':'#/components/responses/ProviderUnavailable'}  # personal/{id} keeps its own 503 above
         parameters=[]
         if path!='info':
             parameters += [{'name':'X-ModSync-Protocol','in':'header','required':True,'schema':{'type':'integer','enum':[1]}},{'name':'X-ModSync-Version','in':'header','required':True,'schema':{'type':'string','example':'0.2.0'}}]
@@ -132,7 +149,7 @@ def build():
         if parameters: operation['parameters']=parameters
         if request: operation['requestBody']={'required':True,'content':{'application/json':{'schema':model_schema(request)}}}
         paths.setdefault('/api/v1/'+path,{})[method.lower()]=operation
-    return {'openapi':'3.1.0','info':{'title':'Minecraft ModSync API','version':'0.22.6','description':'Protocol 1; staged snapshots and immutable manifests. Administrator/user/agent scopes are described per operation.'},'paths':paths,'components':{'securitySchemes':{'bearerAuth':{'type':'http','scheme':'bearer'}},'schemas':schemas()}}
+    return {'openapi':'3.1.0','info':{'title':'Minecraft ModSync API','version':'0.22.7','description':'Protocol 1; staged snapshots and immutable manifests. Administrator/user/agent scopes are described per operation.'},'paths':paths,'components':{'securitySchemes':{'bearerAuth':{'type':'http','scheme':'bearer'}},'schemas':schemas(),'responses':provider_responses()}}
 
 def main():
     path=ROOT/'docs/architecture/openapi.json'

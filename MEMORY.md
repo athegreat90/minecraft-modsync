@@ -989,3 +989,7 @@ Keep explicit Spring shell mappings so unknown API and asset requests retain the
 ## 0.22.6 — Provider response safety
 
 Validate consumed fields before caching. Only a valid omission permits fallback. A failed declaration lookup blocks inference; successful undeclared projects still permit it. Foreground REST mapping and publication retry transactions remain separate.
+
+## 0.22.7 — Typed provider failures
+
+Catalog and personal profile requests share a 40-second budget per request across provider calls. Distinguish upstream refusals from local errors and database contention. Keep provider validation before profile writes.

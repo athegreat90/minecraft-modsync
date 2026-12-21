@@ -1,5 +1,6 @@
 package de.alexandermora.modsync.server.catalog
 
+import de.alexandermora.modsync.server.common.providerEndpoint
 import kotlinx.serialization.json.JsonObject
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -26,7 +27,7 @@ class CatalogController(private val catalog: CatalogService) {
     @GetMapping("/admin/servers/{id}/identified")
     fun identified(
         @PathVariable id: String
-    ): Map<String, JsonObject> = catalog.identified(id)
+    ): Map<String, JsonObject> = providerEndpoint { catalog.identified(id) }
 
     /**
      * Lists compatible versions of a mod for a Minecraft version and loader.
@@ -44,5 +45,5 @@ class CatalogController(private val catalog: CatalogService) {
         @RequestParam minecraft: String,
         @RequestParam loader: String
     ): List<JsonObject> =
-        catalog.compatibleVersions(project, minecraft, loader)
+        providerEndpoint { catalog.compatibleVersions(project, minecraft, loader) }
 }
