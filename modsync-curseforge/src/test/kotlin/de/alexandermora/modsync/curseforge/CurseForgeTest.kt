@@ -262,4 +262,23 @@ class CurseForgeTest {
             assertEquals("The CurseForge API key is empty or contains invalid characters", error.message)
         }
     }
+
+    /** A malformed file page must not outlive the fault. */
+    @Test
+    fun malformedPageIsNotCached() {
+        reply = { 200 to """{"data":[{"id":1,"dependencies":[{}]}]}""" }
+        assertFailsWith<CurseForgeUnavailable> { curseForge.compatibleFiles(1, "1.21.1", "neoforge") }
+        reply = { 200 to """{"data":[${file()}]}""" }
+        assertEquals(1, curseForge.compatibleFiles(1, "1.21.1", "neoforge").size)
+        assertEquals(2, requests.size)
+    }
+
+    /** A broken match is not a cacheable negative fingerprint. */
+    @Test
+    fun malformedFingerprintIsRetried() {
+        reply = { 200 to """{"data":{"exactMatches":[{"file":{}}]}}""" }
+        assertFailsWith<CurseForgeUnavailable> { curseForge.identify(listOf(entry)) }
+        knows(file())
+        assertEquals(1, curseForge.identify(listOf(entry)).size)
+    }
 }

@@ -312,6 +312,25 @@ class ProviderHttpTest {
         return thread to outcome
     }
 
+    /** Malformed metadata must neither leak parser details nor populate the GET cache. */
+    @Test
+    fun decodingFailuresAreSanitized() {
+        for (error in listOf(IllegalArgumentException("private"), NoSuchElementException("private"), IllegalStateException("private"))) {
+            replies += Scripted(200)
+            assertIs<ProviderDecodingError>(assertFailsWith<ProviderUnavailable> { http.checked("data") { throw error } }.cause)
+            assertNull(http.cached("data"))
+        }
+    }
+
+    /** A refused request stays refused even when the error body exceeds the byte limit. */
+    @Test
+    fun oversizedRefusalRetainsStatus() {
+        replies += Scripted(404, "x".repeat(OVERSIZED_BYTES))
+        assertEquals(404, assertFailsWith<ProviderHttpError> { http.get("missing") }.status)
+        assertNull(http.cached("missing"))
+        assertEquals(ProviderHttpStats(1, 1), http.stats())
+    }
+
     /** Fails 4 times with an 8 MiB+ body, checks status, delays and cache, then recovers. */
     @ParameterizedTest
     @CsvSource("429, 1", "429,", "503, 1", "503,")

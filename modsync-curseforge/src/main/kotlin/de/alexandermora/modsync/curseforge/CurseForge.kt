@@ -147,7 +147,7 @@ class CurseForge(
         cacheHits.add((askable.size - missing.size).toLong())
         cacheMisses.add(missing.size.toLong())
         missing.chunked(BATCH).forEach { batch ->
-            val matches = match(batch)
+            val matches = http.decode { match(batch) }
             batch.forEach { entry ->
                 val artifacts = matches[entry.sha512]
                 identities.put(key(entry), artifacts)
@@ -178,7 +178,7 @@ class CurseForge(
         val files = mutableListOf<JsonObject>()
         var index = 0
         while (index + PAGE <= MAX_RESULTS) {
-            val page = ask { http.get("mods/$modId/files?gameVersion=${encode(minecraft)}&modLoaderType=$type&index=$index&pageSize=$PAGE", fresh) }
+            val page = ask { http.checked("mods/$modId/files?gameVersion=${encode(minecraft)}&modLoaderType=$type&index=$index&pageSize=$PAGE", fresh, ::validateFiles) }
             val data = page.getValue("data").jsonArray.map { it.jsonObject }
             files += data
             if (data.size < PAGE) break
@@ -200,8 +200,12 @@ class CurseForge(
         fileId: Long
     ): String? =
         try {
-            ask { http.get("mods/$modId/files/$fileId/changelog") }
-                .getValue("data")
+            ask {
+                http.checked("mods/$modId/files/$fileId/changelog") {
+                    val data = it.jsonObject.getValue("data")
+                    require(data is JsonNull || data.jsonPrimitive.isString)
+                }
+            }.getValue("data")
                 .jsonPrimitive.contentOrNull
                 ?.ifBlank { null }
         } catch (error: ProviderHttpError) {
@@ -230,7 +234,7 @@ class CurseForge(
         val path =
             "mods/search?gameId=$MINECRAFT&classId=$MODS_CLASS&gameVersion=${encode(minecraft)}&modLoaderType=${loaderType(loader)}" +
                 "&searchFilter=${encode(query)}&pageSize=$limit&sortField=$POPULARITY&sortOrder=desc"
-        return ask { http.get(path) }.getValue("data").jsonArray.map { it.jsonObject }
+        return ask { http.checked(path, validate = ::validateProjects) }.getValue("data").jsonArray.map { it.jsonObject }
     }
 
     /**
@@ -246,8 +250,39 @@ class CurseForge(
             .chunked(BATCH)
             .flatMap { batch ->
                 val body = buildJsonObject { put("modIds", JsonArray(batch.map(::JsonPrimitive))) }.toString()
-                ask { http.send("mods", body) }.getValue("data").jsonArray.map { it.jsonObject }
+                ask { http.send("mods", body).also { http.decode { validateProjects(it) } } }.getValue("data").jsonArray.map { it.jsonObject }
             }.associateBy { it.getValue("id").jsonPrimitive.long }
+
+    private fun JsonObject.number(key: String) = getValue(key).jsonPrimitive.also { require(!it.isString) }.long
+
+    /** Validate the fields consumed by project and search adapters. */
+    private fun validateProjects(response: JsonElement) {
+        response.jsonObject.getValue("data").jsonArray.forEach { item ->
+            val project = item.jsonObject
+            project.number("id")
+            for (key in listOf("name", "summary", "slug")) project[key]?.let { require(it.jsonPrimitive.isString) }
+            project["links"]
+                ?.takeUnless { it is JsonNull }
+                ?.jsonObject
+                ?.get("websiteUrl")
+                ?.let { require(it.jsonPrimitive.isString) }
+        }
+    }
+
+    /** Reject unusable file metadata before a page enters the GET cache. */
+    private fun validateFiles(response: JsonElement) {
+        response.jsonObject.getValue("data").jsonArray.forEach { item ->
+            val file = item.jsonObject
+            file.number("id")
+            if ("fileLength" in file) file.number("fileLength")
+            for (key in listOf("fileStatus", "releaseType")) file[key]?.jsonPrimitive?.int
+            for (key in listOf("fileName", "displayName", "fileDate")) file[key]?.let { require(it.jsonPrimitive.isString) }
+            file.array("dependencies").forEach {
+                it.jsonObject.number("modId")
+                it.jsonObject["relationType"]?.jsonPrimitive?.int
+            }
+        }
+    }
 
     /** One fingerprint request: verified artifacts by SHA-512. */
     private fun match(batch: List<ModEntry>): Map<String, List<Artifact>> {
@@ -255,8 +290,21 @@ class CurseForge(
         val body = buildJsonObject { put("fingerprints", JsonArray(fingerprints.map(::JsonPrimitive))) }.toString()
         val data = ask { http.send("fingerprints/$MINECRAFT", body) }.getValue("data").jsonObject
         // While CurseForge is rebuilding its fingerprint index, a missing match proves nothing.
-        if (data["isCacheBuilt"]?.jsonPrimitive?.content == "false") throw CurseForgeUnavailable("CurseForge is still building its fingerprint index")
+        if ("isCacheBuilt" in data && data["isCacheBuilt"] != JsonPrimitive(true)) throw CurseForgeUnavailable("CurseForge is still building its fingerprint index")
         val files = data.getValue("exactMatches").jsonArray.map { it.jsonObject.getValue("file").jsonObject }
+        files.forEach { file ->
+            for (key in listOf("gameId", "fileFingerprint", "fileLength", "id", "modId", "fileStatus")) file.number(key)
+            file.getValue("hashes").jsonArray.forEach {
+                it.jsonObject.number("algo")
+                require(
+                    it.jsonObject
+                        .getValue("value")
+                        .jsonPrimitive.isString
+                )
+            }
+            file.array("gameVersions").forEach { require(it.jsonPrimitive.isString) }
+            file["fileName"]?.let { require(it.jsonPrimitive.isString) }
+        }
         val verified = batch.associate { entry -> entry to files.filter { verifies(it, entry) } }.filterValues { it.isNotEmpty() }
         if (verified.isEmpty()) return emptyMap()
         val projects = mods(verified.values.flatten().map { it.getValue("modId").jsonPrimitive.long })
@@ -322,7 +370,7 @@ class CurseForge(
      */
     private fun ask(request: () -> JsonElement): JsonObject =
         try {
-            request().jsonObject.also { status = CurseForgeStatus.OK }
+            request().let { http.decode { it.jsonObject } }.also { status = CurseForgeStatus.OK }
         } catch (error: ProviderHttpError) {
             if (error.status == NOT_FOUND) throw error
             val refused = error.status in REJECTED_KEY

@@ -117,6 +117,8 @@ class ModrinthEnvironmentLookup(private val modrinth: Modrinth) : EnvironmentLoo
                 logger.warn(error) { "Modrinth could not say where project $id runs" }
                 outage = true
                 EnvironmentResolution.Unavailable
+            } catch (_: de.alexandermora.modsync.protocol.ProviderHttpError) {
+                EnvironmentResolution.Unavailable
             } catch (error: IllegalStateException) {
                 logger.warn(error) { "Modrinth gave no usable declaration for project $id" }
                 EnvironmentResolution.Undeclared
@@ -178,14 +180,7 @@ class ModrinthArtifactResolver(private val modrinth: Modrinth) {
             hashes.associateWith { hash -> found[hash]?.let { resolution(hash, it) } ?: Resolution.NotFound }
         }.getOrElse { error ->
             logger.warn(error) { "Modrinth lookup failed for ${hashes.size} files" }
-            when {
-                error is ModrinthUnavailable -> hashes.associateWith { Resolution.TemporarilyUnavailable }
-
-                // One unusable answer must not condemn the other files, so each is asked for on its own.
-                hashes.size > 1 -> hashes.associateWith { resolve(listOf(it)).getValue(it) }
-
-                else -> hashes.associateWith { Resolution.NotFound }
-            }
+            hashes.associateWith { Resolution.TemporarilyUnavailable }
         }
 
     /** What one identified file's details established. */
@@ -195,7 +190,7 @@ class ModrinthArtifactResolver(private val modrinth: Modrinth) {
     ): Resolution =
         result.fold(Resolution::Identified) { error ->
             logger.warn(error) { "Modrinth details failed for $hash" }
-            if (error is ModrinthUnavailable) Resolution.TemporarilyUnavailable else Resolution.NotFound
+            Resolution.TemporarilyUnavailable
         }
 }
 

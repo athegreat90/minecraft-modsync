@@ -12,9 +12,14 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.*
 
 class ModrinthTest {
+    @Volatile private var overrideBody: String? = null
     private lateinit var server: HttpServer
     private val requests = CopyOnWriteArrayList<Triple<String, String?, String>>()
     private val queries = CopyOnWriteArrayList<String>()
+
+    private fun validVersion(id: String, project: String, hash: String, dependency: String = "") =
+        """{"id":"$id","project_id":"$project","game_versions":["1.21.1"],"loaders":["neoforge"],"dependencies":[$dependency],
+        "files":[{"primary":true,"filename":"p.jar","size":1,"url":"https://cdn.modrinth.com/p.jar","hashes":{"sha512":"$hash"}}]}"""
 
     @BeforeTest
     fun startServer() {
@@ -26,12 +31,14 @@ class ModrinthTest {
             val path = exchange.requestURI.path
             val answer =
                 (
-                    if (path.endsWith("version_files")) {
+                    overrideBody ?: if (path.endsWith("version_files")) {
                         "{}"
                     } else if (path.endsWith("search")) {
                         """{"hits":[]}"""
                     } else if (path.endsWith("/version")) {
                         "[]"
+                    } else if (path.endsWith("/version/abc")) {
+                        validVersion("abc", "p", "a".repeat(128))
                     } else if (path.endsWith("/sided")) {
                         """{"id":"sided","client_side":"required","server_side":"optional"}"""
                     } else if (path.endsWith("/odd")) {
@@ -65,7 +72,7 @@ class ModrinthTest {
         assertEquals("abc", modrinth.version("abc")["id"]?.jsonPrimitive?.content)
         assertTrue(modrinth.identify(listOf("a".repeat(128))).isEmpty())
         assertEquals(listOf("GET /version/abc", "POST /version_files"), requests.map { it.first })
-        assertTrue(requests.all { it.second == "Minecraft-ModSync/0.22.5 (self-hosted mod inventory)" })
+        assertTrue(requests.all { it.second == "Minecraft-ModSync/0.22.6 (self-hosted mod inventory)" })
         assertTrue(requests.last().third.contains("sha512"))
     }
 
@@ -173,7 +180,7 @@ class ModrinthTest {
             val (status, text) =
                 when {
                     path.endsWith("version_files") -> 200 to identified
-                    path.endsWith("known") -> 200 to """{"project_id":"library"}"""
+                    path.endsWith("known") -> 200 to validVersion("known", "library", cached)
                     else -> 503 to "{}"
                 }
             val bytes = text.toByteArray()
@@ -214,5 +221,54 @@ class ModrinthTest {
             assertFailsWith<IllegalArgumentException> { client.project(it) }
             assertFailsWith<IllegalArgumentException> { client.compatibleVersions(it, "1.21.1", "neoforge") }
         }
+    }
+
+    /** A lost required edge must not survive restoration of the same version. */
+    @Test fun missingRequiredTargetDoesNotPoisonIdentification() {
+        val api = client()
+        val hash = "a".repeat(128)
+
+        fun response(target: String) = """{"$hash":${validVersion("v", "p", hash, """{"dependency_type":"required","project_id":$target}""")}}"""
+        overrideBody = response("null")
+        assertFailsWith<ModrinthUnavailable> { api.artifacts(listOf(hash)) }
+        overrideBody = response(""""lib"""")
+        val artifact = api.artifacts(listOf(hash)).getValue(hash)
+        assertEquals("lib", artifact.dependencies.single().projectId)
+        assertEquals(2, requests.size)
+    }
+
+    /** A bad entry invalidates the batch, including apparent omissions. */
+    @Test fun malformedIdentificationsAreNotCached() {
+        val hashes = listOf("a".repeat(128), "b".repeat(128))
+        for (body in listOf("""{"error":"unavailable"}""", """{"${hashes.last()}":{}}""", "not-json")) {
+            val api = client()
+            overrideBody = body
+            assertFailsWith<ModrinthUnavailable> { api.identify(hashes) }
+            overrideBody = null
+            assertTrue(api.identify(hashes).isEmpty())
+            assertEquals(requests[requests.lastIndex - 1].third, requests.last().third)
+            assertEquals(2, api.stats().requests)
+        }
+    }
+
+    /** Decoding errors belong to the upstream, unlike invalid path components. */
+    @Test fun malformedFieldsDoNotPoisonGetCache() {
+        val api = client()
+
+        fun recover(body: String, restored: String? = null, read: () -> Unit) {
+            overrideBody = body
+            val error = assertFailsWith<ModrinthUnavailable> { read() }
+            assertIs<de.alexandermora.modsync.protocol.ProviderDecodingError>(error.cause)
+            overrideBody = restored
+            read()
+        }
+        recover("[{}]") { api.compatibleVersions("a", "m", "l") }
+        recover("""[{"game_versions":[{}],"loaders":[]}]""") { api.compatibleVersions("b", "m", "l") }
+        recover("""{"id":"sided","client_side":[]}""") { api.environment("sided") }
+        recover("""{"id":"other","slug":"wrong"}""", """{"id":"p","slug":"abc"}""") { api.environment("abc") }
+        recover("""{"hits":[{"slug":{}}]}""", """{"hits":[{"slug":"abc","title":"A"}]}""") { api.search("x", "m", "l", 1) }
+        recover("""{"project_id":false}""") { api.version("abc") }
+        assertFailsWith<IllegalArgumentException> { api.project("../bad") }
+        assertEquals(12, requests.size)
     }
 }

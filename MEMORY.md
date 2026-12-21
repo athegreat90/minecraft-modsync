@@ -985,3 +985,7 @@ Keep explicit Spring shell mappings so unknown API and asset requests retain the
 - Each exchange has a 30-second ceiling through body completion. Interrupts and timeouts cancel unfinished transfers. The subscriber handles retryable statuses on headers and caps other bodies at 8 MiB; oversized successes fail without entering the cache.
 - `ProviderBudget.within` opts synchronous workflows into one monotonic deadline (40 seconds by default), including queue, cooldown and retry waits. Nested scopes can only shorten it. An expired wait sends and counts no request.
 - No endpoint opts in yet. REST mapping, provider-specific validation and publication recovery remain separate changes.
+
+## 0.22.6 — Provider response safety
+
+Validate consumed fields before caching. Only a valid omission permits fallback. A failed declaration lookup blocks inference; successful undeclared projects still permit it. Foreground REST mapping and publication retry transactions remain separate.
