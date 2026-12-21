@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.LongAdder
 import kotlin.random.Random
 
 /** User agent ModSync identifies itself with to mod providers. */
-const val PROVIDER_USER_AGENT = "Minecraft-ModSync/0.22.5 (self-hosted mod inventory)"
+const val PROVIDER_USER_AGENT = "Minecraft-ModSync/0.22.6 (self-hosted mod inventory)"
 
 /** How long a provider answer is reused. */
 const val PROVIDER_CACHE_MILLIS = 3_600_000L
@@ -109,6 +109,9 @@ object ProviderBudget {
 
     internal fun remainingNanos(): Long? = deadline.get()?.let { (it - System.nanoTime()).coerceAtLeast(0) }
 }
+
+/** A provider returned unreadable JSON or unusable metadata. Never carry untrusted parser diagnostics. */
+class ProviderDecodingError : RuntimeException("Invalid provider response")
 
 /**
  * A provider answered with an error status that retrying cannot fix.
@@ -244,7 +247,33 @@ class ProviderHttp(
     fun get(
         path: String,
         fresh: Boolean = false
-    ): JsonElement = cached(path).takeUnless { fresh } ?: send(path).also { responses.put(path, it) }
+    ): JsonElement = checked(path, fresh) {}
+
+    /** Validate the provider's [path] response with [validate] before storing it, bypassing reads when [fresh]. */
+    fun checked(
+        path: String,
+        fresh: Boolean = false,
+        validate: (JsonElement) -> Unit
+    ): JsonElement =
+        cached(path).takeUnless { fresh } ?: send(path).also {
+            decode { validate(it) }
+            responses.put(path, it)
+        }
+
+    /** Map malformed upstream fields in [read] to a sanitized outage. Validate caller arguments separately. */
+    fun <T> decode(read: () -> T): T =
+        try {
+            read()
+        } catch (_: IllegalArgumentException) {
+            invalidResponse()
+        } catch (_: NoSuchElementException) {
+            invalidResponse()
+        } catch (error: IllegalStateException) {
+            if (error is ProviderHttpError) throw error
+            invalidResponse()
+        }
+
+    private fun invalidResponse(): Nothing = throw unavailable("$provider invalid response", ProviderDecodingError())
 
     /**
      * Sends one request, retrying what may pass.
@@ -279,13 +308,12 @@ class ProviderHttp(
                 val reply = exchange(path, body, failure)
                 if (reply.status !in SUCCESS) failures.increment()
                 if (reply.status != TOO_MANY_REQUESTS && reply.status < SERVER_ERROR) {
+                    if (reply.status !in SUCCESS) throw ProviderHttpError(reply.status, "$provider HTTP ${reply.status}")
                     if (reply.body == null) {
-                        require(reply.status in SUCCESS)
                         failures.increment()
                         throw unavailable("$provider response too large", null)
                     }
-                    if (reply.status !in SUCCESS) throw ProviderHttpError(reply.status, "$provider HTTP ${reply.status}")
-                    return wire.parseToJsonElement(reply.body)
+                    return decode { wire.parseToJsonElement(reply.body) }
                 }
                 reply.retryAfterSeconds?.let { delay = it * MILLIS_PER_SECOND }
                 val reason = "$provider HTTP ${reply.status}"

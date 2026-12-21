@@ -47,6 +47,17 @@ class ProviderArtifactResolverTest {
         Mockito.verifyNoInteractions(curseForge)
     }
 
+    /** Failed details are not permission to send a fingerprint elsewhere. */
+    @Test
+    fun failedDetailsBlockFallback() {
+        val error =
+            de.alexandermora.modsync.protocol
+                .ProviderHttpError(404, "refused")
+        Mockito.`when`(modrinth.artifactResults(listOf(file.sha512))).thenReturn(mapOf(file.sha512 to Result.failure(error)))
+        assertEquals(Resolution.TemporarilyUnavailable, resolve())
+        Mockito.verifyNoInteractions(curseForge)
+    }
+
     /** A file only CurseForge knows is identified when exactly one project publishes it. */
     @Test
     fun curseForgeIdentifiesWhatModrinthDoesNotKnow() {

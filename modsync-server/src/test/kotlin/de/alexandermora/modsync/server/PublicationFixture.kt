@@ -178,6 +178,8 @@ abstract class PublicationFixture {
     /** Evaluates inside a transaction, as the Spring proxy provides for approvals in production. */
     protected fun evaluate(service: AutoPublicationService, scan: String): String? = tx.execute { service.evaluate(scan) }
 
+    protected var upstream: de.alexandermora.modsync.server.publication.EnvironmentLookup? = null
+
     /** Creates the service under test with the supplied manifests. */
     protected fun service(manifests: FakeManifests, maintenance: Boolean = false) =
         AutoPublicationService(inventory, manifests, { files ->
@@ -187,6 +189,6 @@ abstract class PublicationFixture {
             hashes.associateWith { hash -> known[hash]?.let(Resolution::Identified) ?: if (outage) Resolution.TemporarilyUnavailable else Resolution.NotFound }
         }, persistence, { _, _ -> owned }, knowledge, projects, { ids ->
             environmentsAsked.addAll(ids)
-            ids.associateWith { declared[it] ?: EnvironmentResolution.Undeclared }
+            upstream?.lookup(ids) ?: ids.associateWith { declared[it] ?: EnvironmentResolution.Undeclared }
         }, { _, hashes -> hashes.filter { it in observedByClients }.toSet() }, MaintenanceMode(maintenance), meters)
 }

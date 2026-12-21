@@ -61,7 +61,15 @@ class Modrinth(endpoint: URI = URI("https://api.modrinth.com/v2/")) {
         cacheHits.add(known.size.toLong())
         cacheMisses.add(missing.size.toLong())
         missing.chunked(100).forEach { batch ->
-            val answer = http.send("version_files", buildJsonObject { put("algorithm", "sha512"); put("hashes", JsonArray(batch.map(::JsonPrimitive))) }.toString()).jsonObject
+            val response = http.send("version_files", buildJsonObject { put("algorithm", "sha512"); put("hashes", JsonArray(batch.map(::JsonPrimitive))) }.toString())
+            val answer = http.decode {
+                response.jsonObject.also { entries ->
+                    entries.forEach { (hash, version) ->
+                        require(hash in batch)
+                        validateVersion(version.jsonObject, hash)
+                    }
+                }
+            }
             batch.forEach { hash -> val version = answer[hash]?.jsonObject; identities.put(hash, version); known[hash] = version }
         }
         return hashes.distinct().mapNotNull { hash -> known[hash]?.let { hash to it } }.toMap()
@@ -74,7 +82,10 @@ class Modrinth(endpoint: URI = URI("https://api.modrinth.com/v2/")) {
      * @param id Version id.
      * @return The version object.
      */
-    fun version(id: String): JsonObject = http.get("version/${component(id)}").jsonObject
+    fun version(id: String): JsonObject = http.checked("version/${component(id)}") {
+        validateVersion(it.jsonObject)
+        require(it.jsonObject.text("id") == id)
+    }.jsonObject
     /**
      * Reads a Modrinth project.
      *
@@ -83,7 +94,12 @@ class Modrinth(endpoint: URI = URI("https://api.modrinth.com/v2/")) {
      * @param id Project id or slug.
      * @return The project object.
      */
-    fun project(id: String): JsonObject = http.get("project/${component(id)}").jsonObject
+    fun project(id: String): JsonObject = http.checked("project/${component(id)}") {
+        val project = it.jsonObject
+        require("error" !in project)
+        require(component(project.text("id")) == id || project["slug"]?.jsonPrimitive?.contentOrNull == id)
+        project.strings("client_side", "server_side", "title", "slug", "description")
+    }.jsonObject
     /**
      * Reads where a project runs, as Modrinth declares it for the project (answered from the project cache).
      *
@@ -109,7 +125,9 @@ class Modrinth(endpoint: URI = URI("https://api.modrinth.com/v2/")) {
     fun compatibleVersions(project: String, minecraft: String, loader: String, fresh: Boolean = false): List<JsonObject> {
         // Filtered by Modrinth so a project with thousands of files stays under the response limit; checked again here.
         fun only(value: String) = URLEncoder.encode(JsonArray(listOf(JsonPrimitive(value))).toString(), Charsets.UTF_8)
-        return http.get("project/${component(project)}/version?loaders=${only(loader)}&game_versions=${only(minecraft)}", fresh).jsonArray.map { it.jsonObject }.filter { v ->
+        return http.checked("project/${component(project)}/version?loaders=${only(loader)}&game_versions=${only(minecraft)}", fresh) { versions ->
+            versions.jsonArray.forEach { validateVersion(it.jsonObject) }
+        }.jsonArray.map { it.jsonObject }.filter { v ->
             v.getValue("game_versions").jsonArray.any { it.jsonPrimitive.content == minecraft } && v.getValue("loaders").jsonArray.any { it.jsonPrimitive.content == loader }
         }
     }
@@ -127,7 +145,12 @@ class Modrinth(endpoint: URI = URI("https://api.modrinth.com/v2/")) {
         require(query.length in 1..128)
         val facets = JsonArray(listOf("project_type:mod", "categories:$loader", "versions:$minecraft").map { JsonArray(listOf(JsonPrimitive(it))) }).toString()
         fun encode(value: String) = URLEncoder.encode(value, Charsets.UTF_8)
-        return http.get("search?query=${encode(query)}&limit=$limit&facets=${encode(facets)}").jsonObject.getValue("hits").jsonArray.map { it.jsonObject }
+        return http.checked("search?query=${encode(query)}&limit=$limit&facets=${encode(facets)}") { result ->
+            result.jsonObject.getValue("hits").jsonArray.forEach {
+                it.jsonObject.text("slug")
+                it.jsonObject.strings("title", "description")
+            }
+        }.jsonObject.getValue("hits").jsonArray.map { it.jsonObject }
     }
     /**
      * Validates a value for use as one URL path component.
@@ -175,6 +198,41 @@ class Modrinth(endpoint: URI = URI("https://api.modrinth.com/v2/")) {
         }
         return identify(hashes).mapValues { (hash, version) -> runCatching { toArtifact(hash, version, ::dependency) } }
     }
+    private fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.also { require(it.isString && it.content.isNotBlank()) }.content
+
+    private fun JsonObject.strings(vararg names: String) {
+        names.forEach { name -> this[name]?.let { require(it is JsonNull || it.jsonPrimitive.isString) } }
+    }
+
+    /** Check all consumed fields without fetching dependencies or writing a partial cache entry. */
+    private fun validateVersion(version: JsonObject, hash: String? = null) {
+        require("error" !in version)
+        component(version.text("id"))
+        component(version.text("project_id"))
+        version.strings("version_number", "version_type", "date_published", "changelog")
+        for (key in listOf("game_versions", "loaders")) {
+            version.getValue(key).jsonArray.forEach { require(it.jsonPrimitive.isString) }
+        }
+        version.getValue("dependencies").jsonArray.forEach { entry ->
+            val dependency = entry.jsonObject
+            if (dependency.text("dependency_type") == "required") {
+                require(dependency["project_id"]?.jsonPrimitive?.contentOrNull != null || dependency["version_id"]?.jsonPrimitive?.contentOrNull != null)
+            }
+            dependency.strings("project_id", "version_id")
+            for (key in listOf("project_id", "version_id")) dependency[key]?.jsonPrimitive?.contentOrNull?.let(::component)
+        }
+        val digests = version.getValue("files").jsonArray.map { entry ->
+            val file = entry.jsonObject
+            file.text("filename")
+            file.text("url")
+            file["primary"]?.let { require(!it.jsonPrimitive.isString && it.jsonPrimitive.booleanOrNull != null) }
+            val size = file.getValue("size").jsonPrimitive
+            require(!size.isString && size.long >= 0)
+            file.getValue("hashes").jsonObject.text("sha512").also { require(validHash(it)) }
+        }
+        require(digests.isNotEmpty() && (hash == null || hash in digests))
+    }
+
     /** Reads one identified version into an [Artifact]. */
     private fun toArtifact(hash: String, v: JsonObject, lookup: (String) -> JsonObject = ::version): Artifact {
         val f = v.getValue("files").jsonArray.map { it.jsonObject }.first { it.getValue("hashes").jsonObject["sha512"]?.jsonPrimitive?.content == hash }

@@ -312,6 +312,15 @@ class ProviderHttpTest {
         return thread to outcome
     }
 
+    /** A refused request stays refused even when the error body exceeds the byte limit. */
+    @Test
+    fun oversizedRefusalRetainsStatus() {
+        replies += Scripted(404, "x".repeat(OVERSIZED_BYTES))
+        assertEquals(404, assertFailsWith<ProviderHttpError> { http.get("missing") }.status)
+        assertNull(http.cached("missing"))
+        assertEquals(ProviderHttpStats(1, 1), http.stats())
+    }
+
     /** Fails 4 times with an 8 MiB+ body, checks status, delays and cache, then recovers. */
     @ParameterizedTest
     @CsvSource("429, 1", "429,", "503, 1", "503,")

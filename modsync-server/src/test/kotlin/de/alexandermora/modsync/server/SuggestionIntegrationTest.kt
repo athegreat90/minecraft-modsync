@@ -62,19 +62,19 @@ private object Upstream {
                         }
 
                         path.endsWith("/version_files") && EXACT in request -> {
-                            """{"$EXACT":{"id":"ver1","project_id":"proj1"}}"""
+                            """{"$EXACT":${validVersion("ver1", "proj1", EXACT)}}"""
                         }
 
                         path.endsWith("/version_files") && GONE in request -> {
-                            """{"$GONE":{"id":"ver2","project_id":"gone"}}"""
+                            """{"$GONE":${validVersion("ver2", "gone", GONE)}}"""
                         }
 
                         path.endsWith("/version_files") && FLAKY in request -> {
-                            """{"$FLAKY":{"id":"ver3","project_id":"flaky"}}"""
+                            """{"$FLAKY":${validVersion("ver3", "flaky", FLAKY)}}"""
                         }
 
                         path.endsWith("/project/proj1") -> {
-                            """{"slug":"exact-project","title":"Exact project","description":"The very file"}"""
+                            """{"id":"proj1","slug":"exact-project","title":"Exact project","description":"The very file"}"""
                         }
 
                         path.endsWith("/project/gone") || path.endsWith("/project/flaky") -> {
@@ -97,6 +97,11 @@ private object Upstream {
             }
             start()
         }
+
+    private fun validVersion(id: String, project: String, hash: String) =
+        """{"id":"$id","project_id":"$project","game_versions":[],"loaders":[],"dependencies":[],
+        "files":[{"filename":"p.jar","size":1,"url":"https://cdn.modrinth.com/p.jar","hashes":{"sha512":"$hash"}}]}"""
+
     val url get() = "http://127.0.0.1:${server.address.port}"
 }
 

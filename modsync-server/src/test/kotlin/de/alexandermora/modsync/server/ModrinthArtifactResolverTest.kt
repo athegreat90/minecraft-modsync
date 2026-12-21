@@ -28,10 +28,13 @@ class ModrinthArtifactResolverTest {
     @Test
     fun anUnusableAnswerOnlyAffectsItsOwnFile() {
         val versions = """{"$good":${version("one", good, "")},"$broken":${version("two", broken, """{"version_id":"gone","dependency_type":"required"}""")}}"""
-        withModrinth({ path -> if (path.endsWith("version_files")) 200 to versions else 404 to "{}" }) { resolver ->
+        val dependency = java.util.concurrent.ConcurrentLinkedQueue(listOf(404 to "{}", 200 to "{}", 200 to version("ok", good, "").replace("vok", "gone")))
+        withModrinth({ path -> if (path.endsWith("version_files")) 200 to versions else dependency.remove() }) { resolver ->
             val answer = resolver.resolve(listOf(good, broken))
             assertIs<Resolution.Identified>(answer[good])
-            assertEquals(Resolution.NotFound, answer[broken])
+            assertEquals(Resolution.TemporarilyUnavailable, answer[broken])
+            assertEquals(Resolution.TemporarilyUnavailable, resolver.resolve(listOf(broken))[broken])
+            assertIs<Resolution.Identified>(resolver.resolve(listOf(broken))[broken])
         }
     }
 
@@ -57,12 +60,12 @@ class ModrinthArtifactResolverTest {
         }
     }
 
-    /** A refused or unreadable identification leaves every file unidentified instead of aborting the pass. */
+    /** A refused or unreadable identification proves no omission. */
     @Test
-    fun aRefusedIdentificationLeavesFilesUnidentified() {
+    fun aRefusedIdentificationIsTemporary() {
         listOf(403 to "{}", 200 to "<html></html>").forEach { reply ->
             withModrinth({ reply }) { resolver ->
-                assertEquals(mapOf(good to Resolution.NotFound, broken to Resolution.NotFound), resolver.resolve(listOf(good, broken)))
+                assertEquals(mapOf(good to Resolution.TemporarilyUnavailable, broken to Resolution.TemporarilyUnavailable), resolver.resolve(listOf(good, broken)))
             }
         }
     }

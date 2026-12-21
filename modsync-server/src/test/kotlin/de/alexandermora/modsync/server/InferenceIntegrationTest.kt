@@ -118,6 +118,46 @@ class InferenceIntegrationTest : PublicationFixture() {
         assertTrue(inventory.overridesFor(server).isEmpty())
     }
 
+    /** Even sufficient observations cannot authorize publication during a failed project lookup. */
+    @Test fun failedProjectLookupBlocksInferenceUntilRecovery() {
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashB, 1))
+        artifact("p", hashB)
+        observedByClients += hashB
+        val manifests = FakeManifests()
+        val replies =
+            java.util.concurrent.ConcurrentLinkedQueue(
+                listOf(404 to "{}", 404 to "x".repeat(8 * 1024 * 1024 + 1), 200 to """{"error":"bad"}""", 200 to """{"id":"q","slug":"other"}""", 200 to """{"id":"p"}""")
+            )
+        val stub =
+            com.sun.net.httpserver.HttpServer
+                .create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        stub.createContext("/project/p") { exchange ->
+            val (status, body) = replies.remove()
+            exchange.sendResponseHeaders(status, body.length.toLong())
+            exchange.responseBody.use { it.write(body.toByteArray()) }
+        }
+        stub.start()
+        try {
+            val api =
+                de.alexandermora.modsync.modrinth
+                    .Modrinth(java.net.URI("http://127.0.0.1:${stub.address.port}/"))
+            upstream =
+                de.alexandermora.modsync.server.publication
+                    .ModrinthEnvironmentLookup(api)
+            val publisher = service(manifests)
+            repeat(4) {
+                assertEquals(AutoPublicationService.TEMPORARILY_UNAVAILABLE, evaluate(publisher, scan))
+                assertTrue(manifests.published.isEmpty())
+                assertTrue(inventory.overridesFor(server).isEmpty())
+                assertTrue(projects.forServer(server).isEmpty())
+            }
+            assertEquals("PUBLISHED", evaluate(publisher, scan))
+            assertTrue(replies.isEmpty())
+        } finally {
+            stub.stop(0)
+        }
+    }
+
     /** With no declaration, a file enough clients installed on their own is required, by the weakest origin. */
     @Test fun clientObservationClassifiesWhenTheProviderDeclaresNothing() {
         val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashB, 1))
