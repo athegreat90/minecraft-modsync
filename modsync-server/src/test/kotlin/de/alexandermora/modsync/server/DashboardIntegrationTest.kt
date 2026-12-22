@@ -25,6 +25,7 @@ import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.jdbc.core.JdbcTemplate
 import java.net.CookieManager
 import java.net.URI
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -48,6 +49,8 @@ class DashboardIntegrationTest {
     private val adminPassword = "fixture-only-bootstrap-password"
     private val serverId = UUID.randomUUID().toString()
     private val hostileId = UUID.randomUUID().toString()
+    private val htmlAccept = "text/html,application/xhtml+xml"
+    private val jsonAccept = "application/json"
 
     /** Starts the full application against MariaDB and seeds two servers. */
     @BeforeAll fun start() {
@@ -76,6 +79,36 @@ class DashboardIntegrationTest {
 
     private fun admin(): TestBrowser = TestBrowser(base).also { assertEquals("/ui", it.signIn("admin", adminPassword).location()) }
 
+    /** Sends an anonymous GET, optionally with an `Accept` header, without following redirects. */
+    private fun anonymousGet(
+        path: String,
+        accept: String? = null
+    ): HttpResponse<String> {
+        val request = HttpRequest.newBuilder(URI("$base$path"))
+        accept?.let { request.header("Accept", it) }
+        return HttpClient
+            .newBuilder()
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build()
+            .send(request.build(), HttpResponse.BodyHandlers.ofString())
+    }
+
+    /**
+     * Reads the decoded `returnUrl` of a sign-in redirect to this origin. The `Location` may be relative or absolute; it is resolved
+     * against the application base and must keep the same scheme and authority.
+     */
+    private fun returnTargetOf(response: HttpResponse<String>): String {
+        assertEquals(302, response.statusCode())
+        val origin = URI.create("$base/")
+        val location = origin.resolve(response.headers().firstValue("Location").get())
+        assertEquals(origin.scheme, location.scheme, "The sign-in redirect must stay on this origin")
+        assertEquals(origin.authority, location.authority, "The sign-in redirect must stay on this origin")
+        assertEquals("/ui/login", location.path)
+        val query = requireNotNull(location.rawQuery) { "The sign-in redirect has no return target" }
+        assertTrue(query.startsWith("returnUrl="), query)
+        return URLDecoder.decode(query.removePrefix("returnUrl="), Charsets.UTF_8)
+    }
+
     /** Anonymous browsers go to the login page, script clients get 401, the application shell is public and the client API stays bearer-protected. */
     @Test fun anonymousIsRedirected() {
         val browser = TestBrowser(base)
@@ -83,6 +116,37 @@ class DashboardIntegrationTest {
         assertEquals(401, browser.json("GET", "/ui/api/overview").statusCode())
         assertEquals(200, browser.get("/ui/index.html").statusCode())
         assertEquals(426, browser.get("/api/v1/servers").statusCode())
+    }
+
+    /** A browser page navigation to a protected route is sent to sign-in with that route, its query and a relative target only. */
+    @Test fun anonymousPageNavigationReturnsToItsRoute() {
+        val response = anonymousGet("/ui/servers/$serverId/updates?sort=name", htmlAccept)
+        assertEquals("/servers/$serverId/updates?sort=name", returnTargetOf(response))
+    }
+
+    /** The pagination state of a list survives the sign-in redirect, while a sensitive parameter never reaches the redirect or its target. */
+    @Test fun returnTargetKeepsPaginationAndDropsSensitiveParameters() {
+        val response = anonymousGet("/ui/users?page=2&token=secret-value", htmlAccept)
+        assertEquals("/users?page=2", returnTargetOf(response))
+        val location = response.headers().firstValue("Location").get()
+        assertFalse(
+            location.contains("secret-value"),
+            "The sensitive value must not appear in the redirect"
+        )
+    }
+
+    /** A repeated or malformed page-state parameter makes the target ambiguous, so the redirect carries no target at all. */
+    @Test fun ambiguousReturnTargetIsDropped() {
+        assertEquals("/ui/login", anonymousGet("/ui/users?page=2&page=3", htmlAccept).location())
+        assertEquals("/ui/login", anonymousGet("/ui/users?q=a%0Ab", htmlAccept).location())
+    }
+
+    /** Only page navigations to protected routes get a return target; API calls, script requests, the root and unlisted paths keep the plain redirect. */
+    @Test fun returnTargetIsOnlyForProtectedPageNavigations() {
+        assertEquals(401, anonymousGet("/ui/api/overview", htmlAccept).statusCode())
+        assertEquals("/ui/login", anonymousGet("/ui/servers/$serverId?sort=name", jsonAccept).location())
+        assertEquals("/ui/login", anonymousGet("/ui", htmlAccept).location())
+        assertEquals("/ui/login", anonymousGet("/ui/does-not-exist", htmlAccept).location())
     }
 
     /** Wrong credentials are rejected; the administrator reaches the overview and server data and the client-side routes. */

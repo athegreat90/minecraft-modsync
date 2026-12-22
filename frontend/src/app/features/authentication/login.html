@@ -11,9 +11,12 @@
           <h1 class="h2">ModSync</h1>
           <p class="text-body-secondary">Administration</p>
           @if (notice(); as n) {
-            <p class="alert alert-warning" [attr.role]="n.role">{{ n.text }}</p>
+            <p class="alert alert-warning" [attr.role]="n.role" tabindex="-1" #noticeAlert>{{ n.text }}</p>
           }
-          <form method="post" action="/login" (submit)="submitting.set(true)" (window:pageshow)="submitting.set(false)">
+          @if (retryHref; as href) {
+            <p><a class="btn btn-outline-secondary w-100" [href]="href">Try again</a></p>
+          }
+          <form method="post" action="/login" (submit)="submitting.set(true); scrubReturnUrl()" (window:pageshow)="submitting.set(false)">
             <input type="hidden" name="_csrf" [value]="csrf()" />
             <div class="mb-3">
               <label class="form-label" for="username">Username</label>
@@ -29,7 +32,7 @@
             <p class="text-body-secondary text-center my-3">or</p>
             <div class="d-grid gap-2">
               @for (provider of providers(); track provider.id) {
-                <a class="btn btn-outline-secondary" [href]="'/oauth2/authorization/' + provider.id">Continue with {{ provider.name }}</a>
+                <a class="btn btn-outline-secondary" [href]="'/oauth2/authorization/' + provider.id" (click)="scrubReturnUrl()">Continue with {{ provider.name }}</a>
               }
             </div>
           }

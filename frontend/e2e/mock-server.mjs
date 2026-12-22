@@ -85,8 +85,10 @@ const api = {
 
 createServer(async (request, response) => {
   const url = new URL(request.url ?? '/', 'http://localhost');
+  // Spring serves the application shell for /ui and /ui/ alike.
+  const path = url.pathname === '/ui' ? '/ui/' : url.pathname;
   const headers = { 'Content-Security-Policy': csp, 'X-Content-Type-Options': 'nosniff' };
-  if (url.pathname === '/') {
+  if (path === '/') {
     response.writeHead(302, { ...headers, Location: '/ui/' }).end();
     return;
   }
@@ -94,15 +96,15 @@ createServer(async (request, response) => {
     response.writeHead(204, headers).end();
     return;
   }
-  if (url.pathname in api) {
-    response.writeHead(200, { ...headers, 'Content-Type': 'application/json' }).end(JSON.stringify(api[url.pathname]));
+  if (path in api) {
+    response.writeHead(200, { ...headers, 'Content-Type': 'application/json' }).end(JSON.stringify(api[path]));
     return;
   }
-  if (!url.pathname.startsWith('/ui/') || url.pathname.startsWith('/ui/api/')) {
+  if (!path.startsWith('/ui/') || path.startsWith('/ui/api/')) {
     response.writeHead(404, headers).end();
     return;
   }
-  const relative = normalize(url.pathname.slice('/ui/'.length)).replace(/^(\.\.[/\\])+/, '');
+  const relative = normalize(path.slice('/ui/'.length)).replace(/^(\.\.[/\\])+/, '');
   const file = extname(relative) ? join(dist, relative) : join(dist, 'index.html');
   try {
     response.writeHead(200, { ...headers, 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }).end(await readFile(file));
