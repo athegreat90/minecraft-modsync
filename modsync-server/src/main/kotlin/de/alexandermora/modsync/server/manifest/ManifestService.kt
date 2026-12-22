@@ -23,6 +23,7 @@ import de.alexandermora.modsync.server.common.notFound
 import de.alexandermora.modsync.server.common.reject
 import de.alexandermora.modsync.server.common.requireState
 import de.alexandermora.modsync.server.config.CurseForgeProvider
+import de.alexandermora.modsync.server.inventory.ClassificationOverride
 import de.alexandermora.modsync.server.inventory.InventoryService
 import de.alexandermora.modsync.server.inventory.MinecraftServerRepository
 import de.alexandermora.modsync.server.knowledge.PublicModKnowledge
@@ -100,14 +101,18 @@ class ManifestService(
      *
      * @param serverId Server UUID.
      * @param request Scan id and artifact selection.
+     * @param pending Approvals automatic publication has not stored yet, by exact hash. They complete the stored ones for
+     *   this preview only and, like [InventoryService.approveAutomatically], never replace a stored approval unless
+     *   they come from a user-created registration. Manual callers pass none and need stored approvals.
      * @return The candidate manifest with the next revision number.
      */
-    fun preview(serverId: String, request: PublishRequest): Manifest {
+    fun preview(serverId: String, request: PublishRequest, pending: Map<String, ClassificationOverride> = emptyMap()): Manifest {
         val server = inventory.server(serverId)
         requireState(server.snapshotId == request.scanId, "Publish requires latest committed snapshot")
         val snapshot = inventory.committedSnapshot(request.scanId)
         val entries = inventory.entries(request.scanId)
-        val overrides = inventory.overridesFor(serverId)
+        val stored = inventory.overridesFor(serverId)
+        val overrides = stored + pending.filter { (hash, approval) -> hash !in stored || approval.source == ClassificationOverride.SOURCE_USER_CREATED }
         requireState(entries.all { overrides[it.sha512] != null }, "Every inventory artifact needs an explicit classification approval")
         val own = userCreated.match(serverId, entries).keys
         val (fromCurseForge, others) = request.artifacts.partition { it.provider == ModProvider.CURSEFORGE }

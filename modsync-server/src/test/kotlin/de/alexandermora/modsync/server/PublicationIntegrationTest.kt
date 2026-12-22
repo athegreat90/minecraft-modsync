@@ -3,21 +3,34 @@ package de.alexandermora.modsync.server
 import de.alexandermora.modsync.domain.Classification
 import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.domain.ModEntry
+import de.alexandermora.modsync.domain.ProviderEnvironment
 import de.alexandermora.modsync.domain.PublicationPolicy
+import de.alexandermora.modsync.domain.SideSupport
+import de.alexandermora.modsync.protocol.FOREGROUND_BUDGET_MILLIS
 import de.alexandermora.modsync.protocol.OverrideRequest
+import de.alexandermora.modsync.protocol.ProviderBudget
+import de.alexandermora.modsync.protocol.ProviderHttpError
+import de.alexandermora.modsync.protocol.ProviderServerError
+import de.alexandermora.modsync.protocol.ProviderUnavailable
+import de.alexandermora.modsync.server.inventory.ClassificationOverride
 import de.alexandermora.modsync.server.knowledge.ProjectOrigin
 import de.alexandermora.modsync.server.knowledge.RememberedProject
 import de.alexandermora.modsync.server.publication.AutoPublicationService
+import de.alexandermora.modsync.server.publication.EnvironmentLookup
+import de.alexandermora.modsync.server.publication.EnvironmentResolution
 import de.alexandermora.modsync.server.usercreated.UserCreatedMatch
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.server.ResponseStatusException
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -219,6 +232,162 @@ class PublicationIntegrationTest : PublicationFixture() {
 
         assertEquals("REVIEW_REQUIRED", evaluate(service(FakeManifests()), scan))
         assertEquals("Needs review: one.jar", persistence.history(server, 1).single().detail)
+    }
+
+    /** Creates a TRUSTED_AUTO server scanning p.jar, a known file whose provider declares where it runs, plus [others]; returns (serverId, scanId). */
+    private fun declaredServer(vararg others: ModEntry): Pair<String, String> {
+        declared["p"] = EnvironmentResolution.Declared(ProviderEnvironment(SideSupport.REQUIRED, SideSupport.OPTIONAL))
+        artifact("p", hashA)
+        return serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashA, 1), *others)
+    }
+
+    private fun auditRows() = db.queryForObject("SELECT COUNT(*) FROM audit_events WHERE actor = 'system:auto-publish'", Long::class.javaObjectType)!!
+
+    /** The stored approvals as database rows: unlike the entities, rows compare by value. */
+    private fun approvalRows(server: String) = db.queryForList("SELECT * FROM classification_overrides WHERE server_id = ?", server)
+
+    /** Asserts an outage left no automatic decision behind: approvals (still [approvals]), projects, verified identities, manifests or audit rows. */
+    private fun assertNothingDecided(server: String, manifests: FakeManifests, auditBefore: Long, approvals: List<Map<String, Any?>> = emptyList()) {
+        assertEquals(approvals, approvalRows(server))
+        assertTrue(projects.forServer(server).isEmpty())
+        assertTrue(knowledge.verifiedRecords.isEmpty())
+        assertTrue(manifests.published.isEmpty())
+        assertEquals(auditBefore, auditRows())
+    }
+
+    /** An outage keeps automatic approvals out of the database, unlike an ordinary review, which keeps them. */
+    @Test fun anOutageLeavesNoAutomaticDecisionBehind() {
+        // The retry pass sweeps every server and stops at the first one still unavailable, so earlier tests' history must not precede this server.
+        db.update("DELETE FROM publication_history")
+        val (reviewed, reviewScan) = declaredServer(ModEntry("q.jar", hashB, 1))
+        assertEquals("REVIEW_REQUIRED", evaluate(service(FakeManifests()), reviewScan))
+        assertEquals(setOf(hashA), inventory.overridesFor(reviewed).keys)
+        assertEquals(Classification.CLIENT_REQUIRED, projects.forServer(reviewed)["p"])
+
+        val (server, scan) = serverWithSnapshot(PublicationPolicy.TRUSTED_AUTO, ModEntry("p.jar", hashA, 1), ModEntry("q.jar", hashB, 1))
+        val manifests = FakeManifests()
+        val service = service(manifests)
+        val auditBefore = auditRows()
+        outage = true
+
+        assertEquals(AutoPublicationService.TEMPORARILY_UNAVAILABLE, evaluate(service, scan))
+        assertNothingDecided(server, manifests, auditBefore)
+        // Exactly one new attempt row of this server: the retry itself ran, rather than a stale row of another test being read.
+        assertEquals(List(2) { AutoPublicationService.TEMPORARILY_UNAVAILABLE }, retryAfter(service, server, 6))
+        assertEquals(setOf(scan), persistence.history(server, 20).map { it.scanId }.toSet())
+        assertNothingDecided(server, manifests, auditBefore)
+    }
+
+    /** A provider timeout is never a confirmed miss: an approved manual artifact cannot carry over to publish a removal, until the miss is confirmed. */
+    @Test fun timeoutCannotPublishRemovalUsingManualCarryover() = assertOutageIsRetriedOnTheSameScan(manualCarryover = true)
+
+    /** Evaluates with [change] committed from its own transaction while the preview runs, and asserts nothing derived from the old state survived. */
+    private fun assertDriftLeavesNothingStale(change: (String) -> Unit) {
+        val (server, scan) = declaredServer()
+        val manifests = FakeManifests()
+        manifests.duringPreview = {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive(), "the provider preview must run outside any transaction")
+            if (manifests.pending.size == 1) change(server)
+        }
+        val auditBefore = auditRows()
+
+        service(manifests).evaluate(scan)
+
+        assertEquals(1, manifests.pending.size)
+        assertNothingDecided(server, manifests, auditBefore)
+        assertEquals(scan, inventory.server(server).snapshotId)
+    }
+
+    /** An administrator's policy change during the preview makes the candidate stale: nothing is approved, remembered or published from it. */
+    @Test fun aPolicyRevisionBumpDuringThePreviewLeavesNothingStale() = assertDriftLeavesNothingStale { inventory.invalidatePolicy(it) }
+
+    /** Switching to MANUAL during the preview, which bumps no revision, leaves nothing stale either. */
+    @Test fun aManualPolicyDuringThePreviewLeavesNothingStale() = assertDriftLeavesNothingStale { persistence.setPolicy(it, PublicationPolicy.MANUAL) }
+
+    /** A publication that fails after the approvals were settled leaves none of them in the database, as the service owns that atomicity. */
+    @Test fun aFailedPublicationRollsBackTheSettledApprovals() {
+        val (server, scan) = declaredServer()
+        val manifests = FakeManifests().apply { publishFailure = IllegalStateException("publication failed") }
+        val auditBefore = auditRows()
+
+        assertFailsWith<IllegalStateException> { service(manifests).evaluate(scan) }
+
+        assertTrue(inventory.overridesFor(server).isEmpty())
+        assertTrue(projects.forServer(server).isEmpty())
+        assertEquals(auditBefore, auditRows())
+    }
+
+    /** A provider outage wrapped by the preview is retried, not failed, and the retry publishes the same accepted scan once. */
+    @Test fun aWrappedOutageDuringPreviewIsRetriedAndPublishesOnce() = assertOutageIsRetriedOnTheSameScan(manualCarryover = false)
+
+    /** Both [manualCarryover] timeout and wrapped preview failure must leave r1 intact, then publish r2 once on the same scan. */
+    private fun assertOutageIsRetriedOnTheSameScan(manualCarryover: Boolean) {
+        // The retry pass stops at the first server still unavailable, so another test's outage history must not precede this server.
+        db.update("DELETE FROM publication_history")
+        val (server, scan) = declaredServer()
+        val manual = if (manualCarryover) artifact("p", hashA, Classification.CLIENT_REQUIRED).copy(url = null) else null
+        val manifests = FakeManifests(Manifest(server, 1, "1.21.1", "neoforge", null, listOfNotNull(manual, artifact("b", hashB, Classification.CLIENT_REQUIRED)), "t", "d"))
+        if (manualCarryover) {
+            tx.execute { inventory.classify("admin", server, OverrideRequest(hashA, Classification.CLIENT_REQUIRED, "manual")) }
+            known.clear()
+            outage = true
+        } else {
+            val cause = ProviderUnavailable("Modrinth temporarily unavailable", ProviderServerError("Modrinth HTTP 503", 503))
+            manifests.previewFailure = ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Modrinth is temporarily unavailable", cause)
+        }
+        val approvals = approvalRows(server)
+        assertEquals(if (manualCarryover) 1 else 0, approvals.size, "only the manual approval is stored before the outage")
+        val service = service(manifests)
+        val auditBefore = auditRows()
+
+        assertEquals(AutoPublicationService.TEMPORARILY_UNAVAILABLE, evaluate(service, scan))
+
+        if (manualCarryover) assertEquals(listOf(hashA), asked)
+        assertNothingDecided(server, manifests, auditBefore, approvals)
+        assertEquals(1L, persistence.history(server, 1).single().revision)
+        assertEquals(1L, manifests.latest?.revision)
+        outage = false
+        manifests.previewFailure = null
+        assertEquals(listOf("PUBLISHED", "TEMPORARILY_UNAVAILABLE"), retryAfter(service, server, 6))
+        assertEquals(listOf("PUBLISHED", "TEMPORARILY_UNAVAILABLE"), retryAfter(service, server, 600))
+        if (manualCarryover) assertEquals(listOf(hashA, hashA), asked)
+        assertEquals(listOf(2L to hashA), manifests.published.map { it.revision to it.artifacts.single().sha512 })
+        assertEquals(scan, inventory.server(server).snapshotId)
+    }
+
+    /** Resolution, environment lookup and preview share one provider budget; approvals are stored only after the preview succeeded. */
+    @Test fun oneProviderBudgetSpansResolutionEnvironmentAndPreview() {
+        val (server, scan) = declaredServer()
+        val seen = mutableListOf<Long?>()
+        duringLookup = { seen += ProviderBudget.remainingMillis() }
+        upstream = EnvironmentLookup { ids -> ids.associateWith { declared.getValue(it) }.also { seen += ProviderBudget.remainingMillis() } }
+        val manifests = FakeManifests()
+        manifests.duringPreview = {
+            seen += ProviderBudget.remainingMillis()
+            assertTrue(inventory.overridesFor(server).isEmpty(), "approvals are only pending while the preview runs")
+        }
+
+        assertEquals("PUBLISHED", evaluate(service(manifests), scan))
+
+        assertEquals(3, seen.size)
+        val left = seen.map { assertNotNull(it, "every provider step runs under a budget") }
+        assertTrue(left.all { it <= FOREGROUND_BUDGET_MILLIS } && left == left.sortedDescending(), "$left")
+        assertEquals(setOf(hashA), manifests.pending.single().keys)
+        assertEquals(ClassificationOverride.SOURCE_AUTO, inventory.overridesFor(server).getValue(hashA).source)
+        assertEquals(inventory.server(server).policyRevision, manifests.published.single().policyRevision)
+    }
+
+    /** A provider that refuses a request while the manifest is previewed is retried like an outage, whatever else was decidable. */
+    @Test fun aRefusedProviderRequestDuringPreviewIsRetriedWithoutDecisions() {
+        val (server, scan) = declaredServer()
+        val manifests = FakeManifests(duringPreview = { throw ProviderHttpError(403, "CurseForge HTTP 403") })
+        val auditBefore = auditRows()
+
+        assertEquals(AutoPublicationService.TEMPORARILY_UNAVAILABLE, evaluate(service(manifests), scan))
+
+        assertNothingDecided(server, manifests, auditBefore)
+        assertEquals("A mod provider was temporarily unavailable while the manifest was validated. It is retried automatically.", persistence.history(server, 1).single().detail)
+        assertEquals(mapOf("p.jar" to "PENDING_PROVIDER"), persistence.unresolved(server, scan))
     }
 
     /** Creates a TRUSTED_AUTO server with an accepted one-file snapshot, by default with an empty history across all servers. */
@@ -482,6 +651,8 @@ class PublicationIntegrationTest : PublicationFixture() {
             )
         assertEquals("REVIEW_REQUIRED", evaluate(service(manifests), scan))
         assertTrue(manifests.published.isEmpty())
+        // A conflict of our own, unlike a provider failure, keeps the approvals as any review does.
+        assertEquals(setOf(hashB), inventory.overridesFor(server).keys)
         assertTrue(
             persistence
                 .history(server, 10)

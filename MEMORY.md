@@ -8,6 +8,7 @@
 - Private/unrecognized artifacts use exact local manual resolution, not binary hosting.
 - Java/GraalVM 25 target, Kotlin 2.4.21, Spring Boot 4.1.2, MariaDB 11.4 LTS. Patch/image compatibility still requires builds and scans.
 - Standard CLI excludes JLine; TUI is a separate JVM distribution. No optional GUI.
+- 2026-12-21 (0.22.8): automatic publication shares one provider budget per evaluation and previews with its new approvals pending; they are stored only after the preview succeeded. A provider failure at any step is a sanitized `TEMPORARILY_UNAVAILABLE` for the same snapshot and stores no approval, project, verified file, audit event or manifest.
 
 ## Implemented source
 

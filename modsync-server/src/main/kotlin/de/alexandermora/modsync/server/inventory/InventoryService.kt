@@ -219,6 +219,20 @@ class InventoryService(
     }
 
     /**
+     * Runs the database [work] that settles an automatic evaluation while the server row is locked, provided the server is
+     * still what the evaluation started from. Provider calls belong before this: the transaction lasts only as long as [work].
+     *
+     * @param serverId Server UUID.
+     * @param unchanged Whether the locked server is still the one the evaluation started from.
+     * @param work Database writes on the locked server; a failure rolls all of them back.
+     * @return What [work] returned, or null, with nothing written, when the server changed.
+     */
+    @Transactional fun <T : Any> withLockedServer(serverId: String, unchanged: (MinecraftServer) -> Boolean, work: (MinecraftServer) -> T): T? {
+        val server = servers.lockById(uuid(serverId)) ?: notFound()
+        return if (unchanged(server)) work(server) else null
+    }
+
+    /**
      * Invalidates manifest previews after a change that affects how files are classified.
      *
      * @param serverId The affected server, or null for every server.
