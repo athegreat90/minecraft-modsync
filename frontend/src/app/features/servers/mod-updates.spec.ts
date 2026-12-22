@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ModUpdateJob, ModUpdateJobs, ModUpdateView } from '../../core/api/models';
+import { ModUpdateEntry, ModUpdateJob, ModUpdateJobs, ModUpdateView, UpdateStatus } from '../../core/api/models';
 import { ModUpdatesPage } from './mod-updates';
 
 const BASE = '/ui/api/servers/s1/mod-updates';
@@ -296,5 +296,183 @@ describe('ModUpdatesPage', () => {
     expect(check.request.body).toEqual({ force: true });
     check.flush({});
     await answer();
+  });
+});
+
+describe('ModUpdatesPage summary', () => {
+  type Card = 'Updates' | 'Up to date' | 'Needs you' | 'Yours' | 'Could not check' | 'Not available' | 'Blocked' | 'Other';
+  const CARDS: readonly Card[] = ['Updates', 'Up to date', 'Needs you', 'Yours', 'Could not check', 'Not available', 'Blocked', 'Other'];
+
+  /** Written out independently of the component; the type forces one assignment per wire status. */
+  const CARD_OF: Record<UpdateStatus, Card> = {
+    UPDATE_AVAILABLE: 'Updates',
+    UP_TO_DATE: 'Up to date',
+    MANUAL_DOWNLOAD_REQUIRED: 'Needs you',
+    MANUAL_REVIEW_REQUIRED: 'Needs you',
+    DEPENDENCY_CONFLICT: 'Needs you',
+    USER_CREATED_EXCLUDED: 'Yours',
+    PROVIDER_UNAVAILABLE: 'Could not check',
+    PROVIDER_UNAUTHORIZED: 'Could not check',
+    PROVIDER_RATE_LIMITED: 'Could not check',
+    ERROR: 'Could not check',
+    NO_COMPATIBLE_VERSION: 'Not available',
+    PROVIDER_NOT_FOUND: 'Not available',
+    PROVIDER_DISABLED: 'Not available',
+    DOWNGRADE_BLOCKED: 'Blocked',
+    STALE_INVENTORY: 'Blocked',
+    AGENT_UNSUPPORTED: 'Blocked',
+  };
+  const STATUSES = Object.keys(CARD_OF) as UpdateStatus[];
+  /** The only statuses that make a check incomplete. */
+  const INCOMPLETE: readonly UpdateStatus[] = ['PROVIDER_UNAVAILABLE', 'PROVIDER_UNAUTHORIZED', 'PROVIDER_RATE_LIMITED', 'ERROR'];
+
+  /** A status a newer server may send before this page knows it. */
+  const unknown = (wire = 'FUTURE_STATUS') => wire as UpdateStatus;
+  const repeat = (status: UpdateStatus, times: number): UpdateStatus[] => Array<UpdateStatus>(times).fill(status);
+
+  /** What the cards must show for these statuses, whatever order they arrive in. */
+  function expected(statuses: readonly UpdateStatus[]): Record<string, number> {
+    const totals: Record<string, number> = { Installed: statuses.length, ...Object.fromEntries(CARDS.map((card) => [card, 0])) };
+    for (const status of statuses) {
+      totals[(CARD_OF as Record<string, Card>)[status] ?? 'Other']++;
+    }
+    return totals;
+  }
+
+  const entries = (statuses: readonly UpdateStatus[]): ModUpdateEntry[] =>
+    statuses.map((status, i) => ({ fileName: `mod-${String(i).padStart(2, '0')}.jar`, sha512: `h${i}`, name: `mod-${String(i).padStart(2, '0')}`, status }));
+
+  const shown = () =>
+    Object.fromEntries(Array.from(root().querySelectorAll('#summary .col')).map((card) => [card.querySelector('dt')!.textContent!.trim(), Number(card.querySelector('dd')!.textContent!.trim())]));
+  const incompleteWarning = () => text().includes('This check is incomplete');
+  const rows = () => root().querySelectorAll('#updates-table tbody tr').length;
+
+  async function search(value: string): Promise<void> {
+    const input = root().querySelector<HTMLInputElement>('#updates-filter')!;
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+    await settle();
+  }
+
+  async function filterStatus(value: string): Promise<void> {
+    const select = root().querySelector<HTMLSelectElement>('#updates-status')!;
+    select.value = value;
+    select.dispatchEvent(new Event('change'));
+    await settle();
+  }
+
+  it('knows all 16 wire statuses', () => {
+    expect(STATUSES).toHaveLength(16);
+  });
+
+  it('shows no summary without results', async () => {
+    await open(view({ entries: [] }));
+
+    expect(root().querySelector('#summary')).toBeNull();
+    expect(text()).toContain('No results yet');
+  });
+
+  it.each(STATUSES)('counts a lone %s in exactly one card', async (status) => {
+    await open(view({ entries: entries([status]) }));
+
+    expect(shown()).toEqual(expected([status]));
+    expect(incompleteWarning()).toBe(INCOMPLETE.includes(status));
+  });
+
+  it('sums every card except Installed to the installed count', async () => {
+    const all = STATUSES;
+    await open(view({ entries: entries(all) }));
+
+    const { Installed, ...cards } = shown();
+    expect({ Installed, ...cards }).toEqual(expected(all));
+    expect(Installed).toBe(16);
+    expect(Object.values(cards).reduce((sum, n) => sum + n, 0)).toBe(Installed);
+  });
+
+  it('counts repeated and mixed statuses once each', async () => {
+    const mixed = [
+      ...repeat('NO_COMPATIBLE_VERSION', 3),
+      ...repeat('PROVIDER_NOT_FOUND', 2),
+      'DOWNGRADE_BLOCKED',
+      'STALE_INVENTORY',
+      ...repeat('UP_TO_DATE', 2),
+      'ERROR',
+      unknown('FUTURE_A'),
+      unknown('FUTURE_B'),
+    ] satisfies UpdateStatus[];
+    await open(view({ entries: entries(mixed) }));
+
+    expect(shown()).toEqual(expected(mixed));
+    expect(shown()).toMatchObject({ Installed: 12, 'Not available': 5, Blocked: 2, 'Up to date': 2, 'Could not check': 1, Other: 2 });
+  });
+
+  it('counts a status the page does not know as Other, never as a failed check', async () => {
+    await open(view({ entries: entries([unknown(), unknown('NEW_ONE')]) }));
+
+    expect(shown()).toMatchObject({ Installed: 2, Other: 2, 'Could not check': 0, 'Not available': 0, Blocked: 0 });
+    expect(incompleteWarning()).toBe(false);
+  });
+
+  it('warns about an incomplete check for the four incomplete statuses only', async () => {
+    await open(view({ entries: entries([...STATUSES.filter((s) => !INCOMPLETE.includes(s)), unknown()]) }));
+
+    expect(incompleteWarning()).toBe(false);
+    expect(shown()['Could not check']).toBe(0);
+  });
+
+  it('recounts after a refresh', async () => {
+    await open(view({ entries: entries(['UP_TO_DATE', 'ERROR', 'PROVIDER_NOT_FOUND']) }));
+    expect(shown()).toEqual(expected(['UP_TO_DATE', 'ERROR', 'PROVIDER_NOT_FOUND']));
+    expect(incompleteWarning()).toBe(true);
+
+    await click(button('Check again without cache'));
+    http.expectOne(`${BASE}/check`).flush({});
+    const next: UpdateStatus[] = ['UPDATE_AVAILABLE', 'UP_TO_DATE', 'UP_TO_DATE', unknown(), 'AGENT_UNSUPPORTED'];
+    await answer(view({ checkedAt: '2026-01-02T00:00:00Z', entries: entries(next) }));
+
+    expect(shown()).toEqual(expected(next));
+    expect(incompleteWarning()).toBe(false);
+  });
+
+  it('keeps the full summary through filters and paging', async () => {
+    const all = [...STATUSES, ...STATUSES, unknown(), unknown('NEW_ONE'), unknown()];
+    await open(view({ entries: entries(all) }));
+    const full = expected(all);
+    expect(full['Installed']).toBe(35);
+    expect(rows()).toBe(25);
+    expect(shown()).toEqual(full);
+
+    await search('mod-03');
+    expect(rows()).toBe(1);
+    expect(shown()).toEqual(full);
+
+    await search('no such mod');
+    expect(text()).toContain('No mods match.');
+    expect(shown()).toEqual(full);
+
+    await search('');
+    await filterStatus('NO_COMPATIBLE_VERSION');
+    expect(rows()).toBe(2);
+    expect(shown()).toEqual(full);
+
+    await filterStatus('FUTURE_STATUS');
+    expect(rows()).toBe(2);
+    expect(shown()).toEqual(full);
+
+    await filterStatus('');
+    await click(button('Next'));
+    expect(text()).toContain('Page 2 of 2');
+    expect(rows()).toBe(10);
+    expect(shown()).toEqual(full);
+  });
+
+  it('shows the read-only hint before the Enable button next to unchanged cards', async () => {
+    await open(view(), { allowed: false, agentCanUpdate: false, jobs: [] });
+
+    const section = root().querySelector('section[aria-labelledby="writing"]')!;
+    const hint = Array.from(section.querySelectorAll('p')).find((p) => p.textContent?.includes('The assigned agent is read-only'));
+    expect(hint).toBeDefined();
+    expect(hint!.compareDocumentPosition(button('Enable updates')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(shown()).toEqual(expected(['UP_TO_DATE', 'UPDATE_AVAILABLE', 'MANUAL_DOWNLOAD_REQUIRED', 'PROVIDER_UNAVAILABLE']));
   });
 });

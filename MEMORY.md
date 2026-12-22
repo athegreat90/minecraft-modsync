@@ -2,6 +2,7 @@
 
 ## Decisions
 
+- 2026-12-22 (0.22.9): Classify each Mod updates result once across the full inventory. Keep unavailable and blocked outcomes separate from inconclusive checks so they do not trigger the incomplete-check banner.
 - Monorepo is independent of neighboring `olp-server`. User created https://github.com/athegreat90/minecraft-modsync; source was published through the connected GitHub integration. Local origin now points there.
 - Separate Host A outbound scanner, Host B Spring/MariaDB control plane, Host C standalone client.
 - Local Argon2id accounts; UUID identities; assignment-generation fencing; staged idempotent inventory commits; explicit immutable manifest approval.

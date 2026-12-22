@@ -6,6 +6,58 @@ const JOBS = '**/ui/api/servers/s1/mod-updates/jobs';
 const PLAN = { plan: { id: 'p1', operations: [{ fileName: 'create-6.0.6.jar', replaces: 'create-6.0.4.jar', size: 1 }] } };
 const IDLE_JOBS = { allowed: true, agentCanUpdate: true, jobs: [] };
 
+const VIEW = '**/ui/api/servers/s1/mod-updates';
+
+/** Wire statuses with how often each appears; every card gets a different total so a swapped card shows. */
+const FIXTURE_COUNTS: Record<string, number> = {
+  UPDATE_AVAILABLE: 1,
+  UP_TO_DATE: 2,
+  MANUAL_DOWNLOAD_REQUIRED: 1,
+  MANUAL_REVIEW_REQUIRED: 1,
+  DEPENDENCY_CONFLICT: 1,
+  USER_CREATED_EXCLUDED: 4,
+  PROVIDER_UNAVAILABLE: 1,
+  PROVIDER_UNAUTHORIZED: 1,
+  PROVIDER_RATE_LIMITED: 1,
+  ERROR: 2,
+  NO_COMPATIBLE_VERSION: 2,
+  PROVIDER_NOT_FOUND: 2,
+  PROVIDER_DISABLED: 2,
+  DOWNGRADE_BLOCKED: 3,
+  STALE_INVENTORY: 2,
+  AGENT_UNSUPPORTED: 2,
+  FUTURE_STATUS: 5,
+  ANOTHER_FUTURE_STATUS: 3,
+};
+const SUMMARY_VIEW = {
+  serverId: 's1',
+  minecraftVersion: '1.21.1',
+  loader: 'neoforge',
+  loaderVersion: null,
+  checking: false,
+  checkedAt: '2026-01-03T10:00:00Z',
+  stale: false,
+  failed: false,
+  entries: Object.entries(FIXTURE_COUNTS).flatMap(([status, count]) =>
+    Array.from({ length: count }, (_, i) => ({ fileName: `${status.toLowerCase()}-${i}.jar`, sha512: `${status}-${i}`, name: `${status.toLowerCase()}-${i}`, status })),
+  ),
+};
+const SUMMARY_TOTALS = {
+  Installed: 36,
+  Updates: 1,
+  'Up to date': 2,
+  'Needs you': 3,
+  Yours: 4,
+  'Could not check': 5,
+  'Not available': 6,
+  Blocked: 7,
+  Other: 8,
+};
+const VIEWPORTS = [
+  { name: 'mobile', width: 375, height: 740 },
+  { name: 'desktop', width: 1280, height: 900 },
+] as const;
+
 /** Collects font requests and anything a real user would never see go wrong. */
 function watch(page: Page): { problems: string[]; external: string[] } {
   const problems: string[] = [];
@@ -173,5 +225,49 @@ for (const theme of ['dark', 'amoled'] as const) {
       await expect(page.getByRole('alert')).toContainText('would overwrite a file');
       await expect(page.getByRole('button', { name: 'Approve and apply' })).toHaveCount(0);
     });
+
+    for (const viewport of VIEWPORTS) {
+      test(`the summary totals every status once and stays readable on ${viewport.name}`, async ({ page }) => {
+        const { problems, external } = watch(page);
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        await page.route(VIEW, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(SUMMARY_VIEW) }));
+        await page.route(JOBS, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(IDLE_JOBS) }));
+        const totals = () =>
+          page.locator('#summary .col').evaluateAll((cards) =>
+            Object.fromEntries(cards.map((card) => [card.querySelector('dt')!.textContent!.trim(), Number(card.querySelector('dd')!.textContent!.trim())])),
+          );
+
+        await page.goto('/ui/servers/s1/updates');
+
+        await expect(page.locator('#summary')).toBeVisible();
+        await expect.poll(totals).toEqual(SUMMARY_TOTALS);
+        for (const label of Object.keys(SUMMARY_TOTALS)) {
+          await expect(page.locator('#summary dt', { hasText: new RegExp(`^${label}$`) })).toBeVisible();
+        }
+        const layout = await page.locator('#summary .col').evaluateAll((cards) => {
+          const width = document.documentElement.clientWidth;
+          const boxes = cards.map((card) => card.getBoundingClientRect());
+          const labels = cards.map((card) => card.querySelector('dt') as HTMLElement);
+          const crosses = (a: DOMRect, b: DOMRect) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+          return {
+            pageOverflow: document.documentElement.scrollWidth - width,
+            outside: boxes.filter((box) => box.left < 0 || box.right > width).length,
+            overlapping: boxes.filter((box, i) => boxes.some((other, j) => j > i && crosses(box, other))).length,
+            clipped: labels.filter((label) => label.scrollWidth > label.clientWidth).length,
+            smallestLabelPx: Math.min(...labels.map((label) => parseFloat(getComputedStyle(label).fontSize))),
+          };
+        });
+        expect(layout).toMatchObject({ pageOverflow: 0, outside: 0, overlapping: 0, clipped: 0 });
+        expect(layout.smallestLabelPx).toBeGreaterThanOrEqual(12);
+
+        // 36 mods are two pages; the cards keep counting all of them.
+        await page.getByRole('button', { name: 'Next' }).click();
+        await expect(page.getByText('Page 2 of 2')).toBeVisible();
+        await expect.poll(totals).toEqual(SUMMARY_TOTALS);
+        expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
+        expect(problems).toEqual([]);
+        expect(external).toEqual([]);
+      });
+    }
   });
 }
