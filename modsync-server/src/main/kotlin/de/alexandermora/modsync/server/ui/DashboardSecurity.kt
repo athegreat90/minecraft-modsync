@@ -311,10 +311,10 @@ class DashboardSecurityConfiguration {
                     .permitAll()
             }.logout { it.logoutUrl("/logout").logoutSuccessUrl("/ui/login?logout") }
             .exceptionHandling {
-                // Script clients get a plain 401; browsers are sent to the login page.
+                // Script clients get a plain 401; browsers go to sign-in, and protected page navigations keep their return target.
                 val api = RequestMatcher { request -> request.requestURI.startsWith(API_PREFIX) }
                 val entryPoint = DelegatingAuthenticationEntryPoint(linkedMapOf<RequestMatcher, AuthenticationEntryPoint>(api to HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
-                entryPoint.setDefaultEntryPoint(LoginUrlAuthenticationEntryPoint("/ui/login"))
+                entryPoint.setDefaultEntryPoint(ReturnTargetEntryPoint(LoginUrlAuthenticationEntryPoint("/ui/login")))
                 it.authenticationEntryPoint(entryPoint)
                 it.accessDeniedHandler(DashboardAccessDeniedHandler())
             }.csrf {

@@ -1,6 +1,19 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  effect,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationStart, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { filter } from 'rxjs';
 import { readXsrfToken } from '../../core/auth/csrf';
+import { forgetReturnTargets } from '../../core/auth/return-target';
 import { SessionService } from '../../core/auth/session';
 import { LoadingButton } from '../components/loading-button/loading-button';
 import { ThemeSwitcher } from '../components/theme-switcher/theme-switcher';
@@ -20,6 +33,22 @@ export class Shell {
   protected readonly csrf = readXsrfToken(document.cookie);
   /** Whether the navigation drawer is open (compact screens only). */
   protected readonly drawerOpen = signal(false);
+  private readonly refusalAlert = viewChild<ElementRef<HTMLElement>>('refusalAlert');
+  private readonly injector = inject(Injector);
+
+  constructor() {
+    inject(Router)
+      .events.pipe(
+        filter((event) => event instanceof NavigationStart),
+        takeUntilDestroyed(),
+      )
+      .subscribe(() => this.sessions.dismissRefusal());
+    effect(() => {
+      if (this.sessions.refused()) {
+        afterNextRender(() => this.refusalAlert()?.nativeElement.focus(), { injector: this.injector });
+      }
+    });
+  }
 
   /** Opens or closes the drawer. */
   protected toggleDrawer(): void {
@@ -29,5 +58,21 @@ export class Shell {
   /** Closes the drawer, used after navigating. */
   protected closeDrawer(): void {
     this.drawerOpen.set(false);
+  }
+
+  /** Starts a sign-out; a pending return target is forgotten so the next account never lands on this tab's page. */
+  protected signOut(): void {
+    forgetReturnTargets();
+    this.signingOut.set(true);
+  }
+
+  /** Hides the refusal alert. */
+  protected dismissRefusal(): void {
+    this.sessions.dismissRefusal();
+  }
+
+  /** Reloads the current page, a read-only request that never repeats the refused write. */
+  protected reloadPage(): void {
+    document.location.reload();
   }
 }
