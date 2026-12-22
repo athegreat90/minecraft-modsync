@@ -78,6 +78,8 @@ Players can opt in per instance with `modsync auto enable` (see [usage](docs/USA
 
 ## Mod updates
 
+The summary counts the entire inventory, even when you filter or change pages. Each installed mod appears in one category. **Not available** means no compatible version, no provider match, or a disabled provider. **Blocked** covers downgrades, stale inventory and unsupported agents. **Could not check** means the result is uncertain, not that no update exists.
+
 The web interface can check each server for compatible mod updates, preview the file changes and, if you opt the server's agent in, apply them with backups and rollback. Agents are read-only by default. Setup: [docker/agent/README.md](docker/agent/README.md#applying-mod-updates-optional).
 
 ## Documentation

@@ -23,11 +23,35 @@ const WAITING_ON: Partial<Record<UpdateJobState, string>> = {
   ROLLING_BACK: 'Restoring the previous files.',
 };
 
-/** Statuses that mean the check could not tell whether there is an update. */
-const UNKNOWN_RESULTS = new Set<UpdateStatus>(['PROVIDER_UNAVAILABLE', 'PROVIDER_UNAUTHORIZED', 'PROVIDER_RATE_LIMITED', 'ERROR']);
+const EMPTY_COUNTS = {
+  Updates: 0,
+  'Up to date': 0,
+  'Needs you': 0,
+  Yours: 0,
+  'Could not check': 0,
+  'Not available': 0,
+  Blocked: 0,
+  Other: 0,
+};
 
-/** Statuses that need the administrator to do something outside this page. */
-const MANUAL_RESULTS = new Set<UpdateStatus>(['MANUAL_DOWNLOAD_REQUIRED', 'MANUAL_REVIEW_REQUIRED', 'DEPENDENCY_CONFLICT']);
+const CATEGORY: Record<UpdateStatus, keyof typeof EMPTY_COUNTS> = {
+  UPDATE_AVAILABLE: 'Updates',
+  UP_TO_DATE: 'Up to date',
+  NO_COMPATIBLE_VERSION: 'Not available',
+  PROVIDER_NOT_FOUND: 'Not available',
+  PROVIDER_DISABLED: 'Not available',
+  PROVIDER_UNAVAILABLE: 'Could not check',
+  PROVIDER_UNAUTHORIZED: 'Could not check',
+  PROVIDER_RATE_LIMITED: 'Could not check',
+  ERROR: 'Could not check',
+  MANUAL_DOWNLOAD_REQUIRED: 'Needs you',
+  MANUAL_REVIEW_REQUIRED: 'Needs you',
+  DEPENDENCY_CONFLICT: 'Needs you',
+  USER_CREATED_EXCLUDED: 'Yours',
+  DOWNGRADE_BLOCKED: 'Blocked',
+  STALE_INVENTORY: 'Blocked',
+  AGENT_UNSUPPORTED: 'Blocked',
+};
 
 interface Preview extends ModUpdatePreview {
   /** Created with the preview, so confirming twice cannot create two jobs. */
@@ -75,19 +99,20 @@ export class ModUpdatesPage implements OnInit {
 
   protected readonly entries = computed(() => this.view()?.entries ?? []);
   protected readonly statuses = computed(() => [...new Set(this.entries().map((e) => e.status))].sort((a, b) => a.localeCompare(b)));
-  protected readonly summary = computed(() => {
-    const all = this.entries();
-    const count = (matches: (status: UpdateStatus) => boolean) => all.filter((e) => matches(e.status)).length;
-    return [
-      { label: 'Installed', value: all.length },
-      { label: 'Updates', value: count((s) => s === 'UPDATE_AVAILABLE') },
-      { label: 'Up to date', value: count((s) => s === 'UP_TO_DATE') },
-      { label: 'Needs you', value: count((s) => MANUAL_RESULTS.has(s)) },
-      { label: 'Yours', value: count((s) => s === 'USER_CREATED_EXCLUDED') },
-      { label: 'Could not check', value: count((s) => UNKNOWN_RESULTS.has(s)) },
-    ];
+  private readonly counts = computed(() => {
+    const counts = { ...EMPTY_COUNTS };
+    for (const { status } of this.entries()) {
+      // A newer server may send a status this client does not yet know.
+      const category = Object.hasOwn(CATEGORY, status) ? CATEGORY[status] : 'Other';
+      counts[category]++;
+    }
+    return counts;
   });
-  protected readonly incomplete = computed(() => this.entries().some((e) => UNKNOWN_RESULTS.has(e.status)));
+  protected readonly summary = computed(() => [
+    { label: 'Installed', value: this.entries().length },
+    ...Object.entries(this.counts()).map(([label, value]) => ({ label, value })),
+  ]);
+  protected readonly incomplete = computed(() => this.counts()['Could not check'] > 0);
   protected readonly filtered = computed(() => {
     const needle = this.filterText().trim().toLowerCase();
     const status = this.filterStatus();
