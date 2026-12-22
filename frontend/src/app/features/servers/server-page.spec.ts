@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatTimestamp } from '../../shared/format/format';
 import { ServerPageView } from './server-page';
 
 let http: HttpTestingController;
@@ -452,5 +453,282 @@ describe('ServerPageView providers', () => {
     const manifest = page.querySelector('section[aria-labelledby="manifest"]')!;
     expect(manifest.textContent).toContain('Manual download required');
     expect(manifest.querySelector(`a[href="${link}"]`)?.textContent?.trim()).toBe('curseforge:1');
+  });
+});
+
+describe('ServerPageView publication history', () => {
+  const url = '/ui/api/servers/s1';
+
+  /** `count` attempts, newest first as the server sends them; each has its own time and detail. */
+  function attempts(count: number, label = 'file') {
+    return Array.from({ length: count }, (_, i) => ({
+      id: count - i,
+      scanId: `scan-${count - i}`,
+      policy: 'TRUSTED_AUTO',
+      outcome: 'REVIEW_REQUIRED',
+      revision: null,
+      detail: `Needs review: ${label}-${i}-a.jar,  ${label}-${i}-b.jar`,
+      actor: 'system',
+      createdAt: new Date(Date.UTC(2026, 10, 14) - i * 3_600_000).toISOString(),
+    }));
+  }
+
+  function files(count: number) {
+    return Array.from({ length: count }, (_, i) => entry(i + 1));
+  }
+
+  async function show(history: ReturnType<typeof attempts>, entries = files(1)): Promise<ComponentFixture<ServerPageView>> {
+    const fixture = TestBed.createComponent(ServerPageView);
+    document.body.appendChild(root(fixture));
+    fixture.componentRef.setInput('id', 's1');
+    fixture.detectChanges();
+    http.expectOne(url).flush({ ...pageWith(entries), history });
+    await settle(fixture);
+    return fixture;
+  }
+
+  function text(element: Element | null | undefined): string {
+    return element?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+  }
+
+  function publication(fixture: ComponentFixture<unknown>): HTMLElement {
+    return root(fixture).querySelector<HTMLElement>('section[aria-labelledby="publication"]')!;
+  }
+
+  function findDisclosure(fixture: ComponentFixture<unknown>): HTMLButtonElement | undefined {
+    return Array.from(publication(fixture).querySelectorAll<HTMLButtonElement>('button[aria-expanded]')).find((b) => text(b).startsWith('Publication history'));
+  }
+
+  function disclosure(fixture: ComponentFixture<unknown>): HTMLButtonElement {
+    const found = findDisclosure(fixture);
+    if (!found) {
+      throw new Error('No "Publication history" disclosure button');
+    }
+    return found;
+  }
+
+  function rows(fixture: ComponentFixture<unknown>): HTMLButtonElement[] {
+    return Array.from(root(fixture).querySelectorAll<HTMLButtonElement>('ul[aria-label="Publication attempts"] > li button[aria-expanded]'));
+  }
+
+  function link(fixture: ComponentFixture<unknown>, label: string): HTMLAnchorElement | undefined {
+    return Array.from(root(fixture).querySelectorAll('a')).find((a) => text(a) === label);
+  }
+
+  function unavailable(control: HTMLButtonElement): boolean {
+    return control.disabled || control.getAttribute('aria-disabled') === 'true';
+  }
+
+  async function click(fixture: ComponentFixture<unknown>, control: HTMLElement): Promise<void> {
+    control.focus();
+    control.click();
+    fixture.detectChanges();
+    await settle(fixture);
+  }
+
+  it('puts the mods before publication and coverage', async () => {
+    const fixture = await show(attempts(1));
+
+    const order = Array.from(root(fixture).querySelectorAll('section')).map((s) => s.getAttribute('aria-labelledby'));
+    expect(order.filter((id) => ['mods', 'publication', 'coverage', 'manifest'].includes(id ?? ''))).toEqual(['mods', 'publication', 'coverage', 'manifest']);
+  });
+
+  it.each([0, 1, 30, 300])('lists at most one page of %i mods and jumps to them', async (count) => {
+    const fixture = await show(attempts(100), files(count));
+
+    expect(modRows(fixture)).toHaveLength(Math.min(count, 25));
+    expect(text(root(fixture))).toContain(`0 of ${count} need review.`);
+    const jump = link(fixture, 'Jump to mods');
+    expect(jump).toBeDefined();
+    await click(fixture, jump!);
+    expect(document.activeElement?.id).toBe('mods');
+    expect(http.match(() => true)).toEqual([]);
+  });
+
+  it('reaches the history from a link at the top', async () => {
+    const fixture = await show(attempts(1));
+
+    const jump = link(fixture, 'Jump to publication history');
+    expect(jump).toBeDefined();
+    await click(fixture, jump!);
+    expect(document.activeElement).toBe(disclosure(fixture));
+  });
+
+  it('says there is no history instead of offering an empty list', async () => {
+    const fixture = await show([]);
+
+    expect(text(publication(fixture))).toContain('No publication history yet.');
+    expect(findDisclosure(fixture)).toBeUndefined();
+    expect(link(fixture, 'Jump to publication history')).toBeUndefined();
+  });
+
+  it.each([1, 5, 6, 100])('keeps %i attempts out of the page until opened, then shows five at a time', async (count) => {
+    const history = attempts(count);
+    const fixture = await show(history);
+
+    expect(disclosure(fixture).getAttribute('aria-expanded')).toBe('false');
+    expect(rows(fixture)).toHaveLength(0);
+    expect(root(fixture).textContent).not.toContain('Needs review: file-');
+
+    await click(fixture, disclosure(fixture));
+
+    expect(disclosure(fixture).getAttribute('aria-expanded')).toBe('true');
+    const shown = rows(fixture).map(text);
+    expect(shown).toHaveLength(Math.min(count, 5));
+    shown.forEach((label, i) => {
+      expect(label).toContain('Review required');
+      expect(label).toContain(formatTimestamp(history[i].createdAt).replace(/\s+/g, ' '));
+    });
+    expect(root(fixture).querySelector('nav[aria-label="Publication history pages"]') !== null).toBe(count > 5);
+
+    await click(fixture, disclosure(fixture));
+    expect(rows(fixture)).toHaveLength(0);
+  });
+
+  it('walks to the oldest attempt and back', async () => {
+    const fixture = await show(attempts(6));
+    await click(fixture, disclosure(fixture));
+    const first = rows(fixture).map(text);
+
+    expect(unavailable(button(fixture, 'Newer'))).toBe(true);
+    await click(fixture, button(fixture, 'Older'));
+    expect(rows(fixture)).toHaveLength(1);
+    expect(first).not.toContain(text(rows(fixture)[0]));
+    expect(unavailable(button(fixture, 'Older'))).toBe(true);
+
+    await click(fixture, button(fixture, 'Newer'));
+    expect(rows(fixture).map(text)).toEqual(first);
+  });
+
+  it('shows the exact detail and metadata on request and returns focus on close', async () => {
+    const detail = `Needs review: a.jar,  b.jar <b>${'x'.repeat(400)}</b>.jar (shadow)`;
+    const fixture = await show([{ ...attempts(1)[0], detail, actor: 'someone' }]);
+    await click(fixture, disclosure(fixture));
+    await click(fixture, rows(fixture)[0]);
+
+    expect(rows(fixture)[0].getAttribute('aria-expanded')).toBe('true');
+    const panel = document.getElementById(rows(fixture)[0].getAttribute('aria-controls') ?? '')!;
+    expect(Array.from(panel.querySelectorAll('*')).map((e) => e.textContent)).toContain(detail);
+    expect(text(panel)).toContain('someone');
+    expect(text(panel)).toContain('Revision');
+
+    await click(fixture, button(fixture, 'Close details'));
+    expect(rows(fixture)[0].getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(rows(fixture)[0]);
+    expect(root(fixture).textContent).not.toContain(detail);
+    expect(http.match(() => true)).toEqual([]);
+  });
+
+  it('shows fresh history, closed and at the newest attempt, after a refresh', async () => {
+    const fixture = await show(attempts(100, 'old'));
+    await click(fixture, disclosure(fixture));
+    await click(fixture, button(fixture, 'Older'));
+    await click(fixture, rows(fixture)[0]);
+
+    button(fixture, 'Re-evaluate now').click();
+    http.expectOne(`${url}/reevaluate`).flush({});
+    http.expectOne(url).flush({ ...pageWith(files(1)), history: attempts(6, 'new') });
+    await settle(fixture);
+
+    expect(disclosure(fixture).getAttribute('aria-expanded')).toBe('false');
+    await click(fixture, disclosure(fixture));
+    expect(rows(fixture)).toHaveLength(5);
+    await click(fixture, rows(fixture)[0]);
+    expect(root(fixture).textContent).toContain('new-0-a.jar');
+    expect(root(fixture).textContent).not.toContain('old-');
+  });
+
+  it('keeps the page and reports the error when a refresh fails', async () => {
+    const fixture = await show(attempts(6));
+
+    button(fixture, 'Re-evaluate now').click();
+    http.expectOne(`${url}/reevaluate`).flush({});
+    http.expectOne(url).flush(null, { status: 500, statusText: 'Error' });
+    await settle(fixture);
+
+    expect(text(root(fixture).querySelector('[role="alert"]'))).toBe('Something went wrong. Try again.');
+    expect(modRows(fixture)).toEqual(['mod-01.jar']);
+  });
+
+  it('loads the other server with its own data and none of the earlier view state', async () => {
+    const fixture = await show(attempts(100, 'first'), files(60));
+    await click(fixture, disclosure(fixture));
+    await click(fixture, rows(fixture)[0]);
+    filterBy(fixture, 'mod-0');
+    fixture.detectChanges();
+    await click(fixture, classifyButtons(fixture)[0]);
+
+    fixture.componentRef.setInput('id', 's2');
+    fixture.detectChanges();
+    // No settle here: the fixture is not stable while this request is open.
+    const request = http.expectOne('/ui/api/servers/s2');
+    fixture.detectChanges();
+    expect(text(root(fixture))).toContain('Loading server…');
+    expect(modRows(fixture)).toEqual([]);
+
+    const page = pageWith([entry(77)]);
+    request.flush({ ...page, info: { ...page.info, id: 's2', name: 'Creative' }, history: attempts(1, 'second') });
+    await settle(fixture);
+
+    expect(text(root(fixture).querySelector('h1'))).toBe('Creative');
+    expect(modRows(fixture)).toEqual(['mod-77.jar']);
+    expect(root(fixture).querySelector<HTMLInputElement>('#mods-filter')?.value).toBe('');
+    expect(root(fixture).querySelector('#classify-form')).toBeNull();
+    expect(disclosure(fixture).getAttribute('aria-expanded')).toBe('false');
+    await click(fixture, disclosure(fixture));
+    await click(fixture, rows(fixture)[0]);
+    expect(root(fixture).textContent).toContain('second-0-a.jar');
+    expect(root(fixture).textContent).not.toContain('first-');
+  });
+
+  it('drops a pending re-evaluation and its feedback when the server changes', async () => {
+    const fixture = await show(attempts(1));
+    button(fixture, 'Re-evaluate now').click();
+    fixture.detectChanges();
+    const command = http.expectOne(`${url}/reevaluate`);
+    expect(root(fixture).querySelector('button[aria-busy="true"]')).not.toBeNull();
+
+    fixture.componentRef.setInput('id', 's2');
+    fixture.detectChanges();
+    expect(command.cancelled).toBe(true);
+    const page = pageWith([entry(77)]);
+    http.expectOne('/ui/api/servers/s2').flush({ ...page, info: { ...page.info, id: 's2', name: 'Creative' } });
+    await settle(fixture);
+
+    expect(text(root(fixture).querySelector('h1'))).toBe('Creative');
+    expect(root(fixture).querySelector('button[aria-busy="true"]')).toBeNull();
+    expect(button(fixture, 'Re-evaluate now').disabled).toBe(false);
+    expect(root(fixture).textContent).not.toContain('Re-evaluation requested.');
+    expect(root(fixture).querySelector('.alert')).toBeNull();
+    expect(http.match(() => true)).toEqual([]);
+  });
+
+  it('cancels the page request when the view is destroyed', () => {
+    const fixture = TestBed.createComponent(ServerPageView);
+    fixture.componentRef.setInput('id', 's1');
+    fixture.detectChanges();
+    const request = http.expectOne(url);
+
+    fixture.destroy();
+
+    expect(request.cancelled).toBe(true);
+  });
+
+  it('ignores a late answer for the server that was left', async () => {
+    const fixture = TestBed.createComponent(ServerPageView);
+    fixture.componentRef.setInput('id', 's1');
+    fixture.detectChanges();
+    const late = http.expectOne(url);
+    fixture.componentRef.setInput('id', 's2');
+    fixture.detectChanges();
+    const page = pageWith([entry(77)]);
+    http.expectOne('/ui/api/servers/s2').flush({ ...page, info: { ...page.info, id: 's2', name: 'Creative' } });
+    if (!late.cancelled) {
+      late.flush(pageWith([entry(1)]));
+    }
+    await settle(fixture);
+
+    expect(text(root(fixture).querySelector('h1'))).toBe('Creative');
+    expect(modRows(fixture)).toEqual(['mod-77.jar']);
   });
 });

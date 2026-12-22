@@ -186,8 +186,14 @@ describe('ServerPageView actions', () => {
   }
 
   it('renders history, coverage and manifest sections', async () => {
-    const text = ((await open()).nativeElement as HTMLElement).textContent ?? '';
+    const fixture = await open();
+    const history = button(fixture, 'Publication history');
+    expect(history.getAttribute('aria-expanded')).toBe('false');
+    history.click();
+    fixture.detectChanges();
+    expect(history.getAttribute('aria-expanded')).toBe('true');
 
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
     expect(text).toContain('Published');
     expect(text).toContain('Up to date');
     expect(text).toContain('m.jar');

@@ -1,7 +1,8 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, OnInit, afterNextRender, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, OnChanges, afterNextRender, computed, inject, input, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { Observable } from 'rxjs';
+import { Observable, Subject, Subscription, takeUntil } from 'rxjs';
 import { AdminApi, describeError } from '../../core/api/admin-api';
 import { CommandStates } from '../../core/api/command-state';
 import { runCommand } from '../../core/api/run-command';
@@ -22,20 +23,27 @@ import { SuggestionsPanel } from './suggestions';
 const MODS_PAGE_SIZE = 25;
 /** Most files one bulk registration accepts. */
 const BULK_LIMIT = 100;
+/** Publication attempts per page of the history. */
+const HISTORY_PAGE_SIZE = 5;
 
-/** One server: publication policy, history, client coverage, scanned mods with classification and the latest manifest. */
+/** One server: scanned mods with classification, publication policy and history, client coverage and the latest manifest. */
 @Component({
   selector: 'ms-server-page',
   imports: [ReactiveFormsModule, RouterLink, TimestampPipe, AgePipe, LabelPipe, MarkPanel, SuggestionsPanel, LoadingButton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './server-page.html',
 })
-export class ServerPageView implements OnInit {
+export class ServerPageView implements OnChanges {
   private readonly api = inject(AdminApi);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
+  /** Emits when the route switches to another server, which ends the running commands of the one that was left. */
+  private readonly left = new Subject<void>();
+  /** The latest page request; a newer one replaces it. */
+  private loading?: Subscription;
   /** Progress of each action and each row, so one running command never marks another button as busy. */
-  protected readonly commands = new CommandStates(inject(DestroyRef));
+  protected readonly commands = new CommandStates(this.destroyRef);
 
   /** Server id taken from the route (`/servers/:id`). */
   readonly id = input.required<string>();
@@ -78,6 +86,17 @@ export class ServerPageView implements OnInit {
     return this.filtered().slice(start, start + MODS_PAGE_SIZE);
   });
 
+  protected readonly historyOpen = signal(false);
+  /** Zero-based page of the publication history; page 0 holds the newest attempts. */
+  protected readonly historyPage = signal(0);
+  /** Id of the attempt whose details are shown. */
+  protected readonly openAttempt = signal<number | null>(null);
+  protected readonly historyPageCount = computed(() => Math.ceil((this.page()?.history.length ?? 0) / HISTORY_PAGE_SIZE));
+  protected readonly visibleHistory = computed(() => {
+    const start = this.historyPage() * HISTORY_PAGE_SIZE;
+    return (this.page()?.history ?? []).slice(start, start + HISTORY_PAGE_SIZE);
+  });
+
   protected readonly policyForm = new FormGroup({
     policy: new FormControl<PublicationPolicy>('MANUAL', { nonNullable: true }),
   });
@@ -86,8 +105,35 @@ export class ServerPageView implements OnInit {
     reason: new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.maxLength(500)] }),
   });
 
-  ngOnInit(): void {
+  /** The router reuses this component for another server: nothing of the previous one may carry over. */
+  ngOnChanges(): void {
+    this.left.next();
+    this.page.set(null);
+    this.error.set('');
+    this.notice.set('');
+    this.selected.set(null);
+    this.marking.set(null);
+    this.chosen.set(new Set());
+    this.removing.set(null);
+    this.filterText.set('');
+    this.needsReview.set(false);
+    this.requestedPage.set(0);
     this.load();
+  }
+
+  /** Scrolls to a section of this page and moves focus there; the link itself only updates the address. */
+  protected jump(targetId: string): void {
+    const target = this.host.nativeElement.querySelector<HTMLElement>(`#${targetId}`);
+    target?.scrollIntoView();
+    target?.focus({ preventScroll: true });
+  }
+
+  /** Shows another page of the publication history; the pager stays focusable at both ends, so it can ask for a page that does not exist. */
+  protected goHistory(index: number): void {
+    if (index >= 0 && index < this.historyPageCount()) {
+      this.historyPage.set(index);
+      this.openAttempt.set(null);
+    }
   }
 
   /** Saves the chosen publication policy. */
@@ -199,9 +245,13 @@ export class ServerPageView implements OnInit {
   }
 
   private load(): void {
-    this.api.server(this.id()).subscribe({
+    this.loading?.unsubscribe();
+    this.loading = this.api.server(this.id()).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (page) => {
         this.page.set(page);
+        this.historyOpen.set(false);
+        this.historyPage.set(0);
+        this.openAttempt.set(null);
         this.policyForm.setValue({ policy: page.policy });
       },
       error: (failure: unknown) => this.error.set(describeError(failure)),
@@ -210,7 +260,7 @@ export class ServerPageView implements OnInit {
 
   private run(key: string, command: Observable<unknown>, success: string, done: () => void = () => undefined): void {
     runCommand(
-      command,
+      command.pipe(takeUntil(this.left)),
       { error: this.error, notice: this.notice },
       success,
       () => {
