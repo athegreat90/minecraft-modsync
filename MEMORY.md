@@ -2,6 +2,7 @@
 
 ## Decisions
 
+- 2026-12-22 (0.22.11): The server page shows Server mods before publication, coverage and manifest, with status, actions and the temporary-failure note at the top. Publication history is closed by default, five attempts per page, and its detail is shown verbatim: it is opaque text, so the UI never parses it or derives counts from it. A route switch to another server resets all view state and cancels the page's open requests (a write already sent may still be applied); every successful reload closes the history.
 - 2026-12-22 (0.22.10): Sign-in return is a validated application page only: the server adds `/ui/login?returnUrl=` for anonymous page navigations, and the SPA keeps one tab-scoped target for 15 minutes, bound to the account whose session ended, consumed once by the start page and never re-armed by history. A refused write is never replayed: a 401 or 403 is confirmed by one session check; a live session shows a refusal alert, an ended session goes to `expired`, a non-administrator to `denied`, and a failed check changes nothing.
 - 2026-12-22 (0.22.9): Classify each Mod updates result once across the full inventory. Keep unavailable and blocked outcomes separate from inconclusive checks so they do not trigger the incomplete-check banner.
 - Monorepo is independent of neighboring `olp-server`. User created https://github.com/athegreat90/minecraft-modsync; source was published through the connected GitHub integration. Local origin now points there.

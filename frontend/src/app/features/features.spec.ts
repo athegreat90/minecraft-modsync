@@ -137,7 +137,7 @@ describe('ServerPageView', () => {
     const classify = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Classify')!;
     classify.click();
     fixture.detectChanges();
-    (fixture.nativeElement as HTMLElement).querySelectorAll('form')[1].dispatchEvent(new Event('submit'));
+    (fixture.nativeElement as HTMLElement).querySelector('#classify-form')!.dispatchEvent(new Event('submit'));
     fixture.detectChanges();
 
     http.expectNone('/ui/api/servers/s1/classification');

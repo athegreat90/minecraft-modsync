@@ -13,98 +13,23 @@
     · inventory {{ p.info.inventoryAt ? (p.info.inventoryAt | msTimestamp) : 'none' }}
     @if (p.info.inventoryAt && p.info.inventoryStale) { <span class="badge text-bg-warning">stale</span> }
   </p>
-  <p><a class="btn btn-outline-secondary" [routerLink]="['/servers', id(), 'updates']">Mod updates</a></p>
-
-  <div class="row g-3 mb-3">
-    <div class="col-12 col-xxl-6">
-      <section class="card h-100" aria-labelledby="publication">
-        <div class="card-body">
-          <h2 id="publication" class="h4">Automatic publication</h2>
-          <form class="row g-2 align-items-end mb-3" [formGroup]="policyForm" (ngSubmit)="savePolicy()">
-            <div class="col-12 col-sm-8 col-md-6">
-              <label class="form-label" for="policy">Policy</label>
-              <select class="form-select" id="policy" formControlName="policy">
-                @for (option of policies; track option) {
-                  <option [value]="option">{{ option | msLabel }}</option>
-                }
-              </select>
-            </div>
-            <div class="col-auto">
-              <button class="btn btn-primary" type="submit" msLoading msLoadingLabel="Saving…" [msPending]="commands.for('policy').pending()">Save</button>
-            </div>
-          </form>
-          <p>
-            <button class="btn btn-outline-secondary" type="button" msLoading msLoadingLabel="Evaluating…" [msPending]="commands.for('reevaluate').pending()" [disabled]="!p.info.inventoryAt" (click)="reevaluate()">
-              Re-evaluate now
-            </button>
-          </p>
-          @if (p.history[0]?.outcome === 'TEMPORARILY_UNAVAILABLE' && p.history[0].revision === p.manifestRevision) {
-            <p><span class="badge text-bg-warning">Temporary failure</span> A mod provider was unavailable at the last attempt.</p>
-          }
-          @if (p.history.length > 0) {
-            <table class="table ms-table-stack align-middle mb-0">
-              <thead><tr><th>When</th><th>Outcome</th><th>Revision</th><th>Detail</th><th>Actor</th></tr></thead>
-              <tbody>
-                @for (h of p.history; track h.id) {
-                  <tr>
-                    <td data-label="When">{{ h.createdAt | msTimestamp }}</td>
-                    <td data-label="Outcome"><span class="badge" [class.text-bg-success]="h.outcome === 'PUBLISHED'" [class.border]="h.outcome !== 'PUBLISHED'" [class.text-body]="h.outcome !== 'PUBLISHED'">{{ h.outcome | msLabel }}</span></td>
-                    <td data-label="Revision">{{ h.revision ?? '—' }}</td>
-                    <td data-label="Detail" class="text-break">{{ h.detail }}</td>
-                    <td data-label="Actor">{{ h.actor }}</td>
-                  </tr>
-                }
-              </tbody>
-            </table>
-          }
-        </div>
-      </section>
-    </div>
-
-    <div class="col-12 col-xxl-6">
-      <section class="card h-100" aria-labelledby="coverage">
-        <div class="card-body">
-          <h2 id="coverage" class="h4">Client coverage</h2>
-          @if (p.coverage === null) {
-            <p class="text-body-secondary mb-0">Publish a manifest to see client coverage.</p>
-          } @else if (p.coverage.rows.length === 0) {
-            <p class="text-body-secondary mb-0">No client instance selected this server yet.</p>
-          } @else {
-            <table class="table ms-table-stack align-middle mb-0">
-              <thead><tr><th>Instance</th><th>Status</th><th>Applied</th><th>Missing</th><th>Last seen</th></tr></thead>
-              <tbody>
-                @for (r of p.coverage.rows; track r.instanceId) {
-                  <tr>
-                    <td data-label="Instance" class="text-break">{{ r.instanceName }}</td>
-                    <td data-label="Status">
-                      <span class="badge border text-body">{{ r.status | msLabel }}</span>
-                      @if (r.detail) {
-                        <div class="small text-body-secondary text-break">{{ r.detail }}</div>
-                      }
-                    </td>
-                    <td data-label="Applied">{{ r.appliedRevision ?? '—' }}</td>
-                    <td data-label="Missing">{{ r.missingCount }}</td>
-                    <td data-label="Last seen">
-                      @if (r.verifiedAt) {
-                        {{ r.verifiedAt | msTimestamp }}
-                        <div class="small text-body-secondary">{{ r.verifiedAt | msAge }}</div>
-                      } @else {
-                        never
-                      }
-                    </td>
-                  </tr>
-                }
-              </tbody>
-            </table>
-          }
-        </div>
-      </section>
-    </div>
+  <div class="d-flex flex-wrap gap-2 mb-3">
+    <a class="btn btn-outline-secondary" [routerLink]="['/servers', id(), 'updates']">Mod updates</a>
+    <a class="btn btn-outline-secondary" [routerLink]="[]" fragment="mods" queryParamsHandling="preserve" (click)="jump('mods')">Jump to mods</a>
+    @if (p.history.length > 0) {
+      <a class="btn btn-outline-secondary" [routerLink]="[]" fragment="publication-history" queryParamsHandling="preserve" (click)="jump('publication-history')">Jump to publication history</a>
+    }
+    <button class="btn btn-outline-secondary" type="button" msLoading msLoadingLabel="Evaluating…" [msPending]="commands.for('reevaluate').pending()" [disabled]="!p.info.inventoryAt" (click)="reevaluate()">
+      Re-evaluate now
+    </button>
   </div>
+  @if (p.history[0]?.outcome === 'TEMPORARILY_UNAVAILABLE' && p.history[0].revision === p.manifestRevision) {
+    <p><span class="badge text-bg-warning">Temporary failure</span> A mod provider was unavailable at the last attempt.</p>
+  }
 
   <section class="card mb-3" aria-labelledby="mods">
     <div class="card-body">
-      <h2 id="mods" class="h4">Server mods</h2>
+      <h2 id="mods" class="h4" tabindex="-1">Server mods</h2>
       <p class="text-body-secondary">
         {{ p.unreviewed }} of {{ p.entries.length }} need review.
         @if (p.pending > 0) { {{ p.pending }} waiting for automatic classification. }
@@ -261,6 +186,116 @@
       }
     </div>
   </section>
+
+  <div class="row g-3 mb-3">
+    <div class="col-12 col-xxl-6">
+      <section class="card h-100" aria-labelledby="publication">
+        <div class="card-body">
+          <h2 id="publication" class="h4">Automatic publication</h2>
+          <form class="row g-2 align-items-end mb-3" [formGroup]="policyForm" (ngSubmit)="savePolicy()">
+            <div class="col-12 col-sm-8 col-md-6">
+              <label class="form-label" for="policy">Policy</label>
+              <select class="form-select" id="policy" formControlName="policy">
+                @for (option of policies; track option) {
+                  <option [value]="option">{{ option | msLabel }}</option>
+                }
+              </select>
+            </div>
+            <div class="col-auto">
+              <button class="btn btn-primary" type="submit" msLoading msLoadingLabel="Saving…" [msPending]="commands.for('policy').pending()">Save</button>
+            </div>
+          </form>
+          @if (p.history.length === 0) {
+            <p class="text-body-secondary mb-0">No publication history yet.</p>
+          } @else {
+            <!-- Disclosure buttons keep one text and background colour: the outline variant fades between two on focus and is unreadable halfway. -->
+            <h3 class="mb-0">
+              <button id="publication-history" class="btn border text-body" style="--bs-border-color: var(--ms-border-control)" type="button" [attr.aria-expanded]="historyOpen()" [attr.aria-controls]="historyOpen() ? 'publication-attempts' : null" (click)="historyOpen.set(!historyOpen())">Publication history</button>
+            </h3>
+            @if (historyOpen()) {
+              <div id="publication-attempts" class="mt-3">
+                <ul class="list-unstyled mb-0" aria-label="Publication attempts">
+                  @for (h of visibleHistory(); track h.id) {
+                    <li class="mb-2">
+                      <button #summary class="btn border text-body w-100 text-start" style="--bs-border-color: var(--ms-border-control)" type="button" [attr.aria-expanded]="openAttempt() === h.id" [attr.aria-controls]="openAttempt() === h.id ? 'attempt-' + h.id : null" (click)="openAttempt.set(openAttempt() === h.id ? null : h.id)">{{ h.outcome | msLabel }} · <span class="small">{{ h.createdAt | msTimestamp }}</span></button>
+                      @if (openAttempt() === h.id) {
+                        <div [id]="'attempt-' + h.id" class="border rounded p-3 mt-2">
+                          <dl class="mb-2">
+                            <dt>Detail</dt>
+                            <dd class="text-break" style="white-space: pre-wrap">{{ h.detail }}</dd>
+                            <dt>Revision</dt>
+                            <dd class="text-break">{{ h.revision ?? '—' }}</dd>
+                            @if (h.policy) {
+                              <dt>Policy</dt>
+                              <dd>{{ h.policy | msLabel }}</dd>
+                            }
+                            <dt>Actor</dt>
+                            <dd class="text-break">{{ h.actor }}</dd>
+                            @if (h.scanId) {
+                              <dt>Scan</dt>
+                              <dd class="text-break">{{ h.scanId }}</dd>
+                            }
+                          </dl>
+                          <button class="btn btn-outline-secondary" type="button" (click)="openAttempt.set(null); summary.focus()">Close details</button>
+                        </div>
+                      }
+                    </li>
+                  }
+                </ul>
+                @if (historyPageCount() > 1) {
+                  <nav class="d-flex flex-wrap align-items-center gap-2 mt-3" aria-label="Publication history pages">
+                    <button class="btn btn-outline-secondary" type="button" [class.disabled]="historyPage() === 0" [attr.aria-disabled]="historyPage() === 0" (click)="goHistory(historyPage() - 1)">Newer</button>
+                    <span role="status">Page {{ historyPage() + 1 }} of {{ historyPageCount() }}</span>
+                    <button class="btn btn-outline-secondary" type="button" [class.disabled]="historyPage() + 1 === historyPageCount()" [attr.aria-disabled]="historyPage() + 1 === historyPageCount()" (click)="goHistory(historyPage() + 1)">Older</button>
+                  </nav>
+                }
+              </div>
+            }
+          }
+        </div>
+      </section>
+    </div>
+
+    <div class="col-12 col-xxl-6">
+      <section class="card h-100" aria-labelledby="coverage">
+        <div class="card-body">
+          <h2 id="coverage" class="h4">Client coverage</h2>
+          @if (p.coverage === null) {
+            <p class="text-body-secondary mb-0">Publish a manifest to see client coverage.</p>
+          } @else if (p.coverage.rows.length === 0) {
+            <p class="text-body-secondary mb-0">No client instance selected this server yet.</p>
+          } @else {
+            <table class="table ms-table-stack align-middle mb-0">
+              <thead><tr><th>Instance</th><th>Status</th><th>Applied</th><th>Missing</th><th>Last seen</th></tr></thead>
+              <tbody>
+                @for (r of p.coverage.rows; track r.instanceId) {
+                  <tr>
+                    <td data-label="Instance" class="text-break">{{ r.instanceName }}</td>
+                    <td data-label="Status">
+                      <span class="badge border text-body">{{ r.status | msLabel }}</span>
+                      @if (r.detail) {
+                        <div class="small text-body-secondary text-break">{{ r.detail }}</div>
+                      }
+                    </td>
+                    <td data-label="Applied">{{ r.appliedRevision ?? '—' }}</td>
+                    <td data-label="Missing">{{ r.missingCount }}</td>
+                    <td data-label="Last seen">
+                      @if (r.verifiedAt) {
+                        {{ r.verifiedAt | msTimestamp }}
+                        <div class="small text-body-secondary">{{ r.verifiedAt | msAge }}</div>
+                      } @else {
+                        never
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </div>
+      </section>
+    </div>
+  </div>
 
   <section class="card" aria-labelledby="manifest">
     <div class="card-body">

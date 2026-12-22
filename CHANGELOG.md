@@ -8,6 +8,9 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ### Fixed
 
+- A long publication history no longer pushes the mods off the server page. **Server mods** now comes first, links at the top jump to the mods and to the history, and the history opens on request with five attempts per page and the complete detail of each attempt. **Re-evaluate now** and the temporary provider failure moved to the top of the page.
+- Switching from one server page directly to another now loads the other server and drops the filters, open forms, messages and late answers of the previous one.
+
 - Mod updates now counts every installed mod once, including unavailable and blocked results, across all pages and filters.
 
 - Automatic publication now treats a provider outage or refusal at any step of one evaluation, including the manifest preview, as temporary: it shares one 40-second provider budget, records a sanitized `TEMPORARILY_UNAVAILABLE` attempt for the same snapshot, and stores no approval, project classification, verified file, audit event or manifest until the retry succeeds. Conflicts of its own still need review and keep their approvals.
