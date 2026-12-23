@@ -218,8 +218,15 @@ export class ServerPageView implements OnChanges, OnInit {
     afterNextRender(
       () => {
         const form = this.host.nativeElement.querySelector<HTMLElement>('#classify-form');
-        form?.closest('tr')?.previousElementSibling?.scrollIntoView({ block: 'start' });
-        form?.querySelector<HTMLInputElement>('input[formcontrolname="reason"]')?.focus();
+        // Instant, because the page's smooth scrolling would still be running when focus is placed.
+        form?.closest('tr')?.previousElementSibling?.scrollIntoView({ block: 'start', behavior: 'instant' });
+        const reason = form?.querySelector<HTMLInputElement>('input[formcontrolname="reason"]');
+        // Focusing alone may centre the field and push the row out of view.
+        reason?.focus({ preventScroll: true });
+        // On a short screen the field can still be below the fold: move only as far as it takes to show it.
+        if (reason && reason.getBoundingClientRect().bottom > document.documentElement.clientHeight) {
+          reason.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        }
       },
       { injector: this.injector },
     );

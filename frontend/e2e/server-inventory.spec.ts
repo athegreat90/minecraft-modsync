@@ -31,8 +31,8 @@ interface Traffic {
   readonly writes: { method: string; path: string; body: unknown }[];
 }
 
-/** Serves the 300 files for `s1` and, under another name, for `s2`. */
-async function open(page: Page, search = ''): Promise<Traffic> {
+/** Serves the 300 files, or the given ones, for `s1` and, under another name, for `s2`. */
+async function open(page: Page, search = '', entries: readonly object[] = ENTRIES): Promise<Traffic> {
   const traffic: Traffic = { writes: [] };
   page.on('request', (request) => {
     const { pathname } = new URL(request.url());
@@ -44,7 +44,7 @@ async function open(page: Page, search = ''): Promise<Traffic> {
     await page.route(`**/ui/api/servers/${id}`, async (route) => {
       const response = await route.fetch({ url: route.request().url().replace(/s2$/, 's1') });
       const fixture = await response.json();
-      await route.fulfill({ response, json: { ...fixture, info: { ...fixture.info, id, name }, entries: ENTRIES, unreviewed: 60, pending: 120 } });
+      await route.fulfill({ response, json: { ...fixture, info: { ...fixture.info, id, name }, entries, unreviewed: 60, pending: 120 } });
     });
   }
   await page.route('**/ui/api/servers/s1/classification', (route) => route.fulfill({ status: 204 }));
@@ -141,6 +141,49 @@ test('another server starts clean and back returns to the filtered view', async 
   await expect(page.getByRole('heading', { name: 'Survival', level: 1 })).toBeVisible();
   await expect(files(page)).toHaveText(names(...series(1, 4, 25)));
   await expect(provider(page)).toHaveValue('curseforge');
+  expect(traffic.writes).toEqual([]);
+});
+
+test('375px: Classify with the extra help keeps the last row and Reason in view together', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  // Mod ids on a file no provider knows add "Mark as mine" to the row and to the help above the form.
+  const entries = ENTRIES.map((e) => (e.provider === null && !e.userCreated ? { ...e, modIds: [e.fileName.replace('.jar', '')] } : e));
+  const traffic = await open(page, '?provider=unknown&status=unreviewed&sort=name', entries);
+  await expect(files(page)).toHaveText(names(...series(2, 20, 15)));
+  const row = page.locator('#mods-table tbody tr').filter({ has: page.locator('button[data-sha="sha-282"]') });
+  const classify = row.getByRole('button', { name: 'Classify' });
+  await expect(classify).not.toBeInViewport();
+
+  await classify.click();
+
+  const reason = page.getByLabel('Reason');
+  await expect(reason).toBeFocused();
+  const form = page.locator('#classify-form');
+  await expect(form.getByText('Classifying alone does not publish a file no provider knows.')).toBeVisible();
+  await expect(form.getByText('Mark as mine')).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Find project' })).toBeVisible();
+  // The page may scroll smoothly: judge where it comes to rest, not a frame on the way there.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        let last = window.scrollY;
+        let still = 0;
+        const frame = () => {
+          still = window.scrollY === last ? still + 1 : 0;
+          last = window.scrollY;
+          if (still < 10) {
+            requestAnimationFrame(frame);
+          } else {
+            resolve();
+          }
+        };
+        requestAnimationFrame(frame);
+      }),
+  );
+  await expect(row.getByText('mod-282.jar', { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(classify).toBeInViewport({ ratio: 1 });
+  await expect(reason).toBeInViewport({ ratio: 1 });
+  await expect(reason).toBeFocused();
   expect(traffic.writes).toEqual([]);
 });
 
