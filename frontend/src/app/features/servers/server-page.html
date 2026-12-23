@@ -22,7 +22,16 @@
     <button class="btn btn-outline-secondary" type="button" msLoading msLoadingLabel="Evaluating…" [msPending]="commands.for('reevaluate').pending()" [disabled]="!p.info.inventoryAt" (click)="reevaluate()">
       Re-evaluate now
     </button>
+    <button id="preview-manifest" class="btn btn-outline-secondary" type="button" msLoading msLoadingLabel="Preparing preview…" [msPending]="commands.for('preview').pending()" [disabled]="!p.info.inventoryAt || commands.for('publish').pending() || unsettled() !== null" (click)="previewManifest()">
+      Preview manifest
+    </button>
   </div>
+  @if (unsettled(); as lost) {
+    <p role="status">The answer was lost. Checking whether revision {{ lost.revision }} was published…</p>
+  }
+  @if (preview(); as open) {
+    <ms-manual-publication [preview]="open" [pending]="commands.for('publish').pending()" (confirmed)="publishManifest()" (cancelled)="closePreview()" />
+  }
   @if (p.history[0]?.outcome === 'TEMPORARILY_UNAVAILABLE' && p.history[0].revision === p.manifestRevision) {
     <p><span class="badge text-bg-warning">Temporary failure</span> A mod provider was unavailable at the last attempt.</p>
   }
@@ -56,8 +65,8 @@
           @if (!entry.provider && !entry.userCreated) {
             <p class="text-body-secondary">
               Classifying alone does not publish a file no provider knows. If it stays in review after re-evaluating,
-              @if (canMark(entry)) { use <strong>Mark as mine</strong> if you wrote it, or publish a manifest by hand. }
-              @else { publish a manifest by hand. }
+              @if (canMark(entry)) { use <strong>Mark as mine</strong> if you wrote it, or }
+              <a [routerLink]="[]" fragment="preview-manifest" queryParamsHandling="preserve" (click)="jump('preview-manifest')">publish a manifest by hand</a>.
             </p>
             <ms-suggestions [serverId]="id()" [sha512]="entry.sha512" />
           }

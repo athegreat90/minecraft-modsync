@@ -112,6 +112,8 @@ class UserCreatedService(
         }
     }
 
+    override fun matchWithoutRecording(serverId: String, entries: List<ModEntry>): Map<String, UserCreatedMatch> = describe(inventory.server(serverId), entries).mapValues { it.value.second }
+
     /**
      * Matches a server's files like [match], but records nothing; used to display them.
      *

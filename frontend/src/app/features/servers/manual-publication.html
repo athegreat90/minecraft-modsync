@@ -1,0 +1,60 @@
+@let p = preview();
+<section class="card mb-3" aria-labelledby="manual-preview-title">
+  <div class="card-body">
+    <h2 #heading id="manual-preview-title" class="h4" tabindex="-1">Preview of revision {{ p.revision }}</h2>
+    <dl class="mb-3">
+      <dt>Server</dt>
+      <dd class="text-break">{{ p.serverName }}, Minecraft {{ p.minecraftVersion }}, {{ p.loader }} {{ p.loaderVersion }}</dd>
+      <dt>Current manifest</dt>
+      <dd>{{ p.currentRevision === null ? 'unpublished' : 'r' + p.currentRevision }}</dd>
+      <dt>Inventory scan</dt>
+      <dd class="text-break">{{ p.scanId }}</dd>
+    </dl>
+    @if (p.blockers.length > 0) {
+      <div class="alert alert-warning" role="alert">
+        <p>This manifest cannot be published:</p>
+        <ul class="mb-0">
+          @for (b of p.blockers; track $index) {
+            <li class="text-break">@if (b.fileName) { <strong>{{ b.fileName }}</strong>: }{{ b.reason }}</li>
+          }
+        </ul>
+      </div>
+    } @else if (p.unchanged) {
+      <p>Nothing changed since revision {{ p.currentRevision }}.</p>
+    } @else {
+      <p class="text-body-secondary">
+        Nothing is published yet. Check every file and its hash before you confirm. No provider knows a file with the source
+        Manual, so players who need it have to install it themselves.
+      </p>
+    }
+    <table class="table ms-table-stack align-middle">
+      <thead><tr><th>File</th><th>SHA-512</th><th>Classification</th><th>Source</th><th>Change</th></tr></thead>
+      <tbody>
+        @for (f of p.files; track f.fileName) {
+          <tr>
+            <td data-label="File" class="text-break">{{ f.fileName }}</td>
+            <td data-label="SHA-512"><code class="text-break">{{ f.sha512 }}</code></td>
+            <td data-label="Classification">{{ f.classification | msLabel }}</td>
+            <td data-label="Source">{{ f.source === 'CURSEFORGE' ? 'CurseForge' : (f.source | msLabel) }}</td>
+            <td data-label="Change">{{ f.change | msLabel }}</td>
+          </tr>
+        }
+        @for (r of p.removed; track r.sha512) {
+          <tr>
+            <td data-label="File" class="text-break">{{ r.fileName }}</td>
+            <td data-label="SHA-512"><code class="text-break">{{ r.sha512 }}</code></td>
+            <td data-label="Classification">{{ r.classification | msLabel }}</td>
+            <td data-label="Source">—</td>
+            <td data-label="Change">Removed</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+    <div class="d-flex flex-wrap gap-2">
+      @if (p.previewId) {
+        <button class="btn btn-primary" type="button" msLoading msLoadingLabel="Publishing…" [msPending]="pending()" (click)="confirmed.emit()">Publish revision {{ p.revision }}</button>
+      }
+      <button class="btn btn-outline-secondary" type="button" [disabled]="pending()" (click)="cancelled.emit()">Cancel</button>
+    </div>
+  </div>
+</section>

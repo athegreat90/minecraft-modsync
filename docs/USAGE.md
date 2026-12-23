@@ -155,6 +155,8 @@ python scripts/admin.py --config ~/.modsync-admin/config.json --method POST --da
 
 ### 3.4 Publish workflow (after the agent has scanned)
 
+These are the API calls for scripts. The dashboard offers the same publication [on the server page](#publish-a-manifest-by-hand).
+
 1. `GET admin/servers/SERVER_UUID/inventory` → note `scanId` and every `sha512`.
 2. `GET admin/servers/SERVER_UUID/identified` → see which hashes Modrinth recognised.
 3. `PUT …/classification` for **every** scanned hash. Missing classifications block publishing.
@@ -575,13 +577,29 @@ Whether clients receive an update follows the server's publication policy, as fo
 
 ## Administration dashboard
 
-Host B serves the Angular administration interface at `https://<host-b>/ui` (sign in at `/ui/login` with an `ADMIN` account such as the bootstrap admin, or with Google/GitHub after linking the provider on the Account page; see [SSO setup](security/SSO_SETUP.md)). It works on phones as well as desktops. It shows servers, inventory freshness, scanned mods and their approval state (including `Modrinth verified` or `CurseForge verified` for exact files a publication already verified, `Unknown provider` for the others, `Auto-resolved` for approvals automatic publication recorded, and `Temporary failure` when the last attempt could not reach a mod provider and nothing was published since), the latest manifest, the client coverage matrix and publication history. Administrators can change a server's publication policy, approve a mod's classification with a reason, and request re-evaluation of automatic publication. A publication that failed only because a mod provider was unavailable is retried automatically (after 5 minutes, doubling up to once an hour), unless a manifest has been published since the failed attempt began. Manifest preview and publish remain API operations. The interface runs no commands.
+Host B serves the Angular administration interface at `https://<host-b>/ui` (sign in at `/ui/login` with an `ADMIN` account such as the bootstrap admin, or with Google/GitHub after linking the provider on the Account page; see [SSO setup](security/SSO_SETUP.md)). It works on phones as well as desktops. It shows servers, inventory freshness, scanned mods and their approval state (including `Modrinth verified` or `CurseForge verified` for exact files a publication already verified, `Unknown provider` for the others, `Auto-resolved` for approvals automatic publication recorded, and `Temporary failure` when the last attempt could not reach a mod provider and nothing was published since), the latest manifest, the client coverage matrix and publication history. Administrators can change a server's publication policy, approve a mod's classification with a reason, and request re-evaluation of automatic publication. A publication that failed only because a mod provider was unavailable is retried automatically (after 5 minutes, doubling up to once an hour), unless a manifest has been published since the failed attempt began. They can also preview a manifest and [publish it by hand](#publish-a-manifest-by-hand). The interface runs no commands.
 
 ### The server page
 
-- The top of the page shows the server's status, **Mod updates**, **Re-evaluate now** and, when the last attempt could not reach a mod provider, **Temporary failure**. **Jump to mods** and **Jump to publication history** move there without reloading the page.
+- The top of the page shows the server's status, **Mod updates**, **Re-evaluate now**, **Preview manifest** and, when the last attempt could not reach a mod provider, **Temporary failure**. **Jump to mods** and **Jump to publication history** move there without reloading the page.
 - **Server mods** comes first. The publication policy, publication history, client coverage and latest manifest follow it.
 - **Publication history** is closed until you open it. It lists five attempts at a time, newest first; **Older** and **Newer** change the page. Choose an attempt to read its complete detail (for example every file that needs review), revision, policy, actor and scan, and **Close details** to return to the list. Reloading the page's data, for example after **Re-evaluate now** or an approval, closes the history again and starts at the newest attempt.
+
+### Publish a manifest by hand
+
+Use this for a server with the **Manual** policy, or for a file no mod provider knows. It works with every policy.
+
+1. **Classify** every scanned file.
+2. Choose **Preview manifest**. The preview shows the target server, the current revision, the scan, every scanned file with its full SHA-512, classification and source (`Modrinth`, `CurseForge`, or `Manual` when no provider knows it), and whether the file is added, changed, unchanged or removed. Nothing is published yet.
+3. Check the list, then choose **Publish revision N**, or **Cancel** to leave everything as it is.
+
+The published revision is immutable, like any other, and appears in the publication history with your account.
+
+- **Blocked.** The preview names each file that is not approved, could not be looked up or could not be verified, and says when the manifest as a whole is invalid. A provider outage never turns a file into a manual one: preview again later.
+- **Nothing changed.** When the latest manifest already says the same, there is nothing to confirm.
+- **The server changed since the preview.** A new inventory, approval, policy or manifest invalidates a preview. Nothing was published; preview again.
+- **The answer was lost.** The page reads the server's state and tells you what it found. It reports success only when the publication history names the preview you confirmed; otherwise it says that nothing was published or that the outcome is unknown. It never sends the publication again by itself. Reload the page and check the revision and the publication history before you preview again.
+- **Files that are not on the server.** A manifest published through the API can list extra files. The preview shows them as removed; use the [API](#34-publish-workflow-after-the-agent-has-scanned) to keep them.
 
 ### Your own mods
 
@@ -590,7 +608,7 @@ Mods you wrote yourself are usually unknown to Modrinth and keep automatic publi
 - Under **Trusted auto** the registration's classification publishes it. Without a classification the file shows "User-Created: classification required".
 - Under **Review unknown** each exact file still needs approval: use **Classify** on the server page.
 - "User-Created: compatibility conflict" means the jar declares a Minecraft range that does not include the server's version.
-- **Classify** alone does not publish a file no provider knows, even as `Server only`: automatic publication also has to identify it. Register it as above, or publish a manifest by hand once ([3.4](#34-publish-workflow-after-the-agent-has-scanned)); automatic publication then carries that exact file over. The **Classify** form reminds you of this. Prefer the manual publication for a jar you did not write, because a registration trusts any file with the same mod ids.
+- **Classify** alone does not publish a file no provider knows, even as `Server only`: automatic publication also has to identify it. Register it as above, or [publish a manifest by hand](#publish-a-manifest-by-hand) once; automatic publication then carries that exact file over. The **Classify** form reminds you of this. Prefer the manual publication for a jar you did not write, because a registration trusts any file with the same mod ids.
 - **My mods** lists every registration: search, sort, edit, disable, enable or remove. Editing approves no file.
 
 Clients are not sent your jar: a client-required mod of your own still has to be installed there by hand. Any jar claiming the same mod ids on a covered server inherits the registration.

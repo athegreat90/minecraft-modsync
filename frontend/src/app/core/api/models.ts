@@ -134,6 +134,37 @@ export interface ServerPage {
   readonly curseForgeStatus: CurseForgeStatus;
 }
 
+/** One scanned file of a manual publication preview; `null` marks what is not approved or could not be established. */
+export interface ManualFile {
+  readonly fileName: string;
+  readonly sha512: string;
+  readonly classification: Classification | null;
+  /** The provider that identified the file, or `MANUAL` when none knows it. */
+  readonly source: Provider | 'MANUAL' | null;
+  readonly change: 'ADDED' | 'CHANGED' | 'UNCHANGED';
+}
+
+/** What publishing the accepted inventory by hand would do. */
+export interface ManualPreview {
+  /** Names exactly this preview in the confirmation; `null` when there is nothing to confirm. */
+  readonly previewId: string | null;
+  readonly serverId: string;
+  readonly serverName: string;
+  readonly minecraftVersion: string;
+  readonly loader: string;
+  readonly loaderVersion: string | null;
+  readonly scanId: string;
+  readonly currentRevision: number | null;
+  readonly revision: number;
+  /** The latest manifest already says the same. */
+  readonly unchanged: boolean;
+  /** Why it cannot be published; without a file name the manifest as a whole was refused. */
+  readonly blockers: readonly { readonly fileName: string | null; readonly reason: string }[];
+  readonly files: readonly ManualFile[];
+  /** Files only the latest manifest lists. */
+  readonly removed: readonly { readonly fileName: string; readonly sha512: string; readonly classification: Classification }[];
+}
+
 export interface UserSummary {
   readonly id: string;
   readonly username: string;

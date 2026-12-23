@@ -51,7 +51,7 @@ Native build: use GraalVM Community 25 and `./gradlew :modsync-client:nativeComp
 1. Deploy Host B using [docker/server/README.md](docker/server/README.md), configure HTTPS and bootstrap the administrator.
 2. Obtain `/api/v1/info` through verified HTTPS; record the control-plane UUID independently.
 3. Enroll Host A following [docker/agent/README.md](docker/agent/README.md). Explicitly create logical servers and assign local mapping aliases.
-4. Review accepted inventory, identify artifacts, approve classifications and publish a validated manifest through the administrator API. Unknown/private artifacts require a manual policy.
+4. Review accepted inventory, identify artifacts, approve classifications and publish a validated manifest from the server page of the [administration interface](docs/USAGE.md#publish-a-manifest-by-hand) or through the administrator API. Unknown/private artifacts require a manual policy.
 5. On Host C, extract the JVM client distribution and run its `bin/modsync-client` launcher (or a verified native `modsync` binary).
 
 ```sh

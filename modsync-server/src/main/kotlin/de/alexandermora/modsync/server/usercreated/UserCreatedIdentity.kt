@@ -29,6 +29,15 @@ fun interface UserCreatedLookup {
      * @return Matches keyed by exact hash; unregistered files are absent.
      */
     fun match(serverId: String, entries: List<ModEntry>): Map<String, UserCreatedMatch>
+
+    /**
+     * Matches like [match], but records nothing. An implementation whose [match] records what it saw must override this.
+     *
+     * @param serverId Server UUID.
+     * @param entries Scanned entries.
+     * @return Matches keyed by exact hash; unregistered files are absent.
+     */
+    fun matchWithoutRecording(serverId: String, entries: List<ModEntry>): Map<String, UserCreatedMatch> = match(serverId, entries)
 }
 
 /**
