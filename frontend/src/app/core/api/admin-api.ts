@@ -9,6 +9,7 @@ import {
   IdentitiesView,
   JobAction,
   LinkStart,
+  ManualPreview,
   ModUpdateJobs,
   ModUpdatePreview,
   ModUpdateView,
@@ -83,6 +84,16 @@ export class AdminApi {
   /** Requests re-evaluation of automatic publication. */
   reevaluate(id: string): Observable<unknown> {
     return this.http.post(`${BASE}/servers/${encodeURIComponent(id)}/reevaluate`, {});
+  }
+
+  /** Shows what publishing the accepted inventory by hand would do; nothing is published. */
+  previewPublication(id: string): Observable<ManualPreview> {
+    return this.http.post<ManualPreview>(`${BASE}/servers/${encodeURIComponent(id)}/manual-publication/preview`, {});
+  }
+
+  /** Publishes a confirmed preview; the server refuses it once anything it was built from changed. */
+  publishPreview(id: string, previewId: string): Observable<{ readonly revision: number }> {
+    return this.http.post<{ readonly revision: number }>(`${BASE}/servers/${encodeURIComponent(id)}/manual-publication/publish`, { previewId });
   }
 
   /** Result of the last update check of a server; no mod provider is contacted. */

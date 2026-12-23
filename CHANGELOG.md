@@ -6,6 +6,10 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+### Added
+
+- Administrators can publish a manifest from the server page. **Preview manifest** shows the target, every scanned file with its full SHA-512, what changes and what blocks the publication, without publishing anything; **Publish revision N** then publishes exactly that preview. It is refused once the inventory, an approval, the publication policy or the manifest changed. Files no mod provider knows are published as manual files; a file whose provider could not be asked blocks the publication. Manual publications from the dashboard appear in the publication history. The script API, automatic publication and the database schema are unchanged.
+
 ### Fixed
 
 - A long publication history no longer pushes the mods off the server page. **Server mods** now comes first, links at the top jump to the mods and to the history, and the history opens on request with five attempts per page and the complete detail of each attempt. **Re-evaluate now** and the temporary provider failure moved to the top of the page.

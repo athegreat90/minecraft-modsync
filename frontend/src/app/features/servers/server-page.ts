@@ -11,12 +11,14 @@ import {
   CLASSIFICATIONS,
   Classification,
   EntryRow,
+  ManualPreview,
   POLICIES,
   PublicationPolicy,
   ServerPage,
 } from '../../core/api/models';
 import { AgePipe, LabelPipe, TimestampPipe } from '../../shared/format/format';
 import { MarkPanel } from '../user-created/mark-panel';
+import { ManualPublicationPanel, accessRefused, outcomeOf, publicationRefused } from './manual-publication';
 import { SuggestionsPanel } from './suggestions';
 
 /** Rows per page in the mods table. */
@@ -29,7 +31,7 @@ const HISTORY_PAGE_SIZE = 5;
 /** One server: scanned mods with classification, publication policy and history, client coverage and the latest manifest. */
 @Component({
   selector: 'ms-server-page',
-  imports: [ReactiveFormsModule, RouterLink, TimestampPipe, AgePipe, LabelPipe, MarkPanel, SuggestionsPanel, LoadingButton],
+  imports: [ReactiveFormsModule, RouterLink, TimestampPipe, AgePipe, LabelPipe, MarkPanel, ManualPublicationPanel, SuggestionsPanel, LoadingButton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './server-page.html',
 })
@@ -57,6 +59,10 @@ export class ServerPageView implements OnChanges {
   protected readonly notice = signal('');
   /** The mod currently being classified. */
   protected readonly selected = signal<EntryRow | null>(null);
+  /** The manual publication waiting for a decision. */
+  protected readonly preview = signal<ManualPreview | null>(null);
+  /** The confirmed publication whose answer was lost; the next page load tells what became of it. */
+  protected readonly unsettled = signal<ManualPreview | null>(null);
 
   /** Case-insensitive file name filter of the mods table. */
   protected readonly marking = signal<readonly EntryRow[] | null>(null);
@@ -112,6 +118,8 @@ export class ServerPageView implements OnChanges {
     this.error.set('');
     this.notice.set('');
     this.selected.set(null);
+    this.preview.set(null);
+    this.unsettled.set(null);
     this.marking.set(null);
     this.chosen.set(new Set());
     this.removing.set(null);
@@ -144,6 +152,44 @@ export class ServerPageView implements OnChanges {
   /** Requests re-evaluation of automatic publication. */
   protected reevaluate(): void {
     this.run('reevaluate', this.api.reevaluate(this.id()), 'Re-evaluation requested.');
+  }
+
+  /** Asks what publishing the accepted inventory would do; nothing is published. */
+  protected previewManifest(): void {
+    this.error.set('');
+    this.notice.set('');
+    this.preview.set(null);
+    this.commands.for('preview').run(this.api.previewPublication(this.id()).pipe(takeUntil(this.left)), {
+      next: (preview) => this.preview.set(preview),
+      error: (failure) => {
+        this.error.set(describeError(failure));
+        this.closePreview();
+      },
+    });
+  }
+
+  /** Publishes the open preview. It is sent once: after any failure only a new preview can be confirmed. */
+  protected publishManifest(): void {
+    const preview = this.preview();
+    if (!preview?.previewId) {
+      return;
+    }
+    this.error.set('');
+    this.notice.set('');
+    this.commands.for('publish').run(this.api.publishPreview(this.id(), preview.previewId).pipe(takeUntil(this.left)), {
+      next: ({ revision }) => {
+        this.notice.set(`Revision ${revision} published.`);
+        this.closePreview();
+        this.load();
+      },
+      error: (failure) => this.publicationFailed(preview, failure),
+    });
+  }
+
+  /** Closes the preview and returns focus to the button that opened it. */
+  protected closePreview(): void {
+    this.preview.set(null);
+    afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>('#preview-manifest')?.focus(), { injector: this.injector });
   }
 
   /** Opens the classification form for one mod and brings it into view, because it sits far from long mod lists. */
@@ -244,17 +290,58 @@ export class ServerPageView implements OnChanges {
     );
   }
 
+  /** A refusal is reported as it is; when the answer was lost, the page is read again before anything is said about the outcome. */
+  private publicationFailed(preview: ManualPreview, failure: unknown): void {
+    if (accessRefused(failure) || publicationRefused(failure)) {
+      this.error.set(describeError(failure));
+      this.closePreview();
+      if (!accessRefused(failure)) {
+        this.load();
+      }
+      return;
+    }
+    this.preview.set(null);
+    this.unsettled.set(preview);
+    this.load();
+  }
+
+  /** Says what became of a publication whose answer was lost; `page` is null when the server state could not be read either. */
+  private settlePublication(preview: ManualPreview, page: ServerPage | null): void {
+    this.unsettled.set(null);
+    const outcome = page ? outcomeOf(preview, page) : 'unknown';
+    if (outcome === 'published') {
+      this.notice.set(`Revision ${preview.revision} is published. The answer was lost, so this was read from the publication history.`);
+    } else if (outcome === 'unpublished') {
+      this.error.set(`Revision ${preview.revision} is not published. The answer was lost, so the server may still be working on it: reload the page before you preview again.`);
+    } else {
+      this.error.set(`It is unknown whether revision ${preview.revision} was published. Reload the page and check the publication history before you preview again.`);
+    }
+    this.closePreview();
+  }
+
   private load(): void {
     this.loading?.unsubscribe();
     this.loading = this.api.server(this.id()).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (page) => {
         this.page.set(page);
+        this.preview.set(null);
         this.historyOpen.set(false);
         this.historyPage.set(0);
         this.openAttempt.set(null);
         this.policyForm.setValue({ policy: page.policy });
+        const unsettled = this.unsettled();
+        if (unsettled) {
+          this.settlePublication(unsettled, page);
+        }
       },
-      error: (failure: unknown) => this.error.set(describeError(failure)),
+      error: (failure: unknown) => {
+        const unsettled = this.unsettled();
+        if (unsettled) {
+          this.settlePublication(unsettled, null);
+        } else {
+          this.error.set(describeError(failure));
+        }
+      },
     });
   }
 

@@ -28,6 +28,7 @@ import de.alexandermora.modsync.server.inventory.InventoryService
 import de.alexandermora.modsync.server.inventory.MinecraftServerRepository
 import de.alexandermora.modsync.server.knowledge.PublicModKnowledge
 import de.alexandermora.modsync.server.usercreated.UserCreatedLookup
+import de.alexandermora.modsync.server.usercreated.UserCreatedMatch
 import kotlinx.serialization.encodeToString
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
@@ -106,7 +107,24 @@ class ManifestService(
      *   they come from a user-created registration. Manual callers pass none and need stored approvals.
      * @return The candidate manifest with the next revision number.
      */
-    fun preview(serverId: String, request: PublishRequest, pending: Map<String, ClassificationOverride> = emptyMap()): Manifest {
+    fun preview(serverId: String, request: PublishRequest, pending: Map<String, ClassificationOverride> = emptyMap()): Manifest = candidate(serverId, request, pending, userCreated::match)
+
+    /**
+     * Builds and validates the next manifest like [preview], but records nothing, not even which build of a
+     * user-created mod was matched. A caller that publishes the candidate has to record that match itself.
+     *
+     * @param serverId Server UUID.
+     * @param request Scan id and artifact selection.
+     * @return The candidate manifest with the next revision number.
+     */
+    fun inspect(serverId: String, request: PublishRequest): Manifest = candidate(serverId, request, emptyMap(), userCreated::matchWithoutRecording)
+
+    private fun candidate(
+        serverId: String,
+        request: PublishRequest,
+        pending: Map<String, ClassificationOverride>,
+        userCreatedFiles: (String, List<ModEntry>) -> Map<String, UserCreatedMatch>
+    ): Manifest {
         val server = inventory.server(serverId)
         requireState(server.snapshotId == request.scanId, "Publish requires latest committed snapshot")
         val snapshot = inventory.committedSnapshot(request.scanId)
@@ -114,7 +132,7 @@ class ManifestService(
         val stored = inventory.overridesFor(serverId)
         val overrides = stored + pending.filter { (hash, approval) -> hash !in stored || approval.source == ClassificationOverride.SOURCE_USER_CREATED }
         requireState(entries.all { overrides[it.sha512] != null }, "Every inventory artifact needs an explicit classification approval")
-        val own = userCreated.match(serverId, entries).keys
+        val own = userCreatedFiles(serverId, entries).keys
         val (fromCurseForge, others) = request.artifacts.partition { it.provider == ModProvider.CURSEFORGE }
         val downloadable = others.filter { it.url != null }
         requireState((downloadable + fromCurseForge).none { it.sha512 in own }, "A user-created file can only be published as a manual artifact")
