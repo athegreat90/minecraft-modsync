@@ -1,7 +1,7 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, OnChanges, afterNextRender, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, OnChanges, OnInit, afterNextRender, computed, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink, convertToParamMap } from '@angular/router';
 import { Observable, Subject, Subscription, takeUntil } from 'rxjs';
 import { AdminApi, describeError } from '../../core/api/admin-api';
 import { CommandStates } from '../../core/api/command-state';
@@ -18,6 +18,7 @@ import {
 } from '../../core/api/models';
 import { AgePipe, LabelPipe, TimestampPipe } from '../../shared/format/format';
 import { MarkPanel } from '../user-created/mark-panel';
+import { DEFAULT_VIEW, InventoryView, PROVIDER_OPTIONS, SORT_OPTIONS, STATUS_OPTIONS, applyView, parseView, withView } from './inventory-view';
 import { ManualPublicationPanel, accessRefused, outcomeOf, publicationRefused } from './manual-publication';
 import { SuggestionsPanel } from './suggestions';
 
@@ -34,9 +35,19 @@ const HISTORY_PAGE_SIZE = 5;
   imports: [ReactiveFormsModule, RouterLink, TimestampPipe, AgePipe, LabelPipe, MarkPanel, ManualPublicationPanel, SuggestionsPanel, LoadingButton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './server-page.html',
+  // Below md the stacked table makes every cell a flex row, which would squeeze the classification form; this one stays a block.
+  styles: `
+    @media (max-width: 767.98px) {
+      td.ms-classify-cell {
+        display: block;
+      }
+    }
+  `,
 })
-export class ServerPageView implements OnChanges {
+export class ServerPageView implements OnChanges, OnInit {
   private readonly api = inject(AdminApi);
+  private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
@@ -44,6 +55,8 @@ export class ServerPageView implements OnChanges {
   private readonly left = new Subject<void>();
   /** The latest page request; a newer one replaces it. */
   private loading?: Subscription;
+  /** The mod just classified, until the reload shows where it went. */
+  private following?: string;
   /** Progress of each action and each row, so one running command never marks another button as busy. */
   protected readonly commands = new CommandStates(this.destroyRef);
 
@@ -64,29 +77,23 @@ export class ServerPageView implements OnChanges {
   /** The confirmed publication whose answer was lost; the next page load tells what became of it. */
   protected readonly unsettled = signal<ManualPreview | null>(null);
 
-  /** Case-insensitive file name filter of the mods table. */
   protected readonly marking = signal<readonly EntryRow[] | null>(null);
   protected readonly chosen = signal<ReadonlySet<string>>(new Set());
   protected readonly removing = signal<string | null>(null);
   protected readonly chosenEntries = computed(() => (this.page()?.entries ?? []).filter((e) => this.chosen().has(e.sha512)));
   protected readonly userCreatedCount = computed(() => (this.page()?.entries ?? []).filter((e) => e.userCreated).length);
 
-  protected readonly filterText = signal('');
-  /** When set, the mods table lists only mods a person has to classify; files automatic publication is still settling are left out. */
-  protected readonly needsReview = signal(false);
-  private readonly requestedPage = signal(0);
+  protected readonly providerOptions = PROVIDER_OPTIONS;
+  protected readonly statusOptions = STATUS_OPTIONS;
+  protected readonly sortOptions = SORT_OPTIONS;
+  /** Filters, sort and page of the mods table; mirrored in the address of this server's route. */
+  protected readonly view = signal(DEFAULT_VIEW);
 
-  /** Mods matching the filter and the "Needs review" toggle. */
-  protected readonly filtered = computed(() => {
-    const needle = this.filterText().trim().toLowerCase();
-    const onlyUnreviewed = this.needsReview();
-    return (this.page()?.entries ?? []).filter(
-      (e) => (!onlyUnreviewed || (e.classification === null && e.reviewState !== 'PENDING_PROVIDER' && e.reviewState !== 'AWAITING_EVALUATION')) && e.fileName.toLowerCase().includes(needle),
-    );
-  });
+  /** Mods the view asks for, in its order. */
+  protected readonly filtered = computed(() => applyView(this.page()?.entries ?? [], this.view()));
   protected readonly pageCount = computed(() => Math.max(1, Math.ceil(this.filtered().length / MODS_PAGE_SIZE)));
   /** Zero-based page shown; clamped because a reload can shrink the list. */
-  protected readonly pageIndex = computed(() => Math.min(this.requestedPage(), this.pageCount() - 1));
+  protected readonly pageIndex = computed(() => Math.min(this.view().page, this.pageCount() - 1));
   protected readonly visibleMods = computed(() => {
     const start = this.pageIndex() * MODS_PAGE_SIZE;
     return this.filtered().slice(start, start + MODS_PAGE_SIZE);
@@ -123,10 +130,19 @@ export class ServerPageView implements OnChanges {
     this.marking.set(null);
     this.chosen.set(new Set());
     this.removing.set(null);
-    this.filterText.set('');
-    this.needsReview.set(false);
-    this.requestedPage.set(0);
+    this.following = undefined;
+    this.view.set(parseView(this.routed() ? this.route.snapshot.queryParamMap : convertToParamMap({})));
     this.load();
+  }
+
+  /** Follows the address on back, forward and links. */
+  ngOnInit(): void {
+    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
+      // While the router switches servers, the address is already the next one's: `ngOnChanges` reads it then.
+      if (this.routed()) {
+        this.view.set(parseView(params));
+      }
+    });
   }
 
   /** Scrolls to a section of this page and moves focus there; the link itself only updates the address. */
@@ -192,7 +208,7 @@ export class ServerPageView implements OnChanges {
     afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>('#preview-manifest')?.focus(), { injector: this.injector });
   }
 
-  /** Opens the classification form for one mod and brings it into view, because it sits far from long mod lists. */
+  /** Opens the classification form below the row of one mod and brings both into view. */
   protected select(entry: EntryRow): void {
     this.selected.set(entry);
     this.classifyForm.reset({
@@ -202,7 +218,7 @@ export class ServerPageView implements OnChanges {
     afterNextRender(
       () => {
         const form = this.host.nativeElement.querySelector<HTMLElement>('#classify-form');
-        form?.scrollIntoView({ block: 'center' });
+        form?.closest('tr')?.previousElementSibling?.scrollIntoView({ block: 'start' });
         form?.querySelector<HTMLInputElement>('input[formcontrolname="reason"]')?.focus();
       },
       { injector: this.injector },
@@ -248,21 +264,46 @@ export class ServerPageView implements OnChanges {
     this.closeClassify();
   }
 
-  /** Applies a new file name filter and goes back to the first page. */
+  /** Applies a new file name filter; typing replaces the history entry instead of adding one per key. */
   protected setFilter(event: Event): void {
-    this.filterText.set((event.target as HTMLInputElement).value);
-    this.requestedPage.set(0);
+    this.show({ q: (event.target as HTMLInputElement).value }, true);
   }
 
-  /** Switches the "Needs review" toggle and goes back to the first page. */
+  /** Switches the "Needs review" toggle. */
   protected setNeedsReview(event: Event): void {
-    this.needsReview.set((event.target as HTMLInputElement).checked);
-    this.requestedPage.set(0);
+    this.show({ review: (event.target as HTMLInputElement).checked });
+  }
+
+  /** Applies the choice of the provider, status, sort or direction control. */
+  protected choice(name: 'provider' | 'status' | 'sort' | 'dir', event: Event): void {
+    this.show({ [name]: (event.target as HTMLSelectElement).value });
+  }
+
+  /** Clears every filter and the sort. */
+  protected resetView(): void {
+    this.show(DEFAULT_VIEW);
   }
 
   /** Shows another page of the mods table. */
   protected go(index: number): void {
-    this.requestedPage.set(index);
+    this.show({ page: index });
+  }
+
+  /** Changes the view, back on the first page unless the change names one, and writes it to the address. */
+  private show(change: Partial<InventoryView>, replaceUrl = false): void {
+    const next = { ...this.view(), page: 0, ...change };
+    const view: InventoryView = next.sort ? next : { ...next, dir: 'asc' };
+    this.view.set(view);
+    if (this.routed()) {
+      const address = this.router.parseUrl(this.router.url);
+      address.queryParams = withView(address.queryParams, view);
+      void this.router.navigateByUrl(address, { replaceUrl });
+    }
+  }
+
+  /** Whether the current route is this server's, so its address holds the view of this page. */
+  private routed(): boolean {
+    return this.route.snapshot.paramMap.get('id') === this.id();
   }
 
   /** Approves the classification of the selected mod. */
@@ -273,21 +314,39 @@ export class ServerPageView implements OnChanges {
       return;
     }
     const { classification, reason } = this.classifyForm.getRawValue();
-    this.run('classify', this.api.classify(this.id(), entry.sha512, classification, reason.trim()), 'Classification saved.', () =>
-      this.closeClassify(),
-    );
+    this.run('classify', this.api.classify(this.id(), entry.sha512, classification, reason.trim()), 'Classification saved.', () => {
+      this.following = entry.sha512;
+      this.closeClassify();
+    });
   }
 
   private closeClassify(): void {
     const sha = this.selected()?.sha512;
     this.selected.set(null);
-    afterNextRender(
-      () => {
-        const buttons = Array.from(this.host.nativeElement.querySelectorAll<HTMLButtonElement>('button[data-sha]'));
-        buttons.find((b) => b.dataset['sha'] === sha)?.focus();
-      },
-      { injector: this.injector },
-    );
+    this.focusRow(sha);
+  }
+
+  private focusRow(sha: string | undefined): void {
+    afterNextRender(() => this.classifyButton(sha)?.focus(), { injector: this.injector });
+  }
+
+  private classifyButton(sha: string | undefined): HTMLButtonElement | undefined {
+    const buttons = Array.from(this.host.nativeElement.querySelectorAll<HTMLButtonElement>('button[data-sha]'));
+    return buttons.find((b) => b.dataset['sha'] === sha);
+  }
+
+  /** A new classification can move its row, also to another page under a status sort; unless focus went elsewhere, go with it. */
+  private follow(sha: string): void {
+    const active = document.activeElement;
+    const index = this.filtered().findIndex((e) => e.sha512 === sha);
+    if (index < 0 || (active !== document.body && active !== this.classifyButton(sha))) {
+      return;
+    }
+    const page = Math.floor(index / MODS_PAGE_SIZE);
+    if (page !== this.pageIndex()) {
+      this.show({ page }, true);
+    }
+    this.focusRow(sha);
   }
 
   /** A refusal is reported as it is; when the answer was lost, the page is read again before anything is said about the outcome. */
@@ -333,8 +392,13 @@ export class ServerPageView implements OnChanges {
         if (unsettled) {
           this.settlePublication(unsettled, page);
         }
+        if (this.following) {
+          this.follow(this.following);
+          this.following = undefined;
+        }
       },
       error: (failure: unknown) => {
+        this.following = undefined;
         const unsettled = this.unsettled();
         if (unsettled) {
           this.settlePublication(unsettled, null);

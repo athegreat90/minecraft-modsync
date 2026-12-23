@@ -59,56 +59,53 @@
           <p class="alert alert-warning" role="alert">Select at most {{ bulkLimit }} files at once.</p>
         }
       }
-      @if (selected(); as entry) {
-        <form id="classify-form" class="mb-4" [formGroup]="classifyForm" (ngSubmit)="saveClassification()">
-          <h3 class="h5 text-break">Classify {{ entry.fileName }}</h3>
-          @if (!entry.provider && !entry.userCreated) {
-            <p class="text-body-secondary">
-              Classifying alone does not publish a file no provider knows. If it stays in review after re-evaluating,
-              @if (canMark(entry)) { use <strong>Mark as mine</strong> if you wrote it, or }
-              <a [routerLink]="[]" fragment="preview-manifest" queryParamsHandling="preserve" (click)="jump('preview-manifest')">publish a manifest by hand</a>.
-            </p>
-            <ms-suggestions [serverId]="id()" [sha512]="entry.sha512" />
-          }
-          <div class="row g-3 mb-3">
-            <div class="col-12 col-md-6 col-xl-4">
-              <label class="form-label" for="classification">Classification</label>
-              <select class="form-select" id="classification" formControlName="classification">
-                @for (option of classifications; track option) {
-                  <option [value]="option">{{ option | msLabel }}</option>
-                }
-              </select>
-            </div>
-            <div class="col-12 col-md-6 col-xl-4">
-              <label class="form-label" for="reason">Reason</label>
-              <input
-                class="form-control"
-                id="reason"
-                formControlName="reason"
-                maxlength="500"
-                [class.is-invalid]="classifyForm.controls.reason.touched && classifyForm.controls.reason.invalid"
-              />
-              @if (classifyForm.controls.reason.touched && classifyForm.controls.reason.invalid) {
-                <div class="invalid-feedback d-block" role="alert">Give a reason for this approval.</div>
-              }
-            </div>
-          </div>
-          <div class="d-flex flex-wrap gap-2">
-            <button class="btn btn-primary" type="submit" msLoading msLoadingLabel="Saving…" [msPending]="commands.for('classify').pending()">Approve</button>
-            <button class="btn btn-outline-secondary" type="button" (click)="cancel()">Cancel</button>
-          </div>
-        </form>
-      }
       @if (p.entries.length > 0) {
         <div class="row g-3 align-items-end mb-3" role="search">
           <div class="col-12 col-sm-8 col-md-6 col-xl-4">
             <label class="form-label" for="mods-filter">Filter mods by file name</label>
-            <input class="form-control" id="mods-filter" name="filter" type="search" [value]="filterText()" (input)="setFilter($event)" />
+            <input class="form-control" id="mods-filter" name="filter" type="search" [value]="view().q" (input)="setFilter($event)" />
           </div>
           <div class="col-auto"><div class="form-check py-2 mb-0">
-            <input class="form-check-input" id="mods-needs-review" name="needsReview" type="checkbox" [checked]="needsReview()" (change)="setNeedsReview($event)" />
+            <input class="form-check-input" id="mods-needs-review" name="needsReview" type="checkbox" [checked]="view().review" (change)="setNeedsReview($event)" />
             <label class="form-check-label" for="mods-needs-review">Needs review</label>
           </div></div>
+          <div class="col-6 col-md-3 col-xl-2">
+            <label class="form-label" for="mods-provider">Provider</label>
+            <select class="form-select" id="mods-provider" (change)="choice('provider', $event)">
+              <option value="" [selected]="!view().provider">All</option>
+              @for (option of providerOptions; track option[0]) {
+                <option [value]="option[0]" [selected]="view().provider === option[0]">{{ option[1] }}</option>
+              }
+            </select>
+          </div>
+          <div class="col-6 col-md-3 col-xl-2">
+            <label class="form-label" for="mods-status">Status</label>
+            <select class="form-select" id="mods-status" (change)="choice('status', $event)">
+              <option value="" [selected]="!view().status">All</option>
+              @for (option of statusOptions; track option[0]) {
+                <option [value]="option[0]" [selected]="view().status === option[0]">{{ option[1] }}</option>
+              }
+            </select>
+          </div>
+          <div class="col-6 col-md-3 col-xl-2">
+            <label class="form-label" for="mods-sort">Sort by</label>
+            <select class="form-select" id="mods-sort" (change)="choice('sort', $event)">
+              <option value="" [selected]="!view().sort">Inventory order</option>
+              @for (option of sortOptions; track option[0]) {
+                <option [value]="option[0]" [selected]="view().sort === option[0]">{{ option[1] }}</option>
+              }
+            </select>
+          </div>
+          <div class="col-6 col-md-3 col-xl-2">
+            <label class="form-label" for="mods-direction">Direction</label>
+            <select class="form-select" id="mods-direction" [disabled]="!view().sort" (change)="choice('dir', $event)">
+              <option value="asc" [selected]="view().dir === 'asc'">Ascending</option>
+              <option value="desc" [selected]="view().dir === 'desc'">Descending</option>
+            </select>
+          </div>
+          <div class="col-auto">
+            <button class="btn btn-outline-secondary" type="button" (click)="resetView()">Reset view</button>
+          </div>
         </div>
         <p id="mods-count" class="text-body-secondary" role="status">Showing {{ filtered().length }} of {{ p.entries.length }} mods</p>
         @if (filtered().length === 0) {
@@ -162,7 +159,8 @@
                   </td>
                   <td data-label="Action">
                     <div class="d-flex flex-wrap gap-2">
-                      <button class="btn btn-outline-secondary" type="button" [attr.data-sha]="e.sha512" (click)="select(e)">Classify</button>
+                      <!-- No transition: text and background fade across each other on hover and are unreadable halfway. -->
+                      <button class="btn btn-outline-secondary" style="transition: none" type="button" [attr.data-sha]="e.sha512" (click)="select(e)">Classify</button>
                       @if (canMark(e)) {
                         <button class="btn btn-outline-secondary" type="button" (click)="mark([e])">Mark as mine</button>
                       }
@@ -181,6 +179,50 @@
                     </div>
                   </td>
                 </tr>
+                @if (selected()?.sha512 === e.sha512) {
+                  <tr>
+                    <td class="ms-classify-cell" colspan="4">
+                      <form id="classify-form" [formGroup]="classifyForm" (ngSubmit)="saveClassification()">
+                        <h3 class="h5 text-break">Classify {{ e.fileName }}</h3>
+                        @if (!e.provider && !e.userCreated) {
+                          <p class="text-body-secondary">
+                            Classifying alone does not publish a file no provider knows. If it stays in review after re-evaluating,
+                            @if (canMark(e)) { use <strong>Mark as mine</strong> if you wrote it, or }
+                            <a [routerLink]="[]" fragment="preview-manifest" queryParamsHandling="preserve" (click)="jump('preview-manifest')">publish a manifest by hand</a>.
+                          </p>
+                          <ms-suggestions [serverId]="id()" [sha512]="e.sha512" />
+                        }
+                        <div class="row g-3 mb-3">
+                          <div class="col-12 col-md-6 col-xl-4">
+                            <label class="form-label" for="classification">Classification</label>
+                            <select class="form-select" id="classification" formControlName="classification">
+                              @for (option of classifications; track option) {
+                                <option [value]="option">{{ option | msLabel }}</option>
+                              }
+                            </select>
+                          </div>
+                          <div class="col-12 col-md-6 col-xl-4">
+                            <label class="form-label" for="reason">Reason</label>
+                            <input
+                              class="form-control"
+                              id="reason"
+                              formControlName="reason"
+                              maxlength="500"
+                              [class.is-invalid]="classifyForm.controls.reason.touched && classifyForm.controls.reason.invalid"
+                            />
+                            @if (classifyForm.controls.reason.touched && classifyForm.controls.reason.invalid) {
+                              <div class="invalid-feedback d-block" role="alert">Give a reason for this approval.</div>
+                            }
+                          </div>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2">
+                          <button class="btn btn-primary" type="submit" msLoading msLoadingLabel="Saving…" [msPending]="commands.for('classify').pending()">Approve</button>
+                          <button class="btn btn-outline-secondary" type="button" (click)="cancel()">Cancel</button>
+                        </div>
+                      </form>
+                    </td>
+                  </tr>
+                }
               }
             </tbody>
           </table>

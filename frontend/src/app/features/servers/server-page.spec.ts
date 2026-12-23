@@ -1,7 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter, withComponentInputBinding } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatTimestamp } from '../../shared/format/format';
 import { ServerPageView } from './server-page';
@@ -10,7 +11,8 @@ let http: HttpTestingController;
 
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
-  TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])] });
+  const routes = [{ path: 'servers/:id', component: ServerPageView }];
+  TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter(routes, withComponentInputBinding())] });
   http = TestBed.inject(HttpTestingController);
 });
 
@@ -730,5 +732,227 @@ describe('ServerPageView publication history', () => {
 
     expect(text(root(fixture).querySelector('h1'))).toBe('Creative');
     expect(modRows(fixture)).toEqual(['mod-77.jar']);
+  });
+});
+
+describe('ServerPageView inventory sort, filters and URL state', () => {
+  /**
+   * 300 files in an inventory order that is not name order. Everything follows from the number `k` in the name:
+   * `k % 4` gives Modrinth, CurseForge, unknown, user-created; `k % 5` gives server only, client required,
+   * unreviewed, provider unavailable, waiting for classification.
+   */
+  const inventory = Array.from({ length: 300 }, (_, i) => {
+    const k = (i * 7) % 300;
+    return {
+      fileName: `mod-${String(k).padStart(3, '0')}.jar`,
+      sha512: `sha-${k}`,
+      shortHash: `h${k}`,
+      modIds: [],
+      classification: ['SERVER_ONLY', 'CLIENT_REQUIRED', null, null, null][k % 5],
+      reviewState: ['APPROVED', 'APPROVED', 'NEEDS_REVIEW', 'PENDING_PROVIDER', 'AWAITING_EVALUATION'][k % 5],
+      provider: ['MODRINTH', 'CURSEFORGE', null, null][k % 4],
+      userCreated: k % 4 === 3 ? { registrationId: k, global: false, status: 'EXCLUDED' } : null,
+    };
+  });
+
+  const names = (...numbers: number[]) => numbers.map((k) => `mod-${String(k).padStart(3, '0')}.jar`);
+  /** `count` numbers starting at `from`, `step` apart. */
+  const series = (from: number, step: number, count: number) => Array.from({ length: count }, (_, i) => from + i * step);
+
+  async function serve(harness: RouterTestingHarness, id: string): Promise<void> {
+    const page = pageWith(inventory as unknown as ReturnType<typeof entry>[]);
+    http.expectOne(`/ui/api/servers/${id}`).flush({ ...page, info: { ...page.info, id } });
+    await settle(harness.fixture);
+  }
+
+  async function visit(address: string): Promise<RouterTestingHarness> {
+    const harness = await RouterTestingHarness.create();
+    await TestBed.inject(Router).navigateByUrl(address);
+    harness.detectChanges();
+    await serve(harness, address.split('?')[0].split('/')[2]);
+    return harness;
+  }
+
+  async function goTo(harness: RouterTestingHarness, address: string): Promise<void> {
+    await TestBed.inject(Router).navigateByUrl(address);
+    harness.detectChanges();
+    await settle(harness.fixture);
+  }
+
+  function query(): Record<string, string> {
+    return Object.fromEntries(new URL(TestBed.inject(Router).url, 'http://localhost').searchParams);
+  }
+
+  function control<T extends HTMLElement = HTMLSelectElement>(harness: RouterTestingHarness, id: string): T {
+    const found = root(harness.fixture).querySelector<T>(`#${id}`);
+    expect(found, `control #${id}`).not.toBeNull();
+    return found!;
+  }
+
+  async function choose(harness: RouterTestingHarness, id: string, value: string): Promise<void> {
+    const select = control(harness, id);
+    select.value = value;
+    expect(select.value, `option "${value}" of #${id}`).toBe(value);
+    select.dispatchEvent(new Event('change'));
+    await settle(harness.fixture);
+  }
+
+  async function press(harness: RouterTestingHarness, label: string): Promise<void> {
+    button(harness.fixture, label).click();
+    await settle(harness.fixture);
+  }
+
+  const rows = (harness: RouterTestingHarness) => modRows(harness.fixture);
+  const count = (harness: RouterTestingHarness) => control<HTMLElement>(harness, 'mods-count').textContent?.trim();
+
+  it('labels the controls and keeps the inventory order until a sort is chosen', async () => {
+    const harness = await visit('/servers/s1');
+
+    for (const [id, label] of [['mods-provider', 'Provider'], ['mods-status', 'Status'], ['mods-sort', 'Sort by'], ['mods-direction', 'Direction']]) {
+      expect(root(harness.fixture).querySelector(`label[for="${id}"]`)?.textContent?.trim()).toBe(label);
+    }
+    expect(rows(harness).slice(0, 4)).toEqual(names(0, 7, 14, 21));
+    expect(control(harness, 'mods-direction').disabled).toBe(true);
+    expect(query()).toEqual({});
+  });
+
+  it.each([
+    ['name', 'asc', series(0, 1, 25), series(275, 1, 25)],
+    ['name', 'desc', series(299, -1, 25), series(24, -1, 25)],
+    // Ascending by URL value, which is also the order of the labels; equal keys go by name. `desc` is the exact reverse.
+    ['status', 'asc', series(1, 5, 25), series(179, 5, 25)],
+    ['status', 'desc', series(299, -5, 25), series(121, -5, 25)],
+    ['provider', 'asc', series(1, 4, 25), series(203, 4, 25)],
+    ['provider', 'desc', series(299, -4, 25), series(97, -4, 25)],
+  ])('sorts all pages by %s %s', async (sort, direction, first, last) => {
+    const harness = await visit('/servers/s1');
+
+    await choose(harness, 'mods-sort', sort);
+    await choose(harness, 'mods-direction', direction);
+    expect(rows(harness)).toEqual(names(...first));
+    expect(query()).toEqual(direction === 'desc' ? { sort, dir: 'desc' } : { sort });
+
+    await goTo(harness, `${TestBed.inject(Router).url}&page=12`);
+    expect(rows(harness)).toEqual(names(...last));
+    expect(pagerText(harness.fixture)).toContain('Page 12 of 12');
+  });
+
+  it.each([
+    ['mods-provider', 'provider', 'modrinth', 0, 4],
+    ['mods-provider', 'provider', 'curseforge', 1, 4],
+    ['mods-provider', 'provider', 'unknown', 2, 4],
+    ['mods-provider', 'provider', 'user-created', 3, 4],
+    ['mods-status', 'status', 'server-only', 0, 5],
+    ['mods-status', 'status', 'client-required', 1, 5],
+    ['mods-status', 'status', 'unreviewed', 2, 5],
+    ['mods-status', 'status', 'provider-unavailable', 3, 5],
+    ['mods-status', 'status', 'waiting', 4, 5],
+  ])('filters with #%s: %s=%s', async (id, parameter, value, remainder, modulus) => {
+    const harness = await visit('/servers/s1?sort=name');
+
+    await choose(harness, id, value);
+
+    expect(rows(harness)).toEqual(names(...series(remainder, modulus, 25)));
+    expect(count(harness)).toBe(`Showing ${300 / modulus} of 300 mods`);
+    expect(query()).toEqual({ sort: 'name', [parameter]: value });
+  });
+
+  it('combines every filter, returns to page 1 on a change and resets without asking the server', async () => {
+    const harness = await visit('/servers/s1?from=test');
+
+    await press(harness, 'Next');
+    expect(query()).toEqual({ from: 'test', page: '2' });
+
+    filterBy(harness.fixture, 'mod-1');
+    await settle(harness.fixture);
+    expect(query()).toEqual({ from: 'test', q: 'mod-1' });
+    expect(count(harness)).toBe('Showing 100 of 300 mods');
+
+    await choose(harness, 'mods-sort', 'name');
+    await choose(harness, 'mods-provider', 'modrinth');
+    await choose(harness, 'mods-status', 'server-only');
+    expect(rows(harness)).toEqual(names(100, 120, 140, 160, 180));
+
+    await choose(harness, 'mods-status', '');
+    toggleNeedsReview(harness.fixture);
+    await settle(harness.fixture);
+    expect(rows(harness)).toEqual(names(112, 132, 152, 172, 192));
+    expect(query()).toEqual({ from: 'test', q: 'mod-1', sort: 'name', provider: 'modrinth', review: '1' });
+
+    await press(harness, 'Reset view');
+    expect(rows(harness).slice(0, 2)).toEqual(names(0, 7));
+    expect(count(harness)).toBe('Showing 300 of 300 mods');
+    expect(control<HTMLInputElement>(harness, 'mods-filter').value).toBe('');
+    expect(control<HTMLInputElement>(harness, 'mods-needs-review').checked).toBe(false);
+    expect(query()).toEqual({ from: 'test' });
+    expect(http.match(() => true)).toEqual([]);
+  });
+
+  it('restores a deep link and follows the address when it changes', async () => {
+    const harness = await visit('/servers/s1?q=mod-1&review=1&provider=modrinth&sort=name&dir=desc');
+
+    expect(rows(harness)).toEqual(names(192, 172, 152, 132, 112));
+    expect(control<HTMLInputElement>(harness, 'mods-filter').value).toBe('mod-1');
+    expect(control<HTMLInputElement>(harness, 'mods-needs-review').checked).toBe(true);
+    expect(control(harness, 'mods-provider').value).toBe('modrinth');
+    expect(control(harness, 'mods-sort').value).toBe('name');
+    expect(control(harness, 'mods-direction').value).toBe('desc');
+
+    await goTo(harness, '/servers/s1?sort=name&page=3');
+    expect(rows(harness)).toEqual(names(...series(50, 1, 25)));
+    expect(control<HTMLInputElement>(harness, 'mods-filter').value).toBe('');
+    expect(control(harness, 'mods-provider').value).toBe('');
+    expect(http.match(() => true)).toEqual([]);
+  });
+
+  it('ignores values it does not know and clamps a page past the end', async () => {
+    const harness = await visit('/servers/s1?provider=nope&status=nope&sort=nope&dir=nope&page=-3');
+
+    expect(rows(harness).slice(0, 2)).toEqual(names(0, 7));
+    expect(count(harness)).toBe('Showing 300 of 300 mods');
+
+    await goTo(harness, '/servers/s1?sort=name&page=99');
+    expect(rows(harness)).toEqual(names(...series(275, 1, 25)));
+  });
+
+  it('gives another server its own address and state, and restores the first one on return', async () => {
+    const harness = await visit('/servers/s1?provider=modrinth&sort=name&page=2');
+
+    await goTo(harness, '/servers/s2');
+    await serve(harness, 's2');
+    expect(rows(harness).slice(0, 2)).toEqual(names(0, 7));
+    expect(control(harness, 'mods-provider').value).toBe('');
+    expect(query()).toEqual({});
+
+    await goTo(harness, '/servers/s1?provider=modrinth&sort=name&page=2');
+    await serve(harness, 's1');
+    expect(rows(harness)).toEqual(names(...series(100, 4, 25)));
+  });
+
+  it('opens Classify below its row, sends the same request and keeps the view afterwards', async () => {
+    const harness = await visit('/servers/s1?provider=modrinth&sort=name&page=2');
+    const row = () => root(harness.fixture).querySelector('button[data-sha="sha-120"]')!.closest('tr')!;
+
+    row().querySelector<HTMLButtonElement>('button[data-sha]')!.click();
+    await settle(harness.fixture);
+
+    expect(row().nextElementSibling?.querySelector('#classify-form')).not.toBeNull();
+    expect(root(harness.fixture).querySelectorAll('#classify-form')).toHaveLength(1);
+    expect(rows(harness)).toEqual(names(...series(100, 4, 25)));
+
+    const reason = control<HTMLInputElement>(harness, 'reason');
+    reason.value = ' checked ';
+    reason.dispatchEvent(new Event('input'));
+    button(harness.fixture, 'Approve').click();
+    const request = http.expectOne('/ui/api/servers/s1/classification');
+    expect(request.request.method).toBe('PUT');
+    expect(request.request.body).toEqual({ sha512: 'sha-120', classification: 'SERVER_ONLY', reason: 'checked' });
+    request.flush({});
+    await serve(harness, 's1');
+
+    expect(rows(harness)).toEqual(names(...series(100, 4, 25)));
+    expect(query()).toEqual({ provider: 'modrinth', sort: 'name', page: '2' });
+    expect(document.activeElement?.getAttribute('data-sha')).toBe('sha-120');
+    expect(http.match(() => true)).toEqual([]);
   });
 });
