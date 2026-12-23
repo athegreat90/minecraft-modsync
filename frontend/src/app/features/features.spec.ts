@@ -37,7 +37,7 @@ describe('Overview', () => {
     fixture.detectChanges();
 
     expect(text(fixture)).toContain('Survival');
-    expect(text(fixture)).toContain('TRUSTED_AUTO');
+    expect(text(fixture)).toContain('Trusted auto');
     expect(text(fixture)).toContain('manifest r3');
   });
 

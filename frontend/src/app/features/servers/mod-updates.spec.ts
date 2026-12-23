@@ -299,6 +299,27 @@ describe('ModUpdatesPage', () => {
   });
 });
 
+describe('ModUpdatesPage provider status guidance', () => {
+  const statusCell = () => root().querySelector('#updates-table tbody td[data-label="Status"]')?.textContent ?? '';
+
+  it.each<[UpdateStatus, RegExp]>([
+    ['PROVIDER_NOT_FOUND', /check the|classify|replace|manually/i],
+    ['PROVIDER_RATE_LIMITED', /wait/i],
+    ['PROVIDER_UNAVAILABLE', /try again|check again|retry|later/i],
+  ])('says what to do next for %s', async (status, action) => {
+    await open(view({ entries: [{ fileName: 'sodium.jar', sha512: 'a', name: 'sodium', status }] }));
+
+    expect(statusCell()).toMatch(/provider/i);
+    expect(statusCell()).toMatch(action);
+  });
+
+  it('adds no guidance to a mod that is up to date', async () => {
+    await open(view({ entries: [{ fileName: 'sodium.jar', sha512: 'a', name: 'sodium', status: 'UP_TO_DATE' }] }));
+
+    expect(statusCell().trim()).toBe('Up to date');
+  });
+});
+
 describe('ModUpdatesPage summary', () => {
   type Card = 'Updates' | 'Up to date' | 'Needs you' | 'Yours' | 'Could not check' | 'Not available' | 'Blocked' | 'Other';
   const CARDS: readonly Card[] = ['Updates', 'Up to date', 'Needs you', 'Yours', 'Could not check', 'Not available', 'Blocked', 'Other'];

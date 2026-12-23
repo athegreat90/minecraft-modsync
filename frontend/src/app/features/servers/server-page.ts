@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, OnChanges, OnInit, afterNextRender, computed, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
@@ -28,6 +29,22 @@ const MODS_PAGE_SIZE = 25;
 const BULK_LIMIT = 100;
 /** Publication attempts per page of the history. */
 const HISTORY_PAGE_SIZE = 5;
+/** Why the first read of a server failed, for statuses that arrive without a message of their own. */
+const LOAD_CAUSES: Readonly<Record<number, string>> = {
+  404: 'It was not found; it may no longer be registered.',
+  409: 'ModSync refused the read because it conflicts with the current state of the server.',
+  502: 'The proxy in front of ModSync got no valid answer from it.',
+  503: 'ModSync is temporarily unavailable.',
+};
+
+/** A message sent by the server wins over the cause guessed from the status; a blank one counts as none. Never empty. */
+function loadFailureCause(failure: unknown): string {
+  if (!(failure instanceof HttpErrorResponse)) {
+    return describeError(failure);
+  }
+  const sent = typeof failure.error?.message === 'string' ? describeError(failure).trim() : '';
+  return sent || LOAD_CAUSES[failure.status] || describeError(new HttpErrorResponse({ status: failure.status }));
+}
 
 /** One server: scanned mods with classification, publication policy and history, client coverage and the latest manifest. */
 @Component({
@@ -68,6 +85,8 @@ export class ServerPageView implements OnChanges, OnInit {
   protected readonly classifications = CLASSIFICATIONS;
   /** Loaded page; `null` while loading. */
   protected readonly page = signal<ServerPage | null>(null);
+  /** Why there is no page to show; a failed command or refresh of a shown page uses `error` instead. */
+  protected readonly loadFailure = signal('');
   protected readonly error = signal('');
   protected readonly notice = signal('');
   /** The mod currently being classified. */
@@ -143,6 +162,11 @@ export class ServerPageView implements OnChanges, OnInit {
         this.view.set(parseView(params));
       }
     });
+  }
+
+  /** Reads the server again after its first read failed; it never repeats a write. */
+  protected retry(): void {
+    this.load();
   }
 
   /** Scrolls to a section of this page and moves focus there; the link itself only updates the address. */
@@ -387,6 +411,7 @@ export class ServerPageView implements OnChanges, OnInit {
 
   private load(): void {
     this.loading?.unsubscribe();
+    this.loadFailure.set('');
     this.loading = this.api.server(this.id()).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (page) => {
         this.page.set(page);
@@ -409,8 +434,10 @@ export class ServerPageView implements OnChanges, OnInit {
         const unsettled = this.unsettled();
         if (unsettled) {
           this.settlePublication(unsettled, null);
-        } else {
+        } else if (this.page()) {
           this.error.set(describeError(failure));
+        } else {
+          this.loadFailure.set(loadFailureCause(failure));
         }
       },
     });

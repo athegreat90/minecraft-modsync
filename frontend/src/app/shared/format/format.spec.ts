@@ -31,6 +31,15 @@ describe('humanize', () => {
   it('shows a dash for an absent value', () => {
     expect(humanize(null)).toBe('—');
   });
+
+  it.each([
+    ['MANUAL', 'Manual'],
+    ['REVIEW_UNKNOWN', 'Review unknown'],
+    ['CLIENT', 'Client'],
+    ['ADMIN', 'Admin'],
+  ])('labels the policy or role %s', (value, label) => {
+    expect(humanize(value)).toBe(label);
+  });
 });
 
 describe('formatAge', () => {

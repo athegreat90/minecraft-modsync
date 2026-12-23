@@ -33,23 +33,36 @@
     <ms-manual-publication [preview]="open" [pending]="commands.for('publish').pending()" (confirmed)="publishManifest()" (cancelled)="closePreview()" />
   }
   @if (p.history[0]?.outcome === 'TEMPORARILY_UNAVAILABLE' && p.history[0].revision === p.manifestRevision) {
-    <p><span class="badge text-bg-warning">Temporary failure</span> A mod provider was unavailable at the last attempt.</p>
+    <p><span class="badge text-bg-warning">Temporary failure</span> A mod provider was unavailable at the last attempt.
+      @if (p.policy === 'MANUAL') {
+        Choose <strong>Preview manifest</strong> again when the provider recovers.
+      } @else {
+        Automatic publication will be retried; you can also choose <strong>Re-evaluate now</strong>.
+      }
+    </p>
   }
 
   <section class="card mb-3" aria-labelledby="mods">
     <div class="card-body">
       <h2 id="mods" class="h4" tabindex="-1">Server mods</h2>
-      <p class="text-body-secondary">
-        {{ p.unreviewed }} of {{ p.entries.length }} need review.
-        @if (p.pending > 0) { {{ p.pending }} waiting for automatic classification. }
-        @if (userCreatedCount() > 0) { {{ userCreatedCount() }} user-created. }
-      </p>
+      @if (!p.info.inventoryAt) {
+        <p>No inventory has arrived yet. Enroll a scanner agent, assign it to this server and run a scan.</p>
+        <p class="mb-0"><a href="https://github.com/athegreat90/minecraft-modsync/blob/main/docs/USAGE.md#4-host-a-agent-read-only-mods-folder" target="_blank" rel="noopener noreferrer">Open the setup guide</a></p>
+      } @else {
+        <p class="text-body-secondary">
+          {{ p.unreviewed }} of {{ p.entries.length }} need review.
+          @if (p.pending > 0) { {{ p.pending }} waiting for automatic classification. }
+          @if (userCreatedCount() > 0) { {{ userCreatedCount() }} user-created. }
+        </p>
+      }
       @if (p.curseForgeStatus === 'DISABLED') {
         <p id="curseforge-status" class="text-body-secondary">CurseForge is disabled, so only Modrinth identifies files.</p>
       } @else if (p.curseForgeStatus === 'UNAUTHORIZED') {
         <p id="curseforge-status" class="alert alert-warning" role="alert">CurseForge rejected the API key. Modrinth keeps working.</p>
-      } @else if (p.curseForgeStatus === 'RATE_LIMITED' || p.curseForgeStatus === 'UNAVAILABLE') {
-        <p id="curseforge-status" class="alert alert-warning" role="status">CurseForge is unavailable right now. Modrinth keeps working.</p>
+      } @else if (p.curseForgeStatus === 'RATE_LIMITED') {
+        <p id="curseforge-status" class="alert alert-warning" role="status">The CurseForge rate limit was reached. Modrinth keeps working. Wait before trying again.</p>
+      } @else if (p.curseForgeStatus === 'UNAVAILABLE') {
+        <p id="curseforge-status" class="alert alert-warning" role="status">CurseForge is unavailable right now. Modrinth keeps working. Check again later.</p>
       }
       @if (marking(); as files) {
         <ms-mark-panel [serverId]="id()" [loader]="p.info.loader" [files]="files" (saved)="marked($event)" (cancelled)="marking.set(null)" />
@@ -190,7 +203,7 @@
                             @if (canMark(e)) { use <strong>Mark as mine</strong> if you wrote it, or }
                             <a [routerLink]="[]" fragment="preview-manifest" queryParamsHandling="preserve" (click)="jump('preview-manifest')">publish a manifest by hand</a>.
                           </p>
-                          <ms-suggestions [serverId]="id()" [sha512]="e.sha512" />
+                          <ms-suggestions [serverId]="id()" [sha512]="e.sha512" [fileName]="e.fileName" />
                         }
                         <div class="row g-3 mb-3">
                           <div class="col-12 col-md-6 col-xl-4">
@@ -377,7 +390,14 @@
       }
     </div>
   </section>
-} @else if (!error()) {
+} @else if (loadFailure()) {
+  <h1>Server unavailable</h1>
+  <div class="alert alert-danger" role="alert">
+    <p class="text-break">Server {{ id() }} could not be loaded. {{ loadFailure() }}</p>
+    <p class="mb-0">Retry, or go back to the <a class="alert-link" routerLink="/">server list</a>.</p>
+  </div>
+  <button class="btn btn-primary" type="button" (click)="retry()">Retry</button>
+} @else {
   <p class="text-body-secondary" role="status">Loading server…</p>
   <div class="placeholder-glow" aria-hidden="true"><div class="placeholder col-12 py-5 rounded"></div></div>
 }

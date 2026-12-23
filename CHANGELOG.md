@@ -13,6 +13,10 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ### Fixed
 
+- The dashboard and user pages show publication policies and roles as readable labels, and count one user-created mod or active device in the singular.
+- Provider failures, including mod update statuses and **Find project**, now say what happened and what to do next. A server page that cannot be loaded keeps its heading and offers **Retry**, which reads it again without reloading the page.
+- A server without an inventory explains the scanner agent setup and links to it instead of showing `0 of 0`. The usage runbook now describes the web UI.
+
 - A long publication history no longer pushes the mods off the server page. **Server mods** now comes first, links at the top jump to the mods and to the history, and the history opens on request with five attempts per page and the complete detail of each attempt. **Re-evaluate now** and the temporary provider failure moved to the top of the page.
 - Switching from one server page directly to another now loads the other server and drops the filters, open forms, messages and late answers of the previous one.
 

@@ -1,7 +1,7 @@
 <h1 class="mb-3">Servers</h1>
 @if (mine(); as m) {
   <p class="d-flex flex-wrap gap-2">
-    <a class="badge border text-body" routerLink="/user-created">{{ m.total }} user-created mods registered</a>
+    <a class="badge border text-body" routerLink="/user-created">{{ m.total }} user-created {{ m.total === 1 ? 'mod' : 'mods' }} registered</a>
     <span class="badge border text-body">{{ m.enabled }} excluded from external review</span>
   </p>
 }
@@ -20,7 +20,7 @@
             <h2 class="h4 text-break"><a [routerLink]="['/servers', row.info.id]">{{ row.info.name }}</a></h2>
             <p class="text-body-secondary">{{ row.info.loader }} · Minecraft {{ row.info.minecraftVersion }}</p>
             <p class="mb-0 d-flex flex-wrap gap-2">
-              <span class="badge border text-body">{{ row.policy }}</span>
+              <span class="badge border text-body">{{ row.policy | msLabel }}</span>
               @if (row.info.publishedRevision !== null) {
                 <span class="badge text-bg-success">manifest r{{ row.info.publishedRevision }}</span>
               } @else {

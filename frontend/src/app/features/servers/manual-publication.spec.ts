@@ -253,7 +253,7 @@ describe('ServerPageView manual publication', () => {
     ask().flush({ code: 'PROVIDER_UNAVAILABLE', message: 'The provider is temporarily unavailable' }, { status: 503, statusText: 'Unavailable' });
     await settle();
 
-    expect(text(root().querySelector('[role="alert"]'))).toBe('The provider is temporarily unavailable');
+    expect(text(root().querySelector('[role="alert"]'))).toBe('The mod provider is temporarily unavailable. Try again later.');
     expect(panel()).toBeNull();
     expect(button('Preview manifest').disabled).toBe(false);
     expectNoRequests();

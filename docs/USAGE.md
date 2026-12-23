@@ -18,7 +18,9 @@ Conventions:
 | **Player** | Host C (your PC) | List servers, preview and apply a mod sync, verify, roll back, import personal mods, update-check | `modsync` |
 | **Developer** | Anywhere with JDK 25 | Build, test, run the 3-host fixture | `./gradlew`, `python3 scripts/...` |
 
-There is **no admin web UI**: administration is the HTTP API, driven by `scripts/admin.py`.
+Administrators work in the web UI that Host B serves at `https://<host-b>/ui` (see [Administration dashboard](#administration-dashboard)). The same administration is available through the HTTP API, driven by `scripts/admin.py`.
+
+Three kinds of mods have similar names. **User-created** mods are ones you wrote and registered on the server (**Mark as mine**, listed under **My mods**). **Personal** profiles are extra Modrinth projects a player adds on their own PC with `modsync personal import`. **Unmanaged** files are those in a player's `mods` folder that ModSync did not install; a sync never touches them.
 
 ```mermaid
 flowchart LR
@@ -577,7 +579,7 @@ Whether clients receive an update follows the server's publication policy, as fo
 
 ## Administration dashboard
 
-Host B serves the Angular administration interface at `https://<host-b>/ui` (sign in at `/ui/login` with an `ADMIN` account such as the bootstrap admin, or with Google/GitHub after linking the provider on the Account page; see [SSO setup](security/SSO_SETUP.md)). It works on phones as well as desktops. It shows servers, inventory freshness, scanned mods and their approval state (including `Modrinth verified` or `CurseForge verified` for exact files a publication already verified, `Unknown provider` for the others, `Auto-resolved` for approvals automatic publication recorded, and `Temporary failure` when the last attempt could not reach a mod provider and nothing was published since), the latest manifest, the client coverage matrix and publication history. Administrators can change a server's publication policy, approve a mod's classification with a reason, and request re-evaluation of automatic publication. A publication that failed only because a mod provider was unavailable is retried automatically (after 5 minutes, doubling up to once an hour), unless a manifest has been published since the failed attempt began. They can also preview a manifest and [publish it by hand](#publish-a-manifest-by-hand). The interface runs no commands.
+Host B serves the Angular administration interface at `https://<host-b>/ui` (sign in at `/ui/login` with an `ADMIN` account such as the bootstrap admin, or with Google/GitHub after linking the provider on the Account page; see [SSO setup](security/SSO_SETUP.md)). It works on phones as well as desktops. It shows servers, inventory freshness, scanned mods and their approval state (including `Modrinth verified` or `CurseForge verified` for exact files a publication already verified, `Unknown provider` for the others, `Auto-resolved` for approvals automatic publication recorded, and `Temporary failure` when the last attempt could not reach a mod provider and nothing was published since), the latest manifest, the client coverage matrix and publication history. Administrators can change a server's publication policy, approve a mod's classification with a reason, and request re-evaluation of automatic publication. With an automatic publication policy (any policy but **Manual**), a publication that failed only because a mod provider was unavailable is retried automatically (after 5 minutes, doubling up to once an hour), unless a manifest has been published since the failed attempt began. They can also preview a manifest and [publish it by hand](#publish-a-manifest-by-hand). The interface runs no commands.
 
 ### The server page
 

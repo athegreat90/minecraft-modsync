@@ -241,12 +241,21 @@ export class AdminApi {
   }
 }
 
+/** Cause and next action for the typed provider codes; any other code keeps the server's own message. */
+const PROVIDER_PROBLEMS: ReadonlyMap<string, string> = new Map([
+  ['PROVIDER_NOT_FOUND', 'Unknown provider project: the mod provider could not find it. Check or choose another project before trying again.'],
+  ['PROVIDER_ERROR', 'The mod provider did not return a usable response. Check the project, then try again.'],
+  ['PROVIDER_RATE_LIMITED', 'The mod provider rate limit was reached. Wait before trying again.'],
+  ['PROVIDER_TIMEOUT', 'The mod provider did not answer in time. Try again.'],
+  ['PROVIDER_UNAVAILABLE', 'The mod provider is temporarily unavailable. Try again later.'],
+]);
+
 /** Turns any failed request into a message that is safe to show to an administrator. */
 export function describeError(error: unknown): string {
   if (error instanceof HttpErrorResponse) {
     const body = error.error as Partial<Problem> | null;
     if (body && typeof body.message === 'string') {
-      return body.message;
+      return PROVIDER_PROBLEMS.get(body.code ?? '') ?? body.message;
     }
     if (error.status === 403) {
       return 'The server refused the request.';

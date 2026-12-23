@@ -7,6 +7,7 @@ import { CommandStates } from '../../core/api/command-state';
 import { runCommand } from '../../core/api/run-command';
 import { LoadingButton } from '../../shared/components/loading-button/loading-button';
 import { UserDetail } from '../../core/api/models';
+import { LabelPipe } from '../../shared/format/format';
 
 /** A lifecycle action that asks for confirmation in the page first. */
 type PendingAction = 'disable' | 'revoke-sessions';
@@ -14,7 +15,7 @@ type PendingAction = 'disable' | 'revoke-sessions';
 /** One account with its lifecycle actions. Administrator accounts are read-only; the server enforces that too. */
 @Component({
   selector: 'ms-user-detail',
-  imports: [ReactiveFormsModule, RouterLink, LoadingButton],
+  imports: [ReactiveFormsModule, RouterLink, LoadingButton, LabelPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './user-detail.html',
 })
