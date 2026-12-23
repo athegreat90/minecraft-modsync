@@ -583,6 +583,8 @@ Host B serves the Angular administration interface at `https://<host-b>/ui` (sig
 
 - The top of the page shows the server's status, **Mod updates**, **Re-evaluate now**, **Preview manifest** and, when the last attempt could not reach a mod provider, **Temporary failure**. **Jump to mods** and **Jump to publication history** move there without reloading the page.
 - **Server mods** comes first. The publication policy, publication history, client coverage and latest manifest follow it.
+- Narrow the mods table by file name, **Needs review**, **Provider** and **Status**, and order all its pages with **Sort by** (name, status or provider; otherwise the inventory order) and **Direction**. **Reset view** clears them. The choices and the page number are kept in the address, so reload, back, forward and shared links show the same view. Browsing the table publishes nothing.
+- **Classify** opens its form directly below the file's row. When the new classification moves the file to another page of a status sort, the page follows it.
 - **Publication history** is closed until you open it. It lists five attempts at a time, newest first; **Older** and **Newer** change the page. Choose an attempt to read its complete detail (for example every file that needs review), revision, policy, actor and scan, and **Close details** to return to the list. Reloading the page's data, for example after **Re-evaluate now** or an approval, closes the history again and starts at the newest attempt.
 
 ### Publish a manifest by hand

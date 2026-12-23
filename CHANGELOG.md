@@ -8,6 +8,7 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ### Added
 
+- The server page's mods table can be sorted by name, status or provider and filtered by provider and status across all pages, with **Reset view**. Filters, sort and page are kept in the address, so they survive reload, back, forward and shared links. **Classify** now opens directly below the file's row. The classification API is unchanged.
 - Administrators can publish a manifest from the server page. **Preview manifest** shows the target, every scanned file with its full SHA-512, what changes and what blocks the publication, without publishing anything; **Publish revision N** then publishes exactly that preview. It is refused once the inventory, an approval, the publication policy or the manifest changed. Files no mod provider knows are published as manual files; a file whose provider could not be asked blocks the publication. Manual publications from the dashboard appear in the publication history. The script API, automatic publication and the database schema are unchanged.
 
 ### Fixed

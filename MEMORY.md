@@ -998,3 +998,9 @@ Validate consumed fields before caching. Only a valid omission permits fallback.
 ## 0.22.7 — Typed provider failures
 
 Catalog and personal profile requests share a 40-second budget per request across provider calls. Distinguish upstream refusals from local errors and database contention. Keep provider validation before profile writes.
+
+## 2026-12-23 - Server inventory sort, filters and URL state (0.24.0)
+
+- Decision: the view (`q`, `review`, `provider`, `status`, `sort`, `dir`, `page`) is a signal mirrored in the address, so the table reacts at once. Typing replaces the history entry, every other change adds one, unrelated parameters and the fragment are kept, and unknown values count as absent. The address is read and written only while the route's id is the component's id, so a server switch cannot carry state over.
+- Decision: without a sort the inventory order stays. Equal keys go by name and descending is the exact reverse. The classification form opens below its row, and after saving the page follows a row the sort moved unless focus went elsewhere.
+- Deferred: bulk classification. Classification feeds publication, so a batch action needs per-file confirmation and an owner decision.
