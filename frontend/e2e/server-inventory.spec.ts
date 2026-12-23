@@ -157,7 +157,8 @@ test('375px: Classify with the extra help keeps the last row and Reason in view 
   await classify.click();
 
   const reason = page.getByLabel('Reason');
-  await expect(reason).toBeFocused();
+  const classification = page.getByLabel('Classification', { exact: true });
+  await expect(classification).toBeFocused();
   const form = page.locator('#classify-form');
   await expect(form.getByText('Classifying alone does not publish a file no provider knows.')).toBeVisible();
   await expect(form.getByText('Mark as mine')).toBeVisible();
@@ -183,7 +184,8 @@ test('375px: Classify with the extra help keeps the last row and Reason in view 
   await expect(row.getByText('mod-282.jar', { exact: true })).toBeInViewport({ ratio: 1 });
   await expect(classify).toBeInViewport({ ratio: 1 });
   await expect(reason).toBeInViewport({ ratio: 1 });
-  await expect(reason).toBeFocused();
+  await expect(classification).toBeInViewport({ ratio: 1 });
+  await expect(classification).toBeFocused();
   expect(traffic.writes).toEqual([]);
 });
 
@@ -196,7 +198,7 @@ for (const viewport of [{ width: 320, height: 812 }, { width: 1440, height: 900 
     await row.getByRole('button', { name: 'Classify' }).click();
 
     const reason = page.getByLabel('Reason');
-    await expect(reason).toBeFocused();
+    await expect(page.getByLabel('Classification', { exact: true })).toBeFocused();
     await expect(reason).toBeInViewport();
     await expect(row).toBeInViewport();
     await expect(row.locator('xpath=following-sibling::tr[1]').locator('#classify-form')).toBeVisible();

@@ -74,6 +74,8 @@ export class ServerPageView implements OnChanges, OnInit {
   private loading?: Subscription;
   /** The mod just classified, until the reload shows where it went. */
   private following?: string;
+  /** The row whose button opened the registration panel; undefined when the bulk button did. */
+  private markedRow?: string;
   /** Progress of each action and each row, so one running command never marks another button as busy. */
   protected readonly commands = new CommandStates(this.destroyRef);
 
@@ -244,10 +246,10 @@ export class ServerPageView implements OnChanges, OnInit {
         const form = this.host.nativeElement.querySelector<HTMLElement>('#classify-form');
         // Instant, because the page's smooth scrolling would still be running when focus is placed.
         form?.closest('tr')?.previousElementSibling?.scrollIntoView({ block: 'start', behavior: 'instant' });
-        const reason = form?.querySelector<HTMLInputElement>('input[formcontrolname="reason"]');
         // Focusing alone may centre the field and push the row out of view.
-        reason?.focus({ preventScroll: true });
-        // On a short screen the field can still be below the fold: move only as far as it takes to show it.
+        form?.querySelector<HTMLSelectElement>('#classification')?.focus({ preventScroll: true });
+        const reason = form?.querySelector<HTMLInputElement>('#reason');
+        // On a short screen Reason can still be below the fold: move only as far as it takes to show it.
         if (reason && reason.getBoundingClientRect().bottom > document.documentElement.clientHeight) {
           reason.scrollIntoView({ block: 'nearest', behavior: 'instant' });
         }
@@ -271,10 +273,26 @@ export class ServerPageView implements OnChanges, OnInit {
     this.chosen.set(next);
   }
 
-  protected mark(entries: readonly EntryRow[]): void {
+  /** Opens the registration panel; `row` is the file whose button opened it, absent for the bulk button. */
+  protected mark(entries: readonly EntryRow[], row?: string): void {
     this.error.set('');
     this.notice.set('');
+    this.markedRow = row;
     this.marking.set(entries);
+  }
+
+  /** Closes the registration panel unsaved and returns focus to its trigger, or to the mods heading when that is gone. */
+  protected closeMarking(): void {
+    const row = this.markedRow;
+    this.marking.set(null);
+    afterNextRender(
+      () => {
+        const host = this.host.nativeElement;
+        const trigger = row ? this.rowButton('data-mark-sha', row) : host.querySelector<HTMLElement>('#mark-selected:enabled');
+        (trigger ?? host.querySelector<HTMLElement>('#mods'))?.focus();
+      },
+      { injector: this.injector },
+    );
   }
 
   protected marked(message: string): void {
@@ -362,8 +380,12 @@ export class ServerPageView implements OnChanges, OnInit {
   }
 
   private classifyButton(sha: string | undefined): HTMLButtonElement | undefined {
-    const buttons = Array.from(this.host.nativeElement.querySelectorAll<HTMLButtonElement>('button[data-sha]'));
-    return buttons.find((b) => b.dataset['sha'] === sha);
+    return this.rowButton('data-sha', sha);
+  }
+
+  private rowButton(attribute: 'data-sha' | 'data-mark-sha', sha: string | undefined): HTMLButtonElement | undefined {
+    const buttons = Array.from(this.host.nativeElement.querySelectorAll<HTMLButtonElement>(`button[${attribute}]`));
+    return buttons.find((b) => b.getAttribute(attribute) === sha);
   }
 
   /** A new classification can move its row, also to another page under a status sort; unless focus went elsewhere, go with it. */

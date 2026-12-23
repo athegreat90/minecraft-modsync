@@ -56,6 +56,33 @@ h1 {
   accent-color: var(--ms-emerald);
 }
 
+// WCAG 2.5.8: check boxes are drawn at 24px. Bootstrap offsets them for 1em, so the label indent follows.
+.form-check-input[type='checkbox'] {
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-top: 0;
+  vertical-align: middle;
+}
+
+.form-check {
+  padding-left: 2rem;
+
+  .form-check-input {
+    margin-left: -2rem;
+  }
+}
+
+// The same minimum for links that stand on their own; a link inside a sentence is exempt and keeps the line height.
+a.badge,
+.ms-link-target {
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+}
+
+.ms-link-target {
+  display: inline-block;
+}
+
 // Sidebar from lg up; below lg the nav is a collapsible panel under the header.
 .ms-sidebar {
   border-bottom: 1px solid var(--ms-border);

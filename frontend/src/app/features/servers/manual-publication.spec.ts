@@ -168,6 +168,52 @@ describe('ServerPageView manual publication', () => {
     expectNoRequests();
   });
 
+  function escape(target: Element): void {
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  }
+
+  it.each([
+    ['the heading', {}, () => panel()!.querySelector('h2')!],
+    ['Cancel', {}, () => button('Cancel', panel()!)],
+    ['a blocked preview', { previewId: null, blockers: [{ fileName: null, reason: 'Duplicate project pins' }] }, () => panel()!.querySelector('h2')!],
+  ])('cancels on Escape from %s without writing and returns to the trigger', async (_, extra, target) => {
+    await open();
+    await showPreview(extra);
+
+    escape(target());
+    await settle();
+
+    expect(panel()).toBeNull();
+    expect(document.activeElement).toBe(button('Preview manifest'));
+    expectNoRequests();
+  });
+
+  it('ignores Escape while the publication is pending', async () => {
+    await open();
+    await showPreview();
+    const request = confirm();
+
+    escape(panel()!.querySelector('h2')!);
+    escape(panel()!.querySelector('button[aria-busy="true"]')!);
+    // No settle here: the fixture is not stable while the publication is open.
+    fixture.detectChanges();
+
+    expect(panel()).not.toBeNull();
+    expect(request.cancelled).toBe(false);
+    expectNoRequests();
+  });
+
+  it('keeps the preview on Escape pressed outside it', async () => {
+    await open();
+    await showPreview();
+
+    escape(button('Re-evaluate now'));
+    await settle();
+
+    expect(panel()).not.toBeNull();
+    expectNoRequests();
+  });
+
   it('publishes the confirmed preview once however often it is activated, then shows the stored result', async () => {
     await open();
     await showPreview();

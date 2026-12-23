@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, OnInit, afterNextRender, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Observable, Subscription } from 'rxjs';
@@ -22,10 +23,13 @@ export class UserCreatedPage implements OnInit {
   private readonly api = inject(AdminApi);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
 
   private pending?: Subscription;
   /** Progress of each action and each row. */
-  protected readonly commands = new CommandStates(inject(DestroyRef));
+  protected readonly commands = new CommandStates(this.destroyRef);
   /** True while a search or page of the list is on its way. */
   protected readonly searching = signal(false);
 
@@ -67,7 +71,8 @@ export class UserCreatedPage implements OnInit {
     this.load(Number.isInteger(requested) && requested > 0 ? requested : 0);
     const edit = Number.parseInt(params.get('edit') ?? '', 10);
     if (Number.isInteger(edit) && edit > 0) {
-      this.api.userCreatedMod(edit).subscribe({
+      // Opening the panel schedules a focus, which needs the page to still exist when the answer arrives.
+      this.api.userCreatedMod(edit).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
         next: (mod) => this.edit(mod),
         error: (failure: unknown) => this.error.set(describeError(failure)),
       });
@@ -94,6 +99,20 @@ export class UserCreatedPage implements OnInit {
       sourceRepository: mod.sourceRepository ?? '',
       notes: mod.notes ?? '',
     });
+    afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>('#edit-name')?.focus(), { injector: this.injector });
+  }
+
+  /** Closes the edit panel unsaved and returns focus to that registration's Edit button, or to the search when it is not listed. */
+  protected closeEdit(): void {
+    const id = this.editing()?.id;
+    this.editing.set(null);
+    afterNextRender(
+      () => {
+        const host = this.host.nativeElement;
+        (host.querySelector<HTMLElement>(`button[data-edit="${id}"]`) ?? host.querySelector<HTMLElement>('#mods-q'))?.focus();
+      },
+      { injector: this.injector },
+    );
   }
 
   protected save(): void {
