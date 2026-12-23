@@ -235,7 +235,7 @@ describe('ServerPageView actions', () => {
     http.expectOne('/ui/api/servers/s1').flush(page);
   });
 
-  it('brings the classification form into view and focuses the reason field', async () => {
+  it('brings the classification form into view and focuses the classification field', async () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
     const fixture = await open();
@@ -244,7 +244,7 @@ describe('ServerPageView actions', () => {
     await settle(fixture);
 
     expect(scroll).toHaveBeenCalledTimes(1);
-    expect(document.activeElement?.getAttribute('formcontrolname')).toBe('reason');
+    expect(document.activeElement?.getAttribute('formcontrolname')).toBe('classification');
   });
 
   it('classifies a mod with a reason and can cancel', async () => {

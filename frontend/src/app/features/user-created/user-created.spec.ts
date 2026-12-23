@@ -1,7 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
 import axe from 'axe-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { THEMES } from '../../core/theme/theme.model';
@@ -248,6 +249,129 @@ describe('My mods page', () => {
     await settle(fixture);
     expect(root(fixture).textContent).toContain('Registration removed.');
     expect(root(fixture).textContent).toContain('No registrations match.');
+  });
+});
+
+/** Focuses before clicking, as keyboard activation does. */
+async function activate(fixture: ComponentFixture<unknown>, trigger: HTMLElement): Promise<void> {
+  trigger.focus();
+  trigger.click();
+  await settle(fixture);
+}
+
+async function escape(fixture: ComponentFixture<unknown>, selector: string): Promise<void> {
+  root(fixture).querySelector(selector)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await settle(fixture);
+}
+
+/** Closes the panel that holds `field`, by keyboard or by its Cancel button. */
+async function close(fixture: ComponentFixture<unknown>, how: string, field: string): Promise<void> {
+  if (how === 'Escape') {
+    await escape(fixture, field);
+  } else {
+    await activate(fixture, button(fixture, 'Cancel'));
+  }
+}
+
+const buttons = (fixture: ComponentFixture<unknown>, label: string) => Array.from(root(fixture).querySelectorAll('button')).filter((b) => b.textContent?.trim() === label);
+
+describe('Server page, Mark as mine keyboard', () => {
+  const entries = () => [entry('one', ['one']), entry('two', ['two'])];
+
+  it.each(['Escape', 'Cancel'])('focuses Display name on opening; %s returns to that row without writing', async (how) => {
+    const fixture = await openServer(entries());
+    await activate(fixture, buttons(fixture, 'Mark as mine')[1]);
+    expect(document.activeElement?.id).toBe('mine-name');
+
+    await close(fixture, how, '#mine-name');
+
+    expect(root(fixture).querySelector('#mine-form')).toBeNull();
+    expect(document.activeElement).toBe(buttons(fixture, 'Mark as mine')[1]);
+    expect(http.match(() => true)).toEqual([]);
+  });
+
+  it.each(['Escape', 'Cancel'])('focuses the first bulk field; %s returns to the bulk button and keeps the selection', async (how) => {
+    const fixture = await openServer(entries());
+    check(fixture, 'input[aria-label="Select one.jar"]');
+    check(fixture, 'input[aria-label="Select two.jar"]');
+    await settle(fixture);
+    await activate(fixture, button(fixture, 'Mark 2 selected as mine'));
+    expect(document.activeElement?.id).toBe('mine-scope');
+
+    await close(fixture, how, '#mine-scope');
+
+    expect(root(fixture).querySelector('#mine-form')).toBeNull();
+    expect(document.activeElement).toBe(button(fixture, 'Mark 2 selected as mine'));
+    expect(root(fixture).querySelectorAll('#mods-table input:checked')).toHaveLength(2);
+    expect(http.match(() => true)).toEqual([]);
+  });
+
+  it('follows the latest row when another file is marked while the panel is open', async () => {
+    const fixture = await openServer(entries());
+    await activate(fixture, buttons(fixture, 'Mark as mine')[0]);
+    await activate(fixture, buttons(fixture, 'Mark as mine')[1]);
+    expect(document.activeElement?.id).toBe('mine-name');
+
+    await escape(fixture, '#mine-name');
+
+    expect(document.activeElement).toBe(buttons(fixture, 'Mark as mine')[1]);
+  });
+
+  it('closes only the panel Escape is pressed in', async () => {
+    const fixture = await openServer(entries());
+    await activate(fixture, buttons(fixture, 'Classify')[0]);
+    await activate(fixture, buttons(fixture, 'Mark as mine')[1]);
+
+    await escape(fixture, '#mine-name');
+
+    expect(root(fixture).querySelector('#mine-form')).toBeNull();
+    expect(root(fixture).querySelector('#classify-form')).not.toBeNull();
+  });
+});
+
+describe('My mods page, edit panel keyboard', () => {
+  const two = [mod, { ...mod, id: 8, displayName: 'Saw' }];
+
+  it.each(['Escape', 'Cancel'])('focuses Display name on opening; %s returns to that row without writing', async (how) => {
+    const fixture = await openRegistry(two);
+    await activate(fixture, buttons(fixture, 'Edit')[1]);
+    expect(document.activeElement?.id).toBe('edit-name');
+
+    await close(fixture, how, '#edit-name');
+
+    expect(root(fixture).querySelector('#edit-name')).toBeNull();
+    expect(document.activeElement).toBe(buttons(fixture, 'Edit')[1]);
+    expect(http.match(() => true)).toEqual([]);
+  });
+
+  it('follows the latest row when another registration is edited while the panel is open', async () => {
+    const fixture = await openRegistry(two);
+    await activate(fixture, buttons(fixture, 'Edit')[0]);
+    await activate(fixture, buttons(fixture, 'Edit')[1]);
+    expect(document.activeElement?.id).toBe('edit-name');
+
+    await escape(fixture, '#edit-name');
+
+    expect(document.activeElement).toBe(buttons(fixture, 'Edit')[1]);
+  });
+
+  it('focuses the first field after an Edit registration link and returns to the Edit button of that registration', async () => {
+    TestBed.inject(Router).resetConfig([{ path: 'user-created', component: UserCreatedPage }]);
+    const harness = await RouterTestingHarness.create();
+    // Not harness.navigateByUrl: the requests of the new page are still open.
+    await TestBed.inject(Router).navigateByUrl('/user-created?edit=8');
+    harness.detectChanges();
+    http.expectOne('/ui/api/overview').flush([]);
+    http.expectOne((r) => r.url === '/ui/api/user-created-mods').flush(two);
+    http.expectOne('/ui/api/user-created-mods/8').flush(two[1]);
+    await settle(harness.fixture);
+    expect(document.activeElement?.id).toBe('edit-name');
+
+    await escape(harness.fixture, '#edit-name');
+
+    expect(root(harness.fixture).querySelector('#edit-name')).toBeNull();
+    expect(document.activeElement).toBe(buttons(harness.fixture, 'Edit')[1]);
+    expect(http.match(() => true)).toEqual([]);
   });
 });
 

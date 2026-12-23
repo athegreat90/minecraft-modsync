@@ -1,5 +1,5 @@
 @let p = preview();
-<section class="card mb-3" aria-labelledby="manual-preview-title">
+<section class="card mb-3" tabindex="-1" aria-labelledby="manual-preview-title" (keydown.escape)="pending() || cancelled.emit()">
   <div class="card-body">
     <h2 #heading id="manual-preview-title" class="h4" tabindex="-1">Preview of revision {{ p.revision }}</h2>
     <dl class="mb-3">

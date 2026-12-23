@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, OnChanges, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, OnChanges, afterNextRender, computed, inject, input, output, signal } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { AdminApi, describeError } from '../../core/api/admin-api';
 import { CommandState } from '../../core/api/command-state';
@@ -17,6 +17,8 @@ const NAME_LIMIT = 200;
 })
 export class MarkPanel implements OnChanges {
   private readonly api = inject(AdminApi);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
 
   readonly serverId = input.required<string>();
   readonly loader = input.required<string>();
@@ -45,6 +47,8 @@ export class MarkPanel implements OnChanges {
     this.form.reset();
     this.error.set('');
     this.unconfirmed.set(false);
+    // Display name for one file, otherwise Applies to: whichever comes first once the new choice is rendered.
+    afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>('#mine-name, #mine-scope')?.focus(), { injector: this.injector });
   }
 
   protected register(): void {

@@ -1008,3 +1008,7 @@ Catalog and personal profile requests share a 40-second budget per request acros
 ## 2026-12-23 - Dashboard labels, error copy and setup guidance (0.24.1)
 
 - Decision: `describeError` rewrites only the five typed provider codes, adding a next action without inventing wait times; every other code keeps the server's message. **Retry** repeats only the failed first read of a server page and never a write.
+
+## 2026-12-23 - Target sizes and inline panel keyboard (0.24.2)
+
+- Decision: Escape is bound to each inline panel, never to the document, and is ignored while a manual publication is pending. **Classify** starts on Classification instead of Reason, with Reason still kept in view.

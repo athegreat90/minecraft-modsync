@@ -211,14 +211,58 @@ describe('ServerPageView mods table', () => {
 });
 
 describe('ServerPageView classify focus', () => {
-  it('opens a labelled form and focuses the reason field', async () => {
+  /** Focuses before clicking, as keyboard activation does. */
+  async function activate(fixture: ComponentFixture<unknown>, trigger: HTMLElement): Promise<void> {
+    trigger.focus();
+    trigger.click();
+    await settle(fixture);
+  }
+
+  async function escape(fixture: ComponentFixture<unknown>, selector: string): Promise<void> {
+    root(fixture).querySelector(selector)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await settle(fixture);
+  }
+
+  it('opens a labelled form and focuses the classification field', async () => {
     const fixture = await open([entry(1, null)]);
 
     button(fixture, 'Classify').click();
     await settle(fixture);
 
     expect(root(fixture).querySelector('#classify-form label')?.textContent).toContain('Classification');
-    expect(document.activeElement?.getAttribute('formcontrolname')).toBe('reason');
+    expect(document.activeElement?.getAttribute('formcontrolname')).toBe('classification');
+    expect(root(fixture).querySelector('input[formcontrolname="reason"]')).not.toBeNull();
+  });
+
+  it.each(['#classification', '#reason'])('closes on Escape from %s, returns to that row and writes nothing', async (selector) => {
+    const fixture = await open([entry(1), entry(2), entry(3)]);
+    await activate(fixture, classifyButtons(fixture)[1]);
+
+    await escape(fixture, selector);
+
+    expect(root(fixture).querySelector('#classify-form')).toBeNull();
+    expect(document.activeElement).toBe(classifyButtons(fixture)[1]);
+    expect(http.match(() => true)).toEqual([]);
+  });
+
+  it('focuses the first field of another row and returns to its trigger, not the earlier one', async () => {
+    const fixture = await open([entry(1), entry(2), entry(3)]);
+    await activate(fixture, classifyButtons(fixture)[0]);
+    await activate(fixture, classifyButtons(fixture)[2]);
+    expect(document.activeElement?.id).toBe('classification');
+
+    await escape(fixture, '#classification');
+
+    expect(document.activeElement).toBe(classifyButtons(fixture)[2]);
+  });
+
+  it('ignores Escape pressed outside the form', async () => {
+    const fixture = await open([entry(1)]);
+    await activate(fixture, classifyButtons(fixture)[0]);
+
+    await escape(fixture, '#mods-filter');
+
+    expect(root(fixture).querySelector('#classify-form')).not.toBeNull();
   });
 
   it('returns focus to the Classify button of the row after Cancel', async () => {

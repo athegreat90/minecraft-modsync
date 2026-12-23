@@ -13,6 +13,7 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ### Fixed
 
+- Check boxes in the dashboard are now 24 px, and standalone targets are at least 24×24 px or have enough clear space around them (WCAG 2.5.8). **Classify**, **Mark as mine** and editing a registration focus their first field. **Escape** closes them, and a manual publication preview that is not being published, like **Cancel** does: it submits nothing and does not stop or undo a request already sent. Focus then returns to the button that opened them. **Classify** now starts on **Classification** instead of **Reason**.
 - The dashboard and user pages show publication policies and roles as readable labels, and count one user-created mod or active device in the singular.
 - Provider failures, including mod update statuses and **Find project**, now say what happened and what to do next. A server page that cannot be loaded keeps its heading and offers **Retry**, which reads it again without reloading the page.
 - A server without an inventory explains the scanner agent setup and links to it instead of showing `0 of 0`. The usage runbook now describes the web UI.
