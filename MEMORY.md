@@ -1004,3 +1004,7 @@ Catalog and personal profile requests share a 40-second budget per request acros
 - Decision: the view (`q`, `review`, `provider`, `status`, `sort`, `dir`, `page`) is a signal mirrored in the address, so the table reacts at once. Typing replaces the history entry, every other change adds one, unrelated parameters and the fragment are kept, and unknown values count as absent. The address is read and written only while the route's id is the component's id, so a server switch cannot carry state over.
 - Decision: without a sort the inventory order stays. Equal keys go by name and descending is the exact reverse. The classification form opens below its row, and after saving the page follows a row the sort moved unless focus went elsewhere.
 - Deferred: bulk classification. Classification feeds publication, so a batch action needs per-file confirmation and an owner decision.
+
+## 2026-12-23 - Dashboard labels, error copy and setup guidance (0.24.1)
+
+- Decision: `describeError` rewrites only the five typed provider codes, adding a next action without inventing wait times; every other code keeps the server's message. **Retry** repeats only the failed first read of a server page and never a write.

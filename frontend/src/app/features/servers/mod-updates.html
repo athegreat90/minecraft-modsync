@@ -149,6 +149,7 @@
                     @for (warning of e.warnings; track warning) {
                       <span class="d-block small text-break">{{ warning }}</span>
                     }
+                    @if (nextSteps[e.status]; as step) { <span class="d-block small">{{ step }}</span> }
                   </td>
                   <td data-label="Installed" class="text-break">{{ e.installedVersion ?? '—' }}</td>
                   <td data-label="Available">

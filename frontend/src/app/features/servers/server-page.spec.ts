@@ -435,10 +435,28 @@ describe('ServerPageView providers', () => {
   it.each([
     ['DISABLED', 'CurseForge is disabled'],
     ['UNAUTHORIZED', 'CurseForge rejected the API key'],
-    ['RATE_LIMITED', 'CurseForge is unavailable right now'],
+    ['RATE_LIMITED', 'rate limit'],
     ['UNAVAILABLE', 'CurseForge is unavailable right now'],
   ])('explains CurseForge status %s', async (curseForgeStatus, notice) => {
     expect((await openPage({ curseForgeStatus })).textContent).toContain(notice);
+  });
+
+  it('names the CurseForge rate limit and says to wait, without calling it an outage', async () => {
+    const notice = (await openPage({ curseForgeStatus: 'RATE_LIMITED' })).querySelector('#curseforge-status')?.textContent ?? '';
+
+    expect(notice).toContain('CurseForge');
+    expect(notice).toMatch(/rate limit/i);
+    expect(notice).toMatch(/wait/i);
+    expect(notice).not.toContain('unavailable right now');
+  });
+
+  it('gives a next step for a CurseForge outage', async () => {
+    const notice = (await openPage({ curseForgeStatus: 'UNAVAILABLE' })).querySelector('#curseforge-status')?.textContent ?? '';
+
+    expect(notice).toContain('CurseForge is unavailable right now.');
+    expect(notice).toContain('Modrinth keeps working.');
+    expect(notice).toMatch(/try again|retry|retried|reload|re-evaluate|check (back|again)/i);
+    expect(notice).not.toMatch(/rate limit/i);
   });
 
   it('says nothing about a working CurseForge', async () => {
@@ -732,6 +750,188 @@ describe('ServerPageView publication history', () => {
 
     expect(text(root(fixture).querySelector('h1'))).toBe('Creative');
     expect(modRows(fixture)).toEqual(['mod-77.jar']);
+  });
+});
+
+describe('ServerPageView initial load failure', () => {
+  const url = '/ui/api/servers/s1';
+
+  function start(): ComponentFixture<ServerPageView> {
+    const fixture = TestBed.createComponent(ServerPageView);
+    fixture.componentRef.setInput('id', 's1');
+    fixture.detectChanges();
+    return fixture;
+  }
+
+  const alertText = (fixture: ComponentFixture<unknown>) => root(fixture).querySelector('[role="alert"]')?.textContent ?? '';
+  const heading = (fixture: ComponentFixture<unknown>) => root(fixture).querySelector('h1')?.textContent ?? '';
+
+  it.each([404, 409, 502, 503])('keeps a heading and says what happened and what to do after %i', async (status) => {
+    const fixture = start();
+    http.expectOne(url).flush(null, { status, statusText: 'Error' });
+    await settle(fixture);
+
+    expect(heading(fixture)).toMatch(/server/i);
+    expect(alertText(fixture)).toMatch(/server/i);
+    expect(alertText(fixture)).toMatch(/retry|try again|server list/i);
+    expect(root(fixture).textContent).not.toContain('Loading server…');
+    expect(button(fixture, 'Retry').type).toBe('button');
+  });
+
+  it('treats an empty server message as none instead of loading for ever', async () => {
+    const fixture = start();
+    http.expectOne(url).flush({ message: '' }, { status: 503, statusText: 'Unavailable' });
+    await settle(fixture);
+
+    expect(heading(fixture)).toMatch(/server/i);
+    expect(alertText(fixture)).toMatch(/temporarily unavailable/i);
+    expect(root(fixture).textContent).not.toContain('Loading server…');
+    expect(button(fixture, 'Retry').type).toBe('button');
+  });
+
+  it('keeps the message of an unknown code', async () => {
+    const fixture = start();
+    http.expectOne(url).flush({ code: 'SOMETHING_NEW', message: 'The database is busy.' }, { status: 503, statusText: 'Unavailable' });
+    await settle(fixture);
+
+    expect(alertText(fixture)).toContain('The database is busy.');
+  });
+
+  it('reads the server again on Retry and shows it', async () => {
+    const fixture = start();
+    http.expectOne(url).flush(null, { status: 503, statusText: 'Unavailable' });
+    await settle(fixture);
+
+    button(fixture, 'Retry').click();
+    const retry = http.expectOne(url);
+    fixture.detectChanges();
+    expect(retry.request.method).toBe('GET');
+    expect(root(fixture).querySelector('[role="alert"]')).toBeNull();
+    expect(root(fixture).textContent).toContain('Loading server…');
+
+    retry.flush(pageWith([entry(1)]));
+    await settle(fixture);
+
+    expect(heading(fixture).trim()).toBe('Survival');
+    expect(modRows(fixture)).toEqual(['mod-01.jar']);
+    expect(root(fixture).querySelector('[role="alert"]')).toBeNull();
+    expect(() => button(fixture, 'Retry')).toThrow();
+    expect(http.match(() => true)).toEqual([]);
+  });
+
+  it('allows another retry after a second failure without repeating writes', async () => {
+    const fixture = start();
+    http.expectOne(url).flush(null, { status: 503, statusText: 'Unavailable' });
+    await settle(fixture);
+
+    button(fixture, 'Retry').click();
+    http.expectOne(url).flush(null, { status: 404, statusText: 'Missing' });
+    await settle(fixture);
+    expect(alertText(fixture)).toContain('not found');
+
+    button(fixture, 'Retry').click();
+    http.expectOne(url).flush(pageWith([entry(2)]));
+    await settle(fixture);
+
+    expect(modRows(fixture)).toEqual(['mod-02.jar']);
+    expect(root(fixture).querySelector('[role="alert"]')).toBeNull();
+    http.verify();
+  });
+
+  it('clears a failed first read when moving to a different server', async () => {
+    const fixture = start();
+    http.expectOne(url).flush(null, { status: 503, statusText: 'Unavailable' });
+    await settle(fixture);
+
+    fixture.componentRef.setInput('id', 's2');
+    fixture.detectChanges();
+    expect(root(fixture).querySelector('[role="alert"]')).toBeNull();
+    const page = pageWith([entry(3)]);
+    http.expectOne('/ui/api/servers/s2').flush({ ...page, info: { ...page.info, id: 's2', name: 'Other' } });
+    await settle(fixture);
+
+    expect(heading(fixture)).toContain('Other');
+    expect(modRows(fixture)).toEqual(['mod-03.jar']);
+    http.verify();
+  });
+});
+
+describe('ServerPageView setup guidance', () => {
+  const url = '/ui/api/servers/s1';
+  const guide = (fixture: ComponentFixture<unknown>) => root(fixture).querySelector<HTMLAnchorElement>('a[href^="https://github.com/athegreat90/minecraft-modsync/blob/main/"]');
+
+  async function openInventory(inventoryAt: string | null): Promise<ComponentFixture<ServerPageView>> {
+    const fixture = TestBed.createComponent(ServerPageView);
+    fixture.componentRef.setInput('id', 's1');
+    fixture.detectChanges();
+    const page = pageWith([], 0);
+    http.expectOne(url).flush({ ...page, info: { ...page.info, inventoryAt } });
+    await settle(fixture);
+    return fixture;
+  }
+
+  it('gives the setup step and its guide until the first inventory arrives', async () => {
+    const fixture = await openInventory(null);
+
+    expect(root(fixture).textContent).toMatch(/scanner agent/i);
+    expect(guide(fixture)).not.toBeNull();
+
+    button(fixture, 'Save').click();
+    http.expectOne(`${url}/publication-policy`).flush({});
+    http.expectOne(url).flush(pageWith([entry(1)]));
+    await settle(fixture);
+
+    expect(root(fixture).textContent).not.toMatch(/scanner agent/i);
+    expect(guide(fixture)).toBeNull();
+  });
+
+  it('gives no setup step for an inventory without files', async () => {
+    const fixture = await openInventory('2026-11-14T10:00:00Z');
+
+    expect(root(fixture).textContent).not.toMatch(/scanner agent/i);
+    expect(guide(fixture)).toBeNull();
+  });
+});
+
+describe('ServerPageView provider failures', () => {
+  it.each([
+    ['PROVIDER_NOT_FOUND', 502, 'Unknown provider project', /not (be )?(found|known)|unknown|no longer/i, /check|choose|classify|remove|verify/i],
+    ['PROVIDER_RATE_LIMITED', 429, 'Provider rate limit reached', /rate limit/i, /wait/i],
+    ['PROVIDER_TIMEOUT', 504, 'The provider did not answer in time', /in time|too long|timed? ?out/i, /try again|retry/i],
+    // The suggestion search has its own codes; their messages already carry cause and action.
+    ['MODRINTH_UNAVAILABLE', 503, 'Modrinth is temporarily unavailable; try again later', /unavailable/i, /try again/i],
+  ])('names the file, cause and next action when Find project fails with %s', async (code, status, message, cause, action) => {
+    const fixture = await open([entry(1, null)]);
+    button(fixture, 'Classify').click();
+    await settle(fixture);
+    button(fixture, 'Find project').click();
+    http.expectOne('/ui/api/servers/s1/entries/sha1/suggestions').flush({ code, message }, { status, statusText: 'Error' });
+    await settle(fixture);
+
+    const alert = root(fixture).querySelector('#classify-form [role="alert"]')?.textContent ?? '';
+    expect(alert).toContain('mod-01.jar');
+    expect(alert).toMatch(/provider|Modrinth/i);
+    expect(alert).toMatch(cause);
+    expect(alert).toMatch(action);
+  });
+
+  // The attempt was recorded under the other policy: only the server's current policy decides what happens next.
+  it.each([
+    ['MANUAL', 'TRUSTED_AUTO', /Preview manifest again when the provider recovers/i, /automatic|retry|retried|Re-evaluate/i],
+    ['TRUSTED_AUTO', 'MANUAL', /Automatic publication will be retried.*Re-evaluate now/i, /Preview manifest/i],
+  ])('says what happens next after a temporary publication failure under the %s policy', async (policy, attemptPolicy, next, absent) => {
+    const fixture = TestBed.createComponent(ServerPageView);
+    fixture.componentRef.setInput('id', 's1');
+    fixture.detectChanges();
+    const history = [{ id: 1, scanId: 's', policy: attemptPolicy, outcome: 'TEMPORARILY_UNAVAILABLE', revision: 2, detail: 'd', actor: 'system', createdAt: '2026-12-05T00:00:00Z' }];
+    http.expectOne('/ui/api/servers/s1').flush({ ...pageWith([entry(1)]), policy, history });
+    await settle(fixture);
+
+    const badge = Array.from(root(fixture).querySelectorAll('.badge')).find((b) => b.textContent?.trim() === 'Temporary failure');
+    const notice = badge?.parentElement?.textContent ?? '';
+    expect(notice).toMatch(/provider was unavailable/i);
+    expect(notice).toMatch(next);
+    expect(notice).not.toMatch(absent);
   });
 });
 

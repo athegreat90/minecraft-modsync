@@ -53,6 +53,16 @@ const CATEGORY: Record<UpdateStatus, keyof typeof EMPTY_COUNTS> = {
   AGENT_UNSUPPORTED: 'Blocked',
 };
 
+/** What to do about a mod that could not be checked or was not found. */
+const NEXT_STEPS: Partial<Record<UpdateStatus, string>> = {
+  PROVIDER_NOT_FOUND: 'The provider does not know this file or project. Check the project, or update the mod manually.',
+  PROVIDER_UNAVAILABLE: 'The provider was down or did not answer. Check again later.',
+  PROVIDER_RATE_LIMITED: 'The provider rate limit was reached. Wait, then check again.',
+  PROVIDER_UNAUTHORIZED: 'The provider rejected the API key. Correct the key on the server, then check again.',
+  PROVIDER_DISABLED: 'The provider of this mod is turned off. Enable it on the server, then check again.',
+  ERROR: 'This mod could not be checked. Check again; if it keeps failing, read the server log.',
+};
+
 interface Preview extends ModUpdatePreview {
   /** Created with the preview, so confirming twice cannot create two jobs. */
   readonly key: string;
@@ -79,6 +89,7 @@ function newKey(): string {
 export class ModUpdatesPage implements OnInit {
   private readonly api = inject(AdminApi);
   protected readonly commands = new CommandStates(inject(DestroyRef));
+  protected readonly nextSteps = NEXT_STEPS;
 
   /** Server id taken from the route. */
   readonly id = input.required<string>();

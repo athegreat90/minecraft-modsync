@@ -59,4 +59,28 @@ describe('describeError', () => {
   it('falls back to a generic message for anything else', () => {
     expect(describeError(new Error('boom'))).toBe('Something went wrong. Try again.');
   });
+
+  // The codes, statuses and messages are the ones the server sends (Support.kt).
+  it.each([
+    ['PROVIDER_NOT_FOUND', 502, 'Unknown provider project', /not (be )?(found|known)|unknown|no longer/i, /check|choose|classify|remove|verify/i],
+    ['PROVIDER_ERROR', 502, 'The provider did not return a usable response', /usable|invalid|unexpected|error/i, /try again|retry/i],
+    ['PROVIDER_RATE_LIMITED', 429, 'Provider rate limit reached', /rate limit/i, /wait/i],
+    ['PROVIDER_TIMEOUT', 504, 'The provider did not answer in time', /in time|too long|timed? ?out/i, /try again|retry/i],
+    ['PROVIDER_UNAVAILABLE', 503, 'The provider is temporarily unavailable', /unavailable/i, /try again|retry/i],
+  ])('names the provider, cause and next action for %s', (code, status, message, cause, action) => {
+    const text = describeError(new HttpErrorResponse({ status, error: { code, message, correlationId: 'c1' } }));
+
+    expect(text).toMatch(/provider/i);
+    expect(text).toMatch(cause);
+    expect(text).toMatch(action);
+    expect(text).not.toContain(code);
+  });
+
+  it.each([
+    ['SOMETHING_NEW', 503],
+    // A name every object inherits is not a known code.
+    ['constructor', 502],
+  ])('keeps the server message for the unknown code %s', (code, status) => {
+    expect(describeError(new HttpErrorResponse({ status, error: { code, message: 'As the server said.' } }))).toBe('As the server said.');
+  });
 });

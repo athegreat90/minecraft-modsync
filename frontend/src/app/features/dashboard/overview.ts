@@ -2,11 +2,12 @@ import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@ang
 import { RouterLink } from '@angular/router';
 import { AdminApi, describeError } from '../../core/api/admin-api';
 import { ServerRow, UserCreatedSummary } from '../../core/api/models';
+import { LabelPipe } from '../../shared/format/format';
 
 /** Server overview: one card per Minecraft server with its publication policy and inventory freshness. */
 @Component({
   selector: 'ms-overview',
-  imports: [RouterLink],
+  imports: [RouterLink, LabelPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './overview.html',
 })

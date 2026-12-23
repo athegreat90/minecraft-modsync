@@ -5,11 +5,12 @@ import { Subscription } from 'rxjs';
 import { AdminApi, describeError } from '../../core/api/admin-api';
 import { UserFilter, UserPage } from '../../core/api/models';
 import { LoadingButton } from '../../shared/components/loading-button/loading-button';
+import { LabelPipe } from '../../shared/format/format';
 
 /** Searchable, filterable, paged list of accounts. The filter and the page live in the URL query string. */
 @Component({
   selector: 'ms-users-page',
-  imports: [ReactiveFormsModule, RouterLink, LoadingButton],
+  imports: [ReactiveFormsModule, RouterLink, LoadingButton, LabelPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './users-page.html',
 })

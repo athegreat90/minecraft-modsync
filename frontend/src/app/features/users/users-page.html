@@ -37,7 +37,7 @@
         @for (u of r.users; track u.id) {
           <tr>
             <td data-label="Username" class="text-break"><a [routerLink]="['/users', u.id]">{{ u.username }}</a></td>
-            <td data-label="Role">{{ u.role }}</td>
+            <td data-label="Role">{{ u.role | msLabel }}</td>
             <td data-label="Status">
               <span class="badge" [class.text-bg-success]="u.enabled" [class.text-bg-warning]="!u.enabled">{{ u.enabled ? 'enabled' : 'disabled' }}</span>
             </td>

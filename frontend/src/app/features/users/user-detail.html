@@ -7,9 +7,9 @@
 @if (detail(); as d) {
   <h1 class="text-break">{{ d.user.username }}</h1>
   <p class="d-flex flex-wrap align-items-center gap-2">
-    <span class="badge border text-body">{{ d.user.role }}</span>
+    <span class="badge border text-body">{{ d.user.role | msLabel }}</span>
     <span class="badge" [class.text-bg-success]="d.user.enabled" [class.text-bg-warning]="!d.user.enabled">{{ d.user.enabled ? 'enabled' : 'disabled' }}</span>
-    <span class="text-body-secondary">{{ d.activeDevices }} active devices</span>
+    <span class="text-body-secondary">{{ d.activeDevices }} active {{ d.activeDevices === 1 ? 'device' : 'devices' }}</span>
   </p>
   @if (!d.user.manageable) {
     <p class="alert alert-warning">Administrator accounts cannot be changed from here.</p>

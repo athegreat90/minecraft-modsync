@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Observable, timeout } from 'rxjs';
@@ -29,6 +30,8 @@ export class SuggestionsPanel {
 
   readonly serverId = input.required<string>();
   readonly sha512 = input.required<string>();
+  /** Names the file in a failed search. */
+  readonly fileName = input('this file');
 
   private readonly lookup = signal<Lookup | null>(null);
   /** State of the file shown now; results of another file never show. */
@@ -68,7 +71,14 @@ export class SuggestionsPanel {
     };
     call.pipe(timeout(COMMAND_TIMEOUT_MS), takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (value) => finish(result(value)),
-      error: (failure: unknown) => finish({ error: describeError(failure) }),
+      error: (failure: unknown) => finish({ error: kind === 'search' ? this.searchFailure(failure) : describeError(failure) }),
     });
+  }
+
+  /** A search error names the file and the provider search; without a reason from the server it also says what else to try. */
+  private searchFailure(failure: unknown): string {
+    const explained = failure instanceof HttpErrorResponse && typeof failure.error?.message === 'string';
+    const retry = explained ? '' : ' Reload the page if it keeps failing.';
+    return `Provider search for ${this.fileName()} failed. ${describeError(failure)}${retry}`;
   }
 }
