@@ -5,7 +5,7 @@ This is the hands-on companion to the [project guide](GUIDE.md). The guide expla
 Conventions:
 
 - Commands are **bash** (Linux/macOS/WSL). Where PowerShell differs, a `PowerShell:` line follows.
-- `modsync` means the client launcher `modsync-client/build/install/modsync-client/bin/modsync-client` (Windows: `bin\modsync-client.bat`). Same for `modsync-agent` → `modsync-agent/build/install/modsync-agent/bin/modsync-agent`. Put them on your `PATH` or alias them.
+- `modsync` means the client launcher `bin/modsync-client` (Windows: `bin\modsync-client.bat`): from a release, set up as in [§5.0](#50-install-the-client-detailed); from a source build, under `modsync-client/build/install/modsync-client/`. `modsync-agent` means `modsync-agent/build/install/modsync-agent/bin/modsync-agent`. Put source builds on your `PATH` or alias them.
 - Placeholders: `SERVER_UUID`, `AGENT_UUID`, `CONTROL_PLANE_UUID`, `https://modsync.example.org`.
 - The control-plane UUID and server UUIDs are printed by the API; see each step.
 
@@ -216,78 +216,87 @@ Without Docker (JVM): `modsync-agent --state-dir DIR setup|register|map|scan|run
 
 ### 5.0 Install the client (detailed)
 
-The client is a JVM application (Kotlin, Picocli). There is no installer package yet; you build it from source. Every step below has a check so you know it worked.
+Install the client from a published release. The steps use Linux with Bash and GNU tools; on Windows, use the Windows steps in place of Step 3.
 
-**Step 1 — Install prerequisites**
+**Step 1 — Download from a published release.** In a browser, open [GitHub Releases](https://github.com/athegreat90/minecraft-modsync/releases) and pick the release your administrator recommends, or the newest one. Releases are currently prereleases, so there is no "latest" stable download. These steps support development tags of the form `vX.Y.Z-dev.<timestamp>.<commit>`. From the **same** release, save these into a new, empty folder:
 
-| Tool | Version | Why | Check |
-|---|---|---|---|
-| JDK | 25 or newer | Runs and builds the client | `java -version` must report 25+ |
-| Git | any | Get the source | `git --version` |
+- `modsync-client-<tag>.zip` (not `client-tui`, not "Source code")
+- `SHA256SUMS`
 
-If `java -version` reports an older version, install JDK 25 (any vendor) and make sure it is first on `PATH`/`JAVA_HOME`.
-PowerShell: `java -version; $env:JAVA_HOME`.
+**Step 2 — Install Java 25 or newer.** `java -version` must report 25+. On Linux you also need `unzip`.
 
-**Step 2 — Get the source**
+**Step 3 — Verify, then extract.** Open a terminal in the download folder, run `bash`, and paste the whole block. It extracts only if `SHA256SUMS` has exactly one entry for your ZIP, the checksum matches and the ZIP is not already extracted there.
 
 ```bash
-git clone https://github.com/athegreat90/minecraft-modsync.git
-cd minecraft-modsync
+if alias modsync >/dev/null 2>&1; then unalias modsync; fi
+unset -f modsync
+zips=(modsync-client-*.zip)
+zip=${zips[0]}
+dir=${zip%.zip}
+if [[ ${#zips[@]} -eq 1 && -f $zip && ! -e $dir && ! -L $dir &&
+      $zip =~ ^modsync-client-v[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]{14}\.[0-9a-f]{40}\.zip$ ]] &&
+   entry=$(awk -v f="$zip" '$2 == f || $2 == "*" f' SHA256SUMS) &&
+   [[ $entry =~ ^[0-9a-f]{64}"  "(.*)$ && ${BASH_REMATCH[1]} == "$zip" ]] &&
+   printf '%s\n' "$entry" | sha256sum --check --strict - &&
+   unzip -q "$zip"
+then
+  modsync_client_dir="$PWD/$dir"
+  modsync() { "$modsync_client_dir/bin/modsync-client" "$@"; }
+  echo "Verified launcher: $modsync_client_dir/bin/modsync-client"
+  modsync --help
+else
+  modsync() { echo 'modsync is disabled: the download was not verified and extracted.' >&2; return 1; }
+  echo 'STOP: do not use this download.' >&2
+  echo 'Download both files again into a new, empty folder and retry.' >&2
+  echo 'If it still fails, tell your administrator.' >&2
+  false
+fi
 ```
 
-**Step 3 — Build the launcher**
+You should see `OK` for the ZIP, the launcher path, then the command list. Never extract or run a download that fails this check.
 
-```bash
-./gradlew :modsync-client:installDist
-```
-PowerShell: `.\gradlew.bat :modsync-client:installDist`
+- If you see `OK` but no command list, the client did not start. Check `java -version` (Step 2), then run `modsync --help`.
+- The block defines `modsync` for this terminal only; later examples use it. In a new terminal, do not paste the block again. Go to the download folder and type `./modsync-client-<tag>/bin/modsync-client` wherever this guide says `modsync`.
 
-The first run downloads Gradle and dependencies, so it needs internet access. The result is `modsync-client/build/install/modsync-client/`, containing `bin/modsync-client` (Linux/macOS) and `bin/modsync-client.bat` (Windows).
+**Windows (in place of Step 3):**
 
-**Step 4 — Check that it runs**
+1. In PowerShell, in the download folder, run `Get-FileHash -Algorithm SHA256` followed by your ZIP's file name.
+2. Open `SHA256SUMS` in a text editor. Continue only if your ZIP's exact file name is listed once, with the same hash (letter case aside). Otherwise, do not use the download; tell your administrator.
+3. Extract the ZIP into a new folder; do not overwrite an earlier extraction.
+4. Wherever this guide says `modsync`, type the path to `bin\modsync-client.bat` inside the extracted folder. Run the commands in 5.1 one at a time, and continue only if the previous one succeeded.
 
-```bash
-modsync-client/build/install/modsync-client/bin/modsync-client --help
-```
-PowerShell: `.\modsync-client\build\install\modsync-client\bin\modsync-client.bat --help`
+**Step 4 — Get four values from your administrator:** the server URL (it starts with `https://`), the `CONTROL_PLANE_UUID`, your username and your password.
 
-You should see the `modsync` command list (`setup`, `login`, `servers`, `instances`, `sync`, ...).
-
-**Step 5 — Put it on your PATH (optional but recommended)**
-
-zsh:
-```zsh
-echo 'export PATH="$PWD/modsync-client/build/install/modsync-client/bin:$PATH"' >> ~/.zshrc
-exec zsh
-modsync-client --help
-```
-PowerShell (persists for your user; open a new terminal afterwards):
-```powershell
-$bin = "$PWD\modsync-client\build\install\modsync-client\bin"
-[Environment]::SetEnvironmentVariable('Path', "$([Environment]::GetEnvironmentVariable('Path','User'));$bin", 'User')
-```
-Below, `modsync` is shorthand for `modsync-client`.
-
-**Step 6 — Get four values from your administrator**: the server URL, the `CONTROL_PLANE_UUID`, your username and your password (the password should arrive over a safe channel; save it to a file readable only by you, e.g. `~/alex.pw`).
-
-**Step 7 — Optional: interactive TUI.** `modsync-client-tui` is built with `./gradlew :modsync-client-tui:installDist` and needs Java 25. Start it with `modsync interactive --tui-home DIR` (or set `MODSYNC_TUI_HOME`). At the `modsync>` prompt, enter commands without the `modsync` prefix; `help` lists them and `exit` or `quit` leaves.
-
-**Upgrade:** `git pull` then repeat Step 3. Your state in `~/.modsync` is kept.
-**Uninstall:** delete the cloned folder, remove the PATH entry, and delete `~/.modsync` (this also removes your saved login and cached manifests; it does not touch your Minecraft folder).
-
-Or run the automated version: `scripts/deploy/04-client.zsh` / `04-client.ps1` (see [section 11](#11-deploy-scripts-one-per-phase)).
+Get the UUID through a channel you already trust, such as in person. Do not copy it from the server you are about to connect to.
 
 ### 5.1 First-time setup
 
+Replace the URL, UUID and username. `login` asks for your password on the console and does not show what you type. The commands stop at the first failure, so no password is requested unless `setup` succeeds.
+
 ```bash
-modsync setup --server-url https://modsync.example.org --trust-server-id CONTROL_PLANE_UUID
-modsync login --username alex --password-file ~/alex.pw
-modsync connection test
-modsync servers list
+modsync setup --server-url https://modsync.example.org --trust-server-id CONTROL_PLANE_UUID &&
+  modsync login --username alex &&
+  modsync connection test &&
+  modsync servers list
 ```
-State lives in `~/.modsync` (override with `--state-dir`). On an interactive console `setup` prompts for the UUID if you omit it. If the UUID changes later, the client refuses to talk to the server (identity pinning).
+
+If the identity or TLS certificate is rejected, stop and ask your administrator. Do not work around the check: keep HTTPS, and never replace your UUID with one the server reports.
+
+State lives in `~/.modsync` (override with `--state-dir`). Always pass `--trust-server-id` with the UUID from Step 4. If the server's UUID changes later, the client refuses to talk to it (identity pinning).
+
+For unattended use, `login` also accepts `--password-file`. Keep that file readable only by you.
 
 Every command and group answers `--help`. Help is never colored.
+
+#### Optional tools, upgrade and uninstall
+
+**Interactive TUI:** it needs Java 25 and the separate `modsync-client-tui` distribution. [Build it from source](#51a-build-from-source-optional), or download its ZIP from the same release and check its `SHA256SUMS` line before extracting. Start it with `modsync interactive --tui-home DIR` (or set `MODSYNC_TUI_HOME`). At the `modsync>` prompt, enter commands without the `modsync` prefix. Built-in commands differ between releases; to leave, you can always close the terminal.
+
+**Upgrade:** repeat Steps 1–3 with the new release in another new, empty folder. Your state in `~/.modsync` is kept. If you scheduled `auto run`, point the schedule at the new launcher.
+
+**Uninstall:** delete the download folder and `~/.modsync` (this also removes your saved login and cached manifests; it does not touch your Minecraft folder).
+
+**Deploy scripts:** install with the steps above. [Section 11](#11-deploy-scripts-one-per-phase) covers separate scripts; do not use `04-client.zsh` on platforms without a native build, because it does not verify the Java ZIP it downloads there.
 
 #### Readable and JSON output (changed in 0.25.0)
 
@@ -316,6 +325,25 @@ Limits of the readable layouts:
 - Control and formatting characters in names, ids, versions and reasons are shown as `?`. This includes terminal escape codes and the invisible joiner inside some emoji.
 - Hashes, sizes, classifications and artifact details are only in the JSON output.
 - Other commands, including `sync plan`, `personal list` and `sync cached`, print as before and are not wrapped or filtered.
+
+### 5.1a Build from source (optional)
+
+Players do not need this. It requires Git and JDK 25, and the first build needs internet access.
+
+```bash
+git clone https://github.com/athegreat90/minecraft-modsync.git
+cd minecraft-modsync
+./gradlew :modsync-client:installDist
+```
+
+On Linux, in the same terminal, define `modsync` for the built launcher, then continue with [5.1](#51-first-time-setup):
+
+```bash
+modsync_client_dir="$PWD/modsync-client/build/install/modsync-client"
+modsync() { "$modsync_client_dir/bin/modsync-client" "$@"; }
+```
+
+On Windows, build as in [section 1](#1-prerequisites-and-build), then type `.\modsync-client\build\install\modsync-client\bin\modsync-client.bat` wherever 5.1 says `modsync`, one command at a time. For the TUI, build `:modsync-client-tui:installDist`.
 
 ### 5.2 Register your Minecraft instance
 

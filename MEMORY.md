@@ -1026,3 +1026,7 @@ Catalog and personal profile requests share a 40-second budget per request acros
 
 - Decision: native access is granted in two places because there are two launch paths. The separate `modsync-client-tui` distribution needs it as a default in its own start scripts, while `modsync interactive` starts a child JVM from the `lib` directory, bypasses those scripts and already passes the option. The ordinary client gets neither the option nor JLine.
 - Decision: only a line holding just `help` is rewritten, to `--help`; `help` or `exit` as an argument is forwarded unchanged.
+
+## 2026-12-24 - Client installation from release assets (0.25.2)
+
+- Decision: the player guide installs from a release ZIP and checks its `SHA256SUMS` entry before anything is extracted or run; building from source is the alternative. There is still no installer package.
