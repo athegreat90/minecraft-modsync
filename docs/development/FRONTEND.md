@@ -98,6 +98,20 @@ Roboto 3.015 (SIL OFL 1.1) is the only web font. The two variable WOFF2 files (l
 
 The production build fails above 500 kB initial JavaScript and CSS (warns at 350 kB). Measured at 0.7.0: initial total 348.7 kB raw (84.4 kB estimated transfer), about 1.3 kB below the warning, so adding Bootstrap partials or utilities needs the size check described above. PWA/offline support is deliberately not included: offline administration would cache authenticated data and adds complexity for no stated need.
 
+### Bootstrap allowlists
+
+`_bootstrap.scss` compiles only what the templates use, so a Bootstrap class that is not listed there has no CSS and the build does not warn about it. Before using a new class, add it:
+
+| New class | Where |
+|---|---|
+| `col-*`, `row-cols-*` | `$ms-grid` |
+| `g-*` | `$gutters` |
+| utility without a breakpoint (`mt-4`, `text-danger`) | `$ms-utilities`; an unknown value fails the build |
+| utility with a breakpoint (`d-md-none`) | `$ms-responsive-utilities` |
+| `btn-*`, `btn-outline-*` | the two colour lists next to the `buttons` import |
+
+`.display-*` headings and the `valid` form state are not compiled either. Include classes set from TypeScript or bindings (`[class.…]`, `[class]`) when checking usage. After a change, run `npm run build` and compare the initial total with the warning above, then check the affected pages in both themes at phone and desktop widths.
+
 ### Bootstrap migration, measured
 
 Both columns were measured with the same commands on a checkout of `main` (0.6.5) and on this branch (0.7.0).

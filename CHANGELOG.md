@@ -8,6 +8,7 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ### Changed
 
+- The dashboard stylesheet now compiles only the Bootstrap grid classes, utility values and button variants that the templates use, to reduce the initial bundle. No feature, template or route changes.
 - The player installation guide now starts from a published release and requires checksum verification before extraction. Building from source is optional.
 - **Breaking for scripts:** the client's `servers list`, `mods list` and `sync apply --dry-run` now print readable text within 80 columns. Add `--json` to get machine-readable output; `mods scan`, `sync plan` and live `sync apply` print as before. See [Readable and JSON output](docs/USAGE.md#readable-and-json-output-changed-in-0250).
 
