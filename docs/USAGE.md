@@ -270,7 +270,7 @@ Below, `modsync` is shorthand for `modsync-client`.
 
 **Step 6 — Get four values from your administrator**: the server URL, the `CONTROL_PLANE_UUID`, your username and your password (the password should arrive over a safe channel; save it to a file readable only by you, e.g. `~/alex.pw`).
 
-**Step 7 — Optional: interactive TUI.** `modsync-client-tui` is built with `./gradlew :modsync-client-tui:installDist` and needs Java 25. Start it with `modsync interactive --tui-home DIR` (or set `MODSYNC_TUI_HOME`).
+**Step 7 — Optional: interactive TUI.** `modsync-client-tui` is built with `./gradlew :modsync-client-tui:installDist` and needs Java 25. Start it with `modsync interactive --tui-home DIR` (or set `MODSYNC_TUI_HOME`). At the `modsync>` prompt, enter commands without the `modsync` prefix; `help` lists them and `exit` or `quit` leaves.
 
 **Upgrade:** `git pull` then repeat Step 3. Your state in `~/.modsync` is kept.
 **Uninstall:** delete the cloned folder, remove the PATH entry, and delete `~/.modsync` (this also removes your saved login and cached manifests; it does not touch your Minecraft folder).

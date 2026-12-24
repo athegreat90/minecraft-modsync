@@ -8,12 +8,15 @@ import org.jline.reader.impl.DefaultParser
 import org.jline.terminal.TerminalBuilder
 
 internal const val PROMPT = "modsync> "
-internal const val BANNER = "Minecraft ModSync. Enter CLI commands without the modsync prefix; quit exits."
+internal const val BANNER =
+    "Minecraft ModSync. Enter CLI commands without the modsync prefix; help lists commands, exit or quit leaves."
 
 /**
- * Runs the prompt loop: each entered line is split into words and handed to [execute]; `quit` or end of input exits.
+ * Runs the prompt loop: each entered line is split into words and handed to [execute]; `exit`, `quit` or end of input
+ * exits.
  *
- * Ctrl+C only discards the current line, blank lines are ignored, and the status code of a command never ends the session.
+ * A line holding only `help` runs the client's `--help` option. Ctrl+C only discards the current line, blank lines are
+ * ignored, and the status code of a command never ends the session.
  *
  * @param readLine Reads one line for the given prompt; throws [EndOfFileException] at end of input and [UserInterruptException] on Ctrl+C.
  * @param parse Splits a line into words the way a shell would, honoring quotes.
@@ -34,14 +37,18 @@ internal fun runSession(
             } catch (_: UserInterruptException) {
                 continue
             }
-        if (line.trim() == "quit") break
-        if (line.isBlank()) continue
-        execute(parse(line).toTypedArray())
+        when (line.trim()) {
+            "exit", "quit" -> break
+            "" -> continue
+            "help" -> execute(arrayOf("--help"))
+            else -> execute(parse(line).toTypedArray())
+        }
     }
 }
 
 /**
- * Runs a JLine prompt that forwards each entered line to the regular client command line; `quit` or end of input exits.
+ * Runs a JLine prompt that forwards each entered line to the regular client command line; `exit`, `quit` or end of input
+ * exits and `help` lists the commands.
  *
  * Ctrl+C only discards the current line, and command failures do not end the session. Every command
  * goes through the regular client command line, so its verification, backup and atomic-apply
