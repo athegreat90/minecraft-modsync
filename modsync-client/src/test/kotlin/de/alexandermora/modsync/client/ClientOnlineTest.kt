@@ -1,13 +1,19 @@
 package de.alexandermora.modsync.client
 
+import de.alexandermora.modsync.domain.Artifact
+import de.alexandermora.modsync.domain.Classification
 import de.alexandermora.modsync.domain.Manifest
+import de.alexandermora.modsync.domain.OperationKind
 import de.alexandermora.modsync.domain.PersonalProfile
+import de.alexandermora.modsync.domain.PlanOperation
+import de.alexandermora.modsync.domain.SyncPlan
 import de.alexandermora.modsync.fixtures.Fixtures
 import de.alexandermora.modsync.fixtures.TestHttpsServer
 import de.alexandermora.modsync.fixtures.TestReply
 import de.alexandermora.modsync.fixtures.TestRequest
 import de.alexandermora.modsync.protocol.Capabilities
 import de.alexandermora.modsync.protocol.Credentials
+import de.alexandermora.modsync.protocol.ServerInfo
 import de.alexandermora.modsync.protocol.secureWrite
 import de.alexandermora.modsync.protocol.wire
 import de.alexandermora.modsync.scanner.fileHash
@@ -38,6 +44,7 @@ class ClientOnlineTest {
     private var advertisedControlPlane = controlPlane
     private var manifest = Manifest(serverId, 1, "1.21.1", "neoforge", null, emptyList(), "2026-01-01T00:00:00Z", "d")
     private var profiles = emptyList<PersonalProfile>()
+    private var servers = serverList(ServerInfo(serverId, "Survival", "1.21.1", "neoforge", "21.1.77"))
 
     /** Starts the control plane and registers one instance with a managed mod that the manifest does not select. */
     @BeforeEach
@@ -79,7 +86,7 @@ class ClientOnlineTest {
             }
 
             request.path == "/api/v1/servers" -> {
-                TestReply(body = "[{\"id\":\"s\"}]")
+                TestReply(body = servers)
             }
 
             request.path == "/api/v1/sync/reports" -> {
@@ -108,6 +115,174 @@ class ClientOnlineTest {
         }
     }
 
+    private fun serverList(vararg entries: ServerInfo) = wire.encodeToString(ListSerializer(ServerInfo.serializer()), entries.toList())
+
+    private fun cliWithErrors(vararg args: String): Triple<Int, String, String> {
+        val captured = ByteArrayOutputStream()
+        val original = System.err
+        System.setErr(PrintStream(captured, true))
+        try {
+            val (code, out) = cli(*args)
+            return Triple(code, out, captured.toString())
+        } finally {
+            System.setErr(original)
+        }
+    }
+
+    private fun String.lf() = replace(System.lineSeparator(), "\n")
+
+    private fun String.compact() = filterNot(Char::isWhitespace)
+
+    private fun assertReadable(out: String) {
+        assertFalse('\u001b' in out, "ANSI escape in output")
+        assertEquals(emptyList(), out.lines().filter { it.length > 80 }, "lines over 80 columns")
+    }
+
+    private fun planned(): Path {
+        val plan = home.resolve("plan.json")
+        assertEquals(0, cli("sync", "plan", "--instance", "main", "--server", serverId, "--out", plan.toString()).first)
+        return plan
+    }
+
+    private fun applyPlan(
+        plan: Path,
+        vararg flags: String
+    ) = cli("sync", "apply", "--instance", "main", "--plan", plan.toString(), *flags)
+
+    /** Every file and directory an apply could touch, with file contents reduced to their hash. */
+    private fun snapshot(plan: Path) =
+        listOf(instance, state, plan)
+            .flatMap { root -> Files.walk(root).use { it.toList() } }
+            .associateWith { if (Files.isRegularFile(it)) fileHash(it) else "directory" }
+
+    /** Writes a plan of 301 operations directly; a dry run only checks it against the published manifest. */
+    private fun largePlan(): Pair<Path, List<PlanOperation>> {
+        val longName = "very-long-".repeat(12) + ".jar"
+        val artifact = Artifact("project", "version", longName, "0".repeat(128), 1, null, setOf("1.21.1"), setOf("neoforge"), Classification.CLIENT_REQUIRED)
+        val operations =
+            (0 until 300).map { PlanOperation(OperationKind.SKIP, "mod-$it.jar", "synthetic reason $it end") } +
+                PlanOperation(OperationKind.INSTALL, longName, "keeps the newest compatible version ".repeat(8).trim(), artifact)
+        val plan = home.resolve("large-plan.json")
+        secureWrite(plan, wire.encodeToString(SyncPlan.serializer(), SyncPlan(manifest, operations, "digest")))
+        return plan to operations
+    }
+
+    /** The server list is readable by default and keeps full server ids. */
+    @Test
+    fun serversListIsReadable() {
+        val other = UUID.randomUUID().toString()
+        servers =
+            serverList(
+                ServerInfo(serverId, "Survival", "1.21.1", "neoforge", "21.1.77"),
+                ServerInfo(other, "Creative", "1.20.1", "fabric", null)
+            )
+        val (code, out) = cli("servers", "list")
+        assertEquals(0, code)
+        assertReadable(out)
+        assertEquals(
+            "Survival\n  ID: $serverId\n  Minecraft 1.21.1, neoforge 21.1.77\n" +
+                "Creative\n  ID: $other\n  Minecraft 1.20.1, fabric\n",
+            out.lf()
+        )
+    }
+
+    /** Long server names and versions wrap without losing text. */
+    @Test
+    fun serversListWrapsLongText() {
+        val name = "A very long server name ".repeat(8).trim()
+        val loaderVersion = "21.1.77-" + "x".repeat(100)
+        servers = serverList(ServerInfo(serverId, name, "1.21.1", "neoforge", loaderVersion))
+        val (code, out) = cli("servers", "list")
+        assertEquals(0, code)
+        assertReadable(out)
+        assertTrue(serverId in out, out)
+        assertTrue(name.compact() in out.compact() && loaderVersion in out.compact(), out)
+    }
+
+    /** `--json` passes the server response through unchanged, whatever its formatting. */
+    @Test
+    fun serversListJsonIsRaw() {
+        servers =
+            "[ {\"name\":\"Survival\",  \"id\":\"$serverId\", \"extra\":true,\n\t\"minecraftVersion\":\"1.21.1\"," +
+            " \"loader\":\"neoforge\", \"loaderVersion\":null} ]\n"
+        assertEquals(0 to servers + System.lineSeparator(), cli("servers", "list", "--json"))
+        config(null)
+        assertEquals(1 to "", cli("servers", "list", "--json"))
+    }
+
+    /** A response that is not a server list fails instead of being echoed. */
+    @Test
+    fun serversListRejectsMalformedResponse() {
+        servers = "{\"unexpected\":true}"
+        assertEquals(1 to "", cli("servers", "list"))
+    }
+
+    /** A dry run describes each operation, changes nothing and leaves the plan applicable. */
+    @Test
+    fun dryRunIsReadable() {
+        val plan = home.resolve("plan.json")
+        val (planCode, planOut) = cli("sync", "plan", "--instance", "main", "--server", serverId, "--out", plan.toString())
+        assertEquals(0, planCode)
+        assertEquals("REMOVE_MANAGED old.jar: Previously managed artifact no longer selected\n", planOut.lf())
+        val before = snapshot(plan)
+        val (code, out) = applyPlan(plan, "--dry-run")
+        assertEquals(0, code)
+        assertReadable(out)
+        assertEquals("REMOVE_MANAGED old.jar\n  Previously managed artifact no longer selected\n", out.lf())
+        assertEquals(before, snapshot(plan))
+        val (applied, result) = applyPlan(plan)
+        assertEquals(0, applied)
+        assertEquals("Installation verified\n", result.lf())
+        assertFalse(Files.exists(instance.resolve("mods/old.jar")))
+    }
+
+    /** A large dry run stays within 80 columns and keeps every file and reason. */
+    @Test
+    fun largeDryRunWraps() {
+        val (plan, operations) = largePlan()
+        val (code, out) = applyPlan(plan, "--dry-run")
+        assertEquals(0, code)
+        assertReadable(out)
+        val compact = out.compact()
+        val missing = operations.filterNot { "${it.kind}${it.fileName}${it.reason}".compact() in compact }
+        assertEquals(emptyList(), missing.map { it.fileName })
+    }
+
+    /** `--dry-run --json` prints the planned operations as a wire JSON array and changes nothing. */
+    @Test
+    fun dryRunJsonIsWireArray() {
+        val (plan, operations) = largePlan()
+        val before = snapshot(plan)
+        val (code, out) = applyPlan(plan, "--dry-run", "--json")
+        assertEquals(0, code)
+        assertEquals(operations, wire.decodeFromString(ListSerializer(PlanOperation.serializer()), out))
+        assertEquals(before, snapshot(plan))
+        assertFalse(server.requests.any { it.startsWith("POST /api/v1/sync/reports") })
+    }
+
+    /** A JSON dry run still refuses a superseded plan and prints no operations. */
+    @Test
+    fun dryRunJsonRefusesStalePlan() {
+        val plan = planned()
+        manifest = manifest.copy(revision = 2)
+        val before = snapshot(plan)
+        assertEquals(1 to "", applyPlan(plan, "--dry-run", "--json"))
+        assertEquals(before, snapshot(plan))
+    }
+
+    /** `--json` without `--dry-run` is rejected before an otherwise valid plan changes anything. */
+    @Test
+    fun applyJsonRequiresDryRun() {
+        val plan = planned()
+        val before = snapshot(plan)
+        val (code, out, err) = cliWithErrors("sync", "apply", "--instance", "main", "--plan", plan.toString(), "--json")
+        assertTrue(code != 0, "apply must fail")
+        assertEquals("", out)
+        assertTrue("--dry-run" in err && "Unknown option" !in err, err)
+        assertEquals(before, snapshot(plan))
+        assertFalse(server.requests.any { it.startsWith("POST /api/v1/sync/reports") })
+    }
+
     /** Setup and login store the verified identity and the issued credentials. */
     @Test
     fun setupAndLogin() {
@@ -127,7 +302,7 @@ class ClientOnlineTest {
     @Test
     fun readCommandsAndTokenRefresh() {
         assertTrue(cli("connection", "test").second.contains("passed"))
-        assertTrue(cli("servers", "list").second.contains("\"id\""))
+        assertTrue(cli("servers", "list", "--json").second.contains("\"id\""))
         assertTrue(cli("personal", "list").second.contains("["))
         config(credentials(lifetimeSeconds = 10))
         assertEquals(0, cli("servers", "list").first)
