@@ -19,9 +19,10 @@ $form-switch-bg-image: none;
 $form-switch-checked-bg-image: none;
 $form-switch-focus-bg-image: none;
 $form-switch-bg-image-dark: none;
-// Only the gutters and row-cols the templates use.
+// Only the gutters the templates use. Grid classes are listed in $ms-grid below.
 $gutters: (2: 0.5rem, 3: 1rem);
-$grid-row-columns: 4;
+$grid-row-columns: 0;
+$enable-grid-classes: false;
 
 $primary: t.$forest;
 $secondary: t.$gold;
@@ -50,42 +51,148 @@ $form-check-input-border: var(--bs-border-width) solid var(--ms-border-control);
 
 $theme-colors: map-remove($theme-colors, 'info', 'light', 'dark');
 $table-variants: ();
+// No .display-* headings and no "valid" state: the app only marks fields invalid.
+$display-font-sizes: ();
+$form-validation-states: map-remove($form-validation-states, 'valid');
 
 @import 'bootstrap/scss/maps';
 @import 'bootstrap/scss/mixins';
 @import 'bootstrap/scss/utilities';
 
-// Keep only the utilities the templates use; responsive variants only where a breakpoint prefix is used.
+// The lists below are allowlists: a class that is not listed here has no CSS, so add it together with the template
+// that needs it. Utilities: the values used without a breakpoint prefix. The order of the names is the cascade order.
 $ms-utilities: (
-  'align-items', 'align-self', 'background-color', 'border', 'border-bottom', 'display', 'flex',
-  'flex-direction', 'flex-grow', 'flex-wrap', 'gap', 'height', 'justify-content', 'margin', 'margin-bottom',
-  'margin-start', 'margin-top', 'margin-x', 'margin-y', 'min-viewport-height', 'padding', 'padding-x', 'padding-y', 'rounded', 'color',
-  'text-align', 'text-color', 'width', 'word-wrap'
+  'align-items': (end, center),
+  'background-color': ('body-tertiary'),
+  'border': (null,),
+  'border-bottom': (null,),
+  'display': (none, block, flex, grid),
+  'flex-direction': (column),
+  'flex-grow': (grow-1),
+  'flex-wrap': (wrap),
+  'gap': (1, 2, 3),
+  'height': (100),
+  'justify-content': (end, center),
+  'margin-bottom': (0, 1, 2, 3, 4),
+  'margin-start': (1, auto),
+  'margin-top': (1, 2, 3, 5),
+  'margin-y': (3),
+  'min-viewport-height': (100),
+  'padding': (2, 3, 4),
+  'padding-y': (1, 2, 5),
+  'rounded': (null,),
+  'color': ('secondary', 'danger', 'body', 'body-secondary'),
+  'text-align': (start, center),
+  'width': (100),
+  'word-wrap': (break),
+  'min-width': (0)
 );
-$ms-responsive: ('display', 'gap', 'margin-start', 'padding');
-$kept: ();
-@each $name in $ms-utilities {
-  $definition: map-get($utilities, $name);
-  @if not index($ms-responsive, $name) {
-    $definition: map-merge($definition, (responsive: false));
+// Utilities used with a breakpoint prefix, for example d-sm-block or p-md-4.
+$ms-responsive-utilities: (
+  sm: ('display': (none, block), 'margin-start': (0, auto)),
+  md: ('gap': (3), 'padding': (4)),
+  lg: ('display': (none, block, flex))
+);
+$ms-definitions: map-merge($utilities, ('min-width': (property: min-width, class: min-w, values: (0: 0))));
+
+// Bootstrap's definition of a utility, reduced to the given values. An unknown value fails the build.
+@function ms-utility($name, $keys) {
+  $definition: map-get($ms-definitions, $name);
+  $source: map-get($definition, values);
+  $values: ();
+  @each $key in $keys {
+    @if type-of($source) == 'map' and map-has-key($source, $key) {
+      $values: map-merge($values, ($key: map-get($source, $key)));
+    } @else if type-of($source) == 'list' and index($source, $key) {
+      $values: map-merge($values, ($key: $key));
+    } @else {
+      @error 'Unknown value #{inspect($key)} of utility #{$name}';
+    }
   }
-  $kept: map-merge($kept, ($name: $definition));
+  @return map-merge($definition, (values: $values, responsive: false, print: false));
 }
-$kept: map-merge($kept, ('display': map-merge(map-get($kept, 'display'), (values: none block flex grid))));
-$utilities: map-merge($kept, ('min-width': (property: min-width, class: min-w, values: (0: 0))));
+
+$utilities: ();
+@each $name, $keys in $ms-utilities {
+  $utilities: map-merge($utilities, ($name: ms-utility($name, $keys)));
+}
+
+// Grid classes per breakpoint: `row-cols` are .row-cols-*, `cols` are .col-*. The plain .col and .col-auto come with
+// the gutters below. .row-cols-xl-6 has never had a rule, so it is not listed.
+$ms-grid: (
+  xs: (row-cols: (1, 2), cols: (6, 11, 12)),
+  sm: (row-cols: (), cols: (auto, 3, 8, 9)),
+  md: (row-cols: (2, 3), cols: (3, 4, 5, 6, 10)),
+  lg: (row-cols: (), cols: (5, 8)),
+  xl: (row-cols: (3), cols: (2, 4, 6)),
+  xxl: (row-cols: (4), cols: (3, 6))
+);
 
 @import 'bootstrap/scss/root';
 @import 'bootstrap/scss/reboot';
 @import 'bootstrap/scss/type';
 @import 'bootstrap/scss/containers';
 @import 'bootstrap/scss/grid';
+
+.row {
+  @include make-row();
+
+  > * {
+    @include make-col-ready();
+  }
+}
+
+// Without breakpoints and column counts this emits only .col, .col-auto, .row-cols-auto and the gutters.
+@include make-grid-columns($columns: 0, $breakpoints: (xs: 0));
+
+@each $breakpoint, $classes in $ms-grid {
+  @include media-breakpoint-up($breakpoint) {
+    $infix: breakpoint-infix($breakpoint);
+
+    @each $count in map-get($classes, row-cols) {
+      .row-cols#{$infix}-#{$count} {
+        @include row-cols($count);
+      }
+    }
+
+    @each $size in map-get($classes, cols) {
+      .col#{$infix}-#{$size} {
+        @if $size == auto {
+          @include make-col-auto();
+        } @else {
+          @include make-col($size);
+        }
+      }
+    }
+  }
+}
+
 @import 'bootstrap/scss/tables';
 @import 'bootstrap/scss/forms/labels';
 @import 'bootstrap/scss/forms/form-control';
 @import 'bootstrap/scss/forms/form-select';
 @import 'bootstrap/scss/forms/form-check';
 @import 'bootstrap/scss/forms/validation';
+
+// Bootstrap would emit a solid and an outline button for every theme colour, so its loops get none and the variants the
+// templates use are built with its own mixins.
+$ms-theme-colors: $theme-colors;
+$theme-colors: ();
 @import 'bootstrap/scss/buttons';
+$theme-colors: $ms-theme-colors;
+
+@each $color in ('primary', 'danger') {
+  .btn-#{$color} {
+    @include button-variant(map-get($theme-colors, $color), map-get($theme-colors, $color));
+  }
+}
+
+@each $color in ('primary', 'secondary', 'danger') {
+  .btn-outline-#{$color} {
+    @include button-outline-variant(map-get($theme-colors, $color));
+  }
+}
+
 @import 'bootstrap/scss/button-group';
 @import 'bootstrap/scss/nav';
 @import 'bootstrap/scss/card';
@@ -97,3 +204,13 @@ $utilities: map-merge($kept, ('min-width': (property: min-width, class: min-w, v
 @import 'bootstrap/scss/helpers/color-bg';
 @import 'bootstrap/scss/helpers/visually-hidden';
 @import 'bootstrap/scss/utilities/api';
+
+@each $breakpoint, $picked in $ms-responsive-utilities {
+  @include media-breakpoint-up($breakpoint) {
+    $infix: breakpoint-infix($breakpoint);
+
+    @each $name, $keys in $picked {
+      @include generate-utility(ms-utility($name, $keys), $infix);
+    }
+  }
+}

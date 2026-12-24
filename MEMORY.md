@@ -1030,3 +1030,7 @@ Catalog and personal profile requests share a 40-second budget per request acros
 ## 2026-12-24 - Client installation from release assets (0.25.2)
 
 - Decision: the player guide installs from a release ZIP and checks its `SHA256SUMS` entry before anything is extracted or run; building from source is the alternative. There is still no installer package.
+
+## 2026-12-24 - Bootstrap allowlists for the initial bundle (0.25.3)
+
+- Decision: reduce the initial bundle through Sass only. Grid classes, utility values per breakpoint and button variants are allowlisted in `_bootstrap.scss` and built with Bootstrap's own mixins; budgets, dependencies, templates and routes are unchanged. A template that needs a new class must add it to the lists, because a missing class fails silently.
