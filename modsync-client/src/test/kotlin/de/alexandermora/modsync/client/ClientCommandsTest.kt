@@ -5,9 +5,11 @@ import de.alexandermora.modsync.domain.ModInfo
 import de.alexandermora.modsync.fixtures.Fixtures
 import de.alexandermora.modsync.protocol.secureWrite
 import de.alexandermora.modsync.protocol.wire
+import de.alexandermora.modsync.scanner.Scanner
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import picocli.CommandLine
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
@@ -93,13 +95,106 @@ class ClientCommandsTest {
     /** Scanning an instance prints the inventory of its mods directory offline. */
     @Test
     fun modsScanAndList() {
-        Fixtures.jar(Installer(instance).mods.resolve("a.jar"), "alpha")
+        val mods = Installer(instance).mods
+        Fixtures.jar(mods.resolve("a.jar"), "alpha")
         val scan = cli("mods", "scan", "--instance", "main")
-        val list = cli("mods", "list", "--instance", "main")
         assertEquals(0, scan.first)
-        assertTrue(scan.second.contains("a.jar") && scan.second.contains("alpha"))
-        assertEquals(scan.second, list.second)
+        assertEquals(wire.encodeToString(Scanner().scan(mods)) + System.lineSeparator(), scan.second)
+        assertEquals(scan, cli("mods", "list", "--instance", "main", "--json"))
         assertEquals(1, cli("mods", "scan", "--instance", "ghost").first)
+        assertEquals(1 to "", cli("mods", "list", "--instance", "ghost", "--json"))
+    }
+
+    /** Subcommands offer help only; the version flags stay usage errors that run nothing. */
+    @Test
+    fun subcommandRejectsVersionFlags() {
+        assertEquals(2 to "", cli("mods", "scan", "--instance", "main", "--version"))
+        assertEquals(2 to "", cli("mods", "scan", "--instance", "main", "-V"))
+    }
+
+    /** The mod list shows each file with the ids and versions it declares. */
+    @Test
+    fun modsListIsReadable() {
+        val mods = Installer(instance).mods
+        Fixtures.modJar(mods.resolve("alpha-1.jar"), ModInfo("alpha", "1.0.0"))
+        Fixtures.modJar(mods.resolve("multi.jar"), ModInfo("beta", "2.1"), ModInfo("gamma", "3"))
+        val (code, out) = cli("mods", "list", "--instance", "main")
+        assertEquals(0, code)
+        assertReadable(out)
+        assertEquals(
+            "alpha-1.jar\n  alpha 1.0.0\nmulti.jar\n  beta 2.1\n  gamma 3\n",
+            out.replace(System.lineSeparator(), "\n")
+        )
+    }
+
+    /** A large mod list stays within 80 columns and keeps every file, id and version. */
+    @Test
+    fun largeModsListWraps() {
+        val mods = Installer(instance).mods
+        val expected =
+            (0 until 300).map {
+                Fixtures.jar(mods.resolve("mod-$it.jar"), "synthetic$it")
+                "mod-$it.jarsynthetic${it}1"
+            }
+        val name = "very-long-".repeat(12) + ".jar"
+        val id = "longid".repeat(16)
+        val version = "1.0.0-" + "beta.".repeat(24)
+        Fixtures.modJar(mods.resolve(name), ModInfo(id, version))
+        val (code, out) = cli("mods", "list", "--instance", "main")
+        assertEquals(0, code)
+        assertReadable(out)
+        val compact = out.filterNot(Char::isWhitespace)
+        assertEquals(emptyList(), (expected + "$name$id$version").filterNot { it in compact })
+    }
+
+    /** Every command group describes each of its subcommands. */
+    @Test
+    fun helpDescribesEveryCommand() {
+        val root = clientCommandLine()
+        val groups = (listOf(emptyList<String>() to root) + commandTree(root)).filter { it.second.subcommands.isNotEmpty() }
+        val undescribed =
+            groups.flatMap { (path, group) ->
+                val (code, out) = cli(*path.toTypedArray(), "--help")
+                assertEquals(0, code)
+                val listing = out.lines().dropWhile { it != "Commands:" }
+                group.subcommands.keys
+                    .filterNot { name -> listing.any { Regex("""  ${Regex.escape(name)}\s+\S.*""").matches(it) } }
+                    .map { (path + it).joinToString(" ") }
+            }
+        assertEquals(emptyList(), undescribed)
+    }
+
+    /** Every command in the tree answers `--help` with its own usage. */
+    @Test
+    fun everyCommandAcceptsHelp() {
+        val rejected =
+            commandTree(clientCommandLine()).map { it.first }.filterNot { path ->
+                val (code, out) = cli(*path.toTypedArray(), "--help")
+                code == 0 && "Usage: modsync ${path.joinToString(" ")}" in out
+            }
+        assertEquals(emptyList(), rejected.map { it.joinToString(" ") })
+    }
+
+    /** The commands with machine-readable output document `--json`. */
+    @Test
+    fun helpDocumentsJson() {
+        listOf("servers list", "mods list", "sync apply").forEach {
+            val (code, out) = cli(*it.split(" ").toTypedArray(), "--help")
+            assertEquals(0, code, it)
+            assertTrue("--json" in out, "$it: $out")
+        }
+    }
+
+    /** All commands below [line], each with its path from the root. */
+    private fun commandTree(
+        line: CommandLine,
+        path: List<String> = emptyList()
+    ): List<Pair<List<String>, CommandLine>> =
+        line.subcommands.flatMap { (name, child) -> listOf(path + name to child) + commandTree(child, path + name) }
+
+    private fun assertReadable(out: String) {
+        assertFalse('\u001b' in out, "ANSI escape in output")
+        assertEquals(emptyList(), out.lines().filter { it.length > 80 }, "lines over 80 columns")
     }
 
     /** Cached manifests are shown with their age and never claim to be current. */

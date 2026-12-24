@@ -6,8 +6,14 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking for scripts:** the client's `servers list`, `mods list` and `sync apply --dry-run` now print readable text within 80 columns. Add `--json` to get machine-readable output; `mods scan`, `sync plan` and live `sync apply` print as before. See [Readable and JSON output](docs/USAGE.md#readable-and-json-output-changed-in-0250).
+
 ### Added
 
+- `--json` on the client's `servers list` (the server response unchanged), `mods list` (the same output as `mods scan`) and `sync apply --dry-run` (the planned operations as an array). `sync apply --json` without `--dry-run` is refused before anything happens.
+- Every client command and group has a description and answers `--help`. Client help is no longer colored.
 - The server page's mods table can be sorted by name, status or provider and filtered by provider and status across all pages, with **Reset view**. Filters, sort and page are kept in the address, so they survive reload, back, forward and shared links. **Classify** now opens directly below the file's row. The classification API is unchanged.
 - Administrators can publish a manifest from the server page. **Preview manifest** shows the target, every scanned file with its full SHA-512, what changes and what blocks the publication, without publishing anything; **Publish revision N** then publishes exactly that preview. It is refused once the inventory, an approval, the publication policy or the manifest changed. Files no mod provider knows are published as manual files; a file whose provider could not be asked blocks the publication. Manual publications from the dashboard appear in the publication history. The script API, automatic publication and the database schema are unchanged.
 

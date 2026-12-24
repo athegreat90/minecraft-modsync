@@ -287,14 +287,44 @@ modsync servers list
 ```
 State lives in `~/.modsync` (override with `--state-dir`). On an interactive console `setup` prompts for the UUID if you omit it. If the UUID changes later, the client refuses to talk to the server (identity pinning).
 
+Every command and group answers `--help`. Help is never colored.
+
+#### Readable and JSON output (changed in 0.25.0)
+
+Three commands print text for people by default and JSON with `--json`:
+
+| Command | Default output | With `--json` |
+|---|---|---|
+| `servers list` | Name, full server ID, Minecraft version and loader; published revision and inventory time when the server reports them | The server response exactly as received |
+| `mods list --instance NAME` | Each jar with the mod ids and versions it declares | The same output as `mods scan`, which is unchanged |
+| `sync apply ... --dry-run` | Each operation and file name, with the reason below | A JSON array of the plan's operations, including artifact details |
+
+```text
+$ modsync servers list
+Survival
+  ID: 3f0c9a52-7a1e-4c1b-9d2e-5b8f6a4c1d20
+  Minecraft 1.21.1, neoforge 21.1.77
+```
+
+**Migrating scripts:** add `--json` wherever a script reads the output of these three commands. Before 0.25.0 `servers list` printed the server response and `mods list` printed the inventory JSON; the old dry-run lines were not JSON and have no equivalent, so parse the new array instead. The readable layouts may change between releases.
+
+`--json` works on `sync apply` only together with `--dry-run`. Without it the command fails before doing anything.
+
+Limits of the readable layouts:
+
+- Lines stay within 80 columns. A long name, id or version is split across indented lines, so copy such values from the JSON output. Wide characters count as two columns.
+- Control and formatting characters in names, ids, versions and reasons are shown as `?`. This includes terminal escape codes and the invisible joiner inside some emoji.
+- Hashes, sizes, classifications and artifact details are only in the JSON output.
+- Other commands, including `sync plan`, `personal list` and `sync cached`, print as before and are not wrapped or filtered.
+
 ### 5.2 Register your Minecraft instance
 
 ```bash
 modsync instances discover
 # or
 modsync instances add survival "/path/to/instance" --minecraft-version 1.21.1 --loader neoforge [--loader-version 21.1.172]
-modsync mods scan --instance survival
-modsync mods list --instance survival
+modsync mods scan --instance survival         # full inventory as JSON
+modsync mods list --instance survival         # readable; --json matches mods scan
 ```
 PowerShell path example: `"$env:APPDATA\.minecraft"` or your launcher's instance folder.
 
@@ -304,7 +334,7 @@ PowerShell path example: `"$env:APPDATA\.minecraft"` or your launcher's instance
 
 ```bash
 modsync sync plan --instance survival --server SERVER_UUID --out plan.json [--profile PROFILE_UUID] [--include-optional] [--approve-removal FILE ...]
-modsync sync apply --instance survival --plan plan.json --dry-run     # preview only
+modsync sync apply --instance survival --plan plan.json --dry-run     # preview only; add --json for scripts
 modsync sync apply --instance survival --plan plan.json
 modsync sync verify --instance survival
 ```

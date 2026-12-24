@@ -1017,3 +1017,7 @@ Catalog and personal profile requests share a 40-second budget per request acros
 
 - Decision: the shell caps content at 100rem. Below `sm`, the user name and a second theme switcher live in the drawer and CSS shows one of the two, so resizing needs no script. **Sign out** stays in the header.
 - Decision: detail pages have one Back link above the title, also while loading or after a failed load, so the server load error no longer repeats the link.
+
+## 2026-12-24 - Readable client output (0.25.0)
+
+- Decision: `servers list`, `mods list` and `sync apply --dry-run` print plain text for people; `--json` exists only on those three. The server list is passed through unparsed, and the dry-run JSON is the `plan.operations` array (owner decision), printed after all apply checks. Live `sync apply --json` is refused before any work. Values are untrusted: `CliOutput` replaces control and format characters and counts every code point from U+1100 on as two columns.

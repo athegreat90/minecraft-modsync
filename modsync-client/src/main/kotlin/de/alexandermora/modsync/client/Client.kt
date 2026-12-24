@@ -120,7 +120,11 @@ class Client: Runnable {
  * @param endpoint Base HTTPS URL of the server.
  * @param trust Control-plane UUID verified out of band.
  */
-    @Command(name="setup") fun setup(@Option(names=["--server-url"], required=true) endpoint: String, @Option(names=["--trust-server-id"]) trust: String?) {
+    @Command(name="setup",description=["Set the server URL and trust its identity"])
+    fun setup(
+        @Option(names=["--server-url"], required=true) endpoint: String,
+        @Option(names=["--trust-server-id"]) trust: String?
+    ) {
         val caps=Api(endpoint).capabilities(); val old=if (Files.exists(configFile)) config() else null
         if (caps.controlPlaneId != old?.controlPlaneId) {
             if (trust != null) require(uuid(trust) == caps.controlPlaneId) { MISMATCH }
@@ -139,13 +143,17 @@ class Client: Runnable {
  * @param user Account name.
  * @param passwordFile File holding the password; prompts on the console when omitted.
  */
-    @Command(name="login") fun login(@Option(names=["--username"], required=true) user: String, @Option(names=["--password-file"]) passwordFile: Path?) {
+    @Command(name="login",description=["Authenticate and store credentials"])
+    fun login(
+        @Option(names=["--username"], required=true) user: String,
+        @Option(names=["--password-file"]) passwordFile: Path?
+    ) {
         val c=config(); require(Api(c.endpoint).capabilities().controlPlaneId == c.controlPlaneId)
         val password=passwordFile?.let { Files.readString(it).trimEnd('\r','\n') } ?: String(System.console()?.readPassword("Password: ") ?: error("A console or --password-file is required"))
         save(c.copy(credentials=wire.decodeFromString(Api(c.endpoint).request("/api/v1/auth/login", "POST", wire.encodeToString(Login(user,password,c.deviceId)))))); println("Authenticated")
     }
 /** Runs offline diagnostics of the local configuration and registered instance directories; never authenticates. */
-    @Command(name="doctor") fun doctor() {
+    @Command(name="doctor",description=["Check local configuration and instances"]) fun doctor() {
         val c=config(); println("Device: ${c.deviceId}")
         c.instances.keys.forEach { name -> require(Files.isDirectory(instance(name))); println("Instance registered: $name") }
         println("Local diagnostics passed; use connection test to check online authentication")
@@ -155,7 +163,10 @@ class Client: Runnable {
  *
  * @param home Extracted `modsync-client-tui` distribution; its `lib` directory forms the class path.
  */
-    @Command(name="interactive") fun interactive(@Option(names=["--tui-home"], defaultValue=$$"${env:MODSYNC_TUI_HOME}") home: Path?) {
+    @Command(name="interactive",description=["Start the interactive terminal UI"])
+    fun interactive(
+        @Option(names=["--tui-home"], defaultValue=$$"${env:MODSYNC_TUI_HOME}") home: Path?
+    ) {
         val library=(home ?: error("Set MODSYNC_TUI_HOME to the extracted modsync-client-tui distribution")).resolve("lib")
         require(Files.isDirectory(library)) { "TUI distribution lib directory is missing" }
         val javaHome=System.getenv("JAVA_HOME")
@@ -170,9 +181,13 @@ class Client: Runnable {
  *
  * @property root Client providing configuration access.
  */
-@Command(name="config", mixinStandardHelpOptions=true) class ConfigCommands(private val root: Client) {
+@Command(name="config", mixinStandardHelpOptions=true, description=["Show or change endpoint settings"]) class ConfigCommands(private val root: Client) {
 /** Prints the non-secret endpoint and identity settings. */
-    @Command(name="show") fun show() { val c=root.config(); println("server-url=${c.endpoint}\ncontrol-plane-id=${c.controlPlaneId}\ndevice-id=${c.deviceId}") }
+    @Command(name="show",description=["Show endpoint and identity settings"])
+    fun show() {
+        val c=root.config()
+        println("server-url=${c.endpoint}\ncontrol-plane-id=${c.controlPlaneId}\ndevice-id=${c.deviceId}")
+    }
 /**
  * Changes the server URL by re-running setup, so identity trust is re-established.
  *
@@ -180,32 +195,52 @@ class Client: Runnable {
  * @param value New endpoint.
  * @param trust Control-plane UUID verified out of band.
  */
-    @Command(name="set") fun set(@Parameters(index="0") key: String, @Parameters(index="1") value: String, @Option(names=["--trust-server-id"]) trust: String?) { require(key == "server-url") { "Unsupported setting '$key'; the only supported key is server-url" }; root.setup(value, trust) }
+    @Command(name="set",description=["Change the server URL"])
+    fun set(
+        @Parameters(index="0") key: String,
+        @Parameters(index="1") value: String,
+        @Option(names=["--trust-server-id"]) trust: String?
+    ) {
+        require(key == "server-url") { "Unsupported setting '$key'; the only supported key is server-url" }
+        root.setup(value, trust)
+    }
 }
 /**
  * Picocli group `connection` for online connectivity checks.
  *
  * @property root Client providing the authenticated API.
  */
-@Command(name="connection", mixinStandardHelpOptions=true) class ConnectionCommands(private val root: Client) {
+@Command(name="connection", mixinStandardHelpOptions=true, description=["Check the server connection"]) class ConnectionCommands(private val root: Client) {
 /** Checks TLS, control-plane identity and authentication with one authenticated request. */
-    @Command(name="test") fun test() { root.api().request("/api/v1/servers"); println("TLS, control-plane identity and authentication passed") }
+    @Command(name="test",description=["Test TLS, identity and authentication"])
+    fun test() {
+        root.api().request("/api/v1/servers")
+        println("TLS, control-plane identity and authentication passed")
+    }
 }
 /**
  * Picocli group `servers` for listing visible servers.
  *
  * @property root Client providing the authenticated API.
  */
-@Command(name="servers", mixinStandardHelpOptions=true) class ServerCommands(private val root: Client) {
-/** Prints the servers visible to the authenticated user. */
-    @Command(name="list") fun list() { println(root.api().request("/api/v1/servers")) }
+@Command(name="servers", mixinStandardHelpOptions=true, description=["List visible servers"]) class ServerCommands(private val root: Client) {
+/**
+ * Prints the servers visible to the authenticated user.
+ *
+ * @param json Print the server response unchanged instead of the readable list.
+ */
+    @Command(name="list",description=["List the servers you can sync with"]) fun list(
+        @Option(names=["--json"], description=["Print the server response as received (JSON)"]) json: Boolean) {
+        val response=root.api().request("/api/v1/servers")
+        if (json) println(response) else CliOutput.servers(wire.decodeFromString<List<ServerInfo>>(response))
+    }
 }
 /**
  * Picocli group `instances` for registering and discovering local game directories.
  *
  * @property root Client providing configuration access.
  */
-@Command(name="instances", mixinStandardHelpOptions=true) class InstanceCommands(private val root: Client) {
+@Command(name="instances", mixinStandardHelpOptions=true, description=["Register and discover game directories"]) class InstanceCommands(private val root: Client) {
 /**
  * Registers a local game directory as a named instance with an explicit game/loader target.
  *
@@ -217,7 +252,7 @@ class Client: Runnable {
  * @param loader Mod loader name.
  * @param loaderVersion Optional loader version to pin.
  */
-    @Command(name="add") fun add(@Parameters(index="0") name: String, @Parameters(index="1") path: Path,
+    @Command(name="add",description=["Register a game directory"]) fun add(@Parameters(index="0") name: String, @Parameters(index="1") path: Path,
         @Option(names=["--minecraft-version"],required=true) minecraft: String,
         @Option(names=["--loader"],required=true) loader: String,
         @Option(names=["--loader-version"]) loaderVersion: String?) {
@@ -228,7 +263,7 @@ class Client: Runnable {
         val c=root.config(); root.save(c.copy(instances=c.instances + (name to path.toRealPath().toString()))); println("Instance registered with explicitly selected game/loader versions")
     }
 /** Lists common launcher directories as candidates only; nothing is registered or modified. */
-    @Command(name="discover") fun discover() {
+    @Command(name="discover",description=["List candidate game directories"]) fun discover() {
         val home=Path.of(System.getProperty("user.home"))
         listOf(home.resolve(".minecraft"), home.resolve("AppData/Roaming/.minecraft"), home.resolve(".local/share/PrismLauncher/instances"), home.resolve("AppData/Roaming/PrismLauncher/instances")).filter { Files.isDirectory(it) }.forEach(::println)
         println("Candidates only; register the selected game directory with instances add")
@@ -239,34 +274,43 @@ class Client: Runnable {
  *
  * @property root Client resolving registered instances.
  */
-@Command(name="mods", mixinStandardHelpOptions=true) class ModCommands(private val root: Client) {
+@Command(name="mods", mixinStandardHelpOptions=true, description=["Inspect the mods of an instance"]) class ModCommands(private val root: Client) {
 /**
  * Prints the read-only inventory of an instance's `mods` directory as JSON.
  *
  * @param instance Registered instance name.
  */
-    @Command(name="scan") fun scan(@Option(names=["--instance"], required=true) instance: String) { println(wire.encodeToString(Scanner().scan(root.instance(instance).resolve("mods")))) }
+    @Command(name="scan",description=["Print the mod inventory as JSON"])
+    fun scan(
+        @Option(names=["--instance"], required=true) instance: String
+    ) {
+        println(wire.encodeToString(Scanner().scan(root.instance(instance).resolve("mods"))))
+    }
 /**
- * Alias of `mods scan`.
+ * Prints each mod file of an instance with the ids and versions it declares.
  *
  * @param instance Registered instance name.
+ * @param json Print the same JSON inventory as `mods scan` instead of the readable list.
  */
-    @Command(name="list") fun list(@Option(names=["--instance"], required=true) instance: String) { scan(instance) }
+    @Command(name="list",description=["List mod files with their ids and versions"]) fun list(@Option(names=["--instance"], required=true) instance: String,
+        @Option(names=["--json"], description=["Print the same JSON as mods scan"]) json: Boolean) {
+        if (json) scan(instance) else CliOutput.mods(Scanner().scan(root.instance(instance).resolve("mods")))
+    }
 }
 /**
  * Picocli group `personal` for listing and importing personal profiles.
  *
  * @property root Client providing the authenticated API.
  */
-@Command(name="personal", mixinStandardHelpOptions=true) class PersonalCommands(private val root: Client) {
+@Command(name="personal", mixinStandardHelpOptions=true, description=["List and import personal profiles"]) class PersonalCommands(private val root: Client) {
 /** Prints the personal profiles of the authenticated user. */
-    @Command(name="list") fun list() { println(root.api().request("/api/v1/personal")) }
+    @Command(name="list",description=["List your personal profiles"]) fun list() { println(root.api().request("/api/v1/personal")) }
 /**
  * Uploads a personal profile from a JSON file.
  *
  * @param file Profile file; its id must be a valid UUID.
  */
-    @Command(name="import") fun import(@Parameters(index="0") file: Path) {
+    @Command(name="import",description=["Upload a personal profile from a file"]) fun import(@Parameters(index="0") file: Path) {
         val profile=wire.decodeFromString<PersonalProfile>(Files.readString(file)); println(root.api().request("/api/v1/personal/${uuid(profile.id)}", "PUT", wire.encodeToString(profile)))
     }
 }
@@ -277,7 +321,7 @@ class Client: Runnable {
  *
  * @property root Client providing the API and registered instances.
  */
-@Command(name="sync", mixinStandardHelpOptions=true) class SyncCommands(private val root: Client) {
+@Command(name="sync", mixinStandardHelpOptions=true, description=["Plan, apply, verify and roll back mods"]) class SyncCommands(private val root: Client) {
 /**
  * Builds a deterministic sync plan from the published manifest and the local inventory, and writes it to a file.
  *
@@ -291,9 +335,15 @@ class Client: Runnable {
  * @param includeOptional Also install optional artifacts.
  * @param approveRemoval File names of unmanaged older duplicate mods that may be moved to a recoverable backup; repeat the option for several files.
  */
-    @Command(name="plan") fun plan(@Option(names=["--instance"], required=true) instance: String, @Option(names=["--server"], required=true) server: String,
-        @Option(names=["--profile"]) profile: String?, @Option(names=["--out"], required=true) output: Path, @Option(names=["--include-optional"]) includeOptional: Boolean,
-        @Option(names=["--approve-removal"], description=["Unmanaged older duplicate mod file that may be moved to a recoverable backup (repeatable)"]) approveRemoval: Array<String>?) {
+    @Command(name="plan",description=["Write a sync plan to a file"])
+    fun plan(
+        @Option(names=["--instance"], required=true) instance: String,
+        @Option(names=["--server"], required=true) server: String,
+        @Option(names=["--profile"]) profile: String?,
+        @Option(names=["--out"], required=true) output: Path,
+        @Option(names=["--include-optional"]) includeOptional: Boolean,
+        @Option(names=["--approve-removal"], description=["Unmanaged older duplicate mod file that may be moved to a recoverable backup (repeatable)"]) approveRemoval: Array<String>?
+    ) {
         val api=root.api(); val manifest=wire.decodeFromString<Manifest>(api.request("/api/v1/servers/${uuid(server)}/manifest"))
         val personal=if (profile == null) emptyList() else (wire.decodeFromString<List<PersonalProfile>>(api.request("/api/v1/personal")).firstOrNull { it.id == uuid(profile) }
             ?: error("Profile not found; list yours with modsync personal list")).artifacts
@@ -309,15 +359,30 @@ class Client: Runnable {
  * @param instance Registered instance name.
  * @param file Plan file from `sync plan`.
  * @param dry Print the operations without touching the instance.
+ * @param json Print the operations of a dry run as a JSON array; refused before any work without [dry].
  */
-    @Command(name="apply") fun apply(@Option(names=["--instance"], required=true) instance: String, @Option(names=["--plan"], required=true) file: Path, @Option(names=["--dry-run"]) dry: Boolean) {
+    @Command(name="apply",description=["Apply a saved sync plan"])
+    fun apply(
+        @Option(names=["--instance"], required=true) instance: String,
+        @Option(names=["--plan"], required=true) file: Path,
+        @Option(names=["--dry-run"], description=["Show the operations without changing the instance"]) dry: Boolean,
+        @Option(names=["--json"], description=["Print the operations as a JSON array; only with --dry-run"]) json: Boolean
+    ) {
+        require(dry || !json) { "--json is only available with --dry-run; nothing was changed" }
         val plan=wire.decodeFromString<SyncPlan>(Files.readString(file)); require(!plan.blocked) { "Plan is blocked; resolve its conflicts or manual actions and run sync plan again" }
         val api=root.api(); val current=wire.decodeFromString<Manifest>(api.request("/api/v1/servers/${uuid(plan.manifest.serverId)}/manifest"))
         require(current == plan.manifest) { "Published manifest changed; generate a new plan" }
         val profiles=wire.decodeFromString<List<PersonalProfile>>(api.request("/api/v1/personal"))
         val personal=plan.operations.mapNotNull { it.artifact }.filter { it.classification == Classification.CLIENT_ONLY }
         require(unauthorizedPersonalArtifacts(personal, profiles).isEmpty()) { "Personal artifacts are no longer authorized" }
-        if (dry) { plan.operations.forEach(::println); return }
+        if (dry) {
+            if (json) {
+                println(wire.encodeToString(plan.operations))
+            } else {
+                CliOutput.operations(plan.operations)
+            }
+            return
+        }
         Installer(root.instance(instance)).apply(plan)
         runCatching { api.request("/api/v1/sync/reports", "POST", wire.encodeToString(SyncReport(current.serverId,current.revision,"SUCCESS"))) }
             .onFailure { logger.warn { "Local installation succeeded; online history acknowledgement failed" } }
@@ -329,7 +394,7 @@ class Client: Runnable {
  *
  * @param instance Registered instance name.
  */
-    @Command(name="verify") fun verify(@Option(names=["--instance"], required=true) instance: String) {
+    @Command(name="verify",description=["Verify installed mods against the server"]) fun verify(@Option(names=["--instance"], required=true) instance: String) {
         val installer=Installer(root.instance(instance)); require(installer.verify()) { "Managed file verification failed" }
         val duplicates=installer.unresolvedDuplicates()
         duplicates.forEach { println("DUPLICATE $it; run sync plan to choose the file to keep") }
@@ -342,13 +407,19 @@ class Client: Runnable {
  *
  * @param instance Registered instance name.
  */
-    @Command(name="rollback") fun rollback(@Option(names=["--instance"], required=true) instance: String) { Installer(root.instance(instance)).rollback(); println("Previous managed state restored") }
+    @Command(name="rollback",description=["Undo the latest installation"])
+    fun rollback(
+        @Option(names=["--instance"], required=true) instance: String
+    ) {
+        Installer(root.instance(instance)).rollback()
+        println("Previous managed state restored")
+    }
 /**
  * Prints the cached manifest with its age without any network access; the current server state is explicitly reported as unknown.
  *
  * @param server Server UUID.
  */
-    @Command(name="cached") fun cached(@Option(names=["--server"], required=true) server: String) {
+    @Command(name="cached",description=["Show the cached manifest offline"]) fun cached(@Option(names=["--server"], required=true) server: String) {
         uuid(server); val stamp=root.stateDir.resolve("manifest-$server.cached-at")
         check(Files.exists(stamp) && Files.exists(root.stateDir.resolve("manifest-$server.json"))) { "Nothing is cached for server $server; run modsync sync plan first" }
         val at=Instant.parse(Files.readString(stamp)); println("Cached at $at; age ${java.time.Duration.between(at,Instant.now()).seconds}s; current server state is unknown")
@@ -373,7 +444,7 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
  *
  * @property root Client providing the API, state directory and registered instances.
  */
-@Command(name="auto", mixinStandardHelpOptions=true, description=["Per-instance automatic synchronization (explicit consent required)"]) class AutoCommands(private val root: Client) {
+@Command(name="auto", mixinStandardHelpOptions=true, description=["Automatic sync per instance (needs consent)"]) class AutoCommands(private val root: Client) {
     /** Settings store of the current state directory. */
     private val store get() = AutoStore(root.stateDir)
     /**
@@ -388,9 +459,15 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
      * @param yes Confirms consent non-interactively.
      * @param autoRemoveOlderDuplicates Approve in advance the backup-and-removal of every unmanaged older duplicate mod.
      */
-    @Command(name="enable") fun enable(@Option(names=["--instance"], required=true) instance: String, @Option(names=["--server"], required=true) server: String,
-        @Option(names=["--policy"], defaultValue="AUTO_APPROVED_INSTALL") policy: SyncPolicy, @Option(names=["--profile"]) profile: String?, @Option(names=["--yes"]) yes: Boolean,
-        @Option(names=["--auto-remove-older-duplicates"], description=["Move every unmanaged older duplicate of a mod to a recoverable backup without asking"]) autoRemoveOlderDuplicates: Boolean) {
+    @Command(name="enable",description=["Enable automatic sync for an instance"])
+    fun enable(
+        @Option(names=["--instance"], required=true) instance: String,
+        @Option(names=["--server"], required=true) server: String,
+        @Option(names=["--policy"], defaultValue="AUTO_APPROVED_INSTALL") policy: SyncPolicy,
+        @Option(names=["--profile"]) profile: String?,
+        @Option(names=["--yes"]) yes: Boolean,
+        @Option(names=["--auto-remove-older-duplicates"], description=["Move every unmanaged older duplicate of a mod to a recoverable backup without asking"]) autoRemoveOlderDuplicates: Boolean
+    ) {
         require(policy != SyncPolicy.MANUAL) { "Use auto disable to return to manual synchronization" }
         Installer(root.instance(instance)).target()
         if (!yes) {
@@ -407,7 +484,7 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
      *
      * @param instance Registered instance name.
      */
-    @Command(name="disable") fun disable(@Option(names=["--instance"], required=true) instance: String) {
+    @Command(name="disable",description=["Disable automatic sync for an instance"]) fun disable(@Option(names=["--instance"], required=true) instance: String) {
         println(if (store.remove(instance)) "Automatic synchronization disabled for $instance" else "Automatic synchronization was not enabled for $instance")
     }
     /**
@@ -420,9 +497,13 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
      * @param always Approve in advance every unmanaged older duplicate of the instance.
      * @param files File names shown in the pending reason.
      */
-    @Command(name="approve-removal") fun approveRemoval(@Option(names=["--instance"], required=true) instance: String, @Option(names=["--clear"]) clear: Boolean,
+    @Command(name="approve-removal",description=["Approve removal of older duplicate mods"])
+    fun approveRemoval(
+        @Option(names=["--instance"], required=true) instance: String,
+        @Option(names=["--clear"]) clear: Boolean,
         @Option(names=["--always"], description=["Approve in advance every unmanaged older duplicate; each is moved to a recoverable backup"]) always: Boolean,
-        @Parameters(arity="0..*", paramLabel="FILE") files: Array<String>?) {
+        @Parameters(arity="0..*", paramLabel="FILE") files: Array<String>?
+    ) {
         if (clear) { store.clearApprovals(instance); println("Removal approvals cleared for $instance"); return }
         if (always) { store.approveAllOlderDuplicates(instance); println("Every older duplicate of $instance is now removed automatically to a backup; undo with --clear"); return }
         require(!files.isNullOrEmpty()) { "Name the files to approve, or use --clear" }
@@ -430,7 +511,7 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
         println("Removal approved for ${saved.approvedRemovals.sorted().joinToString(", ")}; the next automatic pass moves them to a backup")
     }
     /** Prints the automatic synchronization state of every enabled instance. */
-    @Command(name="status") fun status() {
+    @Command(name="status",description=["Show automatic sync state"]) fun status() {
         val all=store.load(); if (all.isEmpty()) println("No instance has automatic synchronization enabled")
         all.forEach { (name, s) ->
             val standing = if (s.autoRemoveOlderDuplicates) " autoRemoveOlderDuplicates=true" else ""
@@ -447,8 +528,12 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
      * @param once Run a single pass and exit non-zero when a pass failed; intended for OS schedulers.
      * @param intervalMinutes Regular interval of the foreground loop.
      */
-    @Command(name="run") fun run(@Option(names=["--instance"]) instance: String?, @Option(names=["--once"]) once: Boolean,
-        @Option(names=["--interval-minutes"], defaultValue="15") intervalMinutes: Int) {
+    @Command(name="run",description=["Run automatic sync once or periodically"])
+    fun run(
+        @Option(names=["--instance"]) instance: String?,
+        @Option(names=["--once"]) once: Boolean,
+        @Option(names=["--interval-minutes"], defaultValue="15") intervalMinutes: Int
+    ) {
         require(intervalMinutes in 1..1440) { "--interval-minutes must be between 1 and 1440" }
         var failures=0
         while (true) {
@@ -488,8 +573,12 @@ fun nextDelaySeconds(baseMinutes: Int, failures: Int, jitter: Double): Long {
      * @param executable Absolute path of the modsync executable.
      * @param intervalMinutes Check interval.
      */
-    @Command(name="schedule") fun schedule(@Option(names=["--platform"], required=true) platform: String, @Option(names=["--executable"], required=true) executable: String,
-        @Option(names=["--interval-minutes"], defaultValue="30") intervalMinutes: Int) {
+    @Command(name="schedule",description=["Print an OS scheduler definition"])
+    fun schedule(
+        @Option(names=["--platform"], required=true) platform: String,
+        @Option(names=["--executable"], required=true) executable: String,
+        @Option(names=["--interval-minutes"], defaultValue="30") intervalMinutes: Int
+    ) {
         println(when (platform) { "systemd" -> SchedulerTemplates.systemd(executable, intervalMinutes); "windows" -> SchedulerTemplates.windows(executable, intervalMinutes); else -> error("Unsupported platform") })
     }
 }
@@ -531,14 +620,30 @@ internal fun describeFailure(ex: Throwable, configFile: Path): String {
 }
 /** True for the exceptions that mean the server could not be reached (connect refused, timeout, unknown host). */
 private fun isConnectionFailure(e: Throwable) = e is ConnectException || e is HttpTimeoutException || e is UnknownHostException || e is UnresolvedAddressException
+/** Adds `-h`/`--help`, but no version flag, to every command below [line] that has no help option. */
+private fun addHelpOptions(line: CommandLine) {
+    line.subcommands.values.forEach { child ->
+        if ("--help" !in child.commandSpec.optionsMap()) {
+            val help = CommandLine.Model.OptionSpec.builder("-h", "--help")
+                .type(Boolean::class.javaPrimitiveType)
+                .usageHelp(true)
+                .description("Show this help message and exit.")
+            child.commandSpec.addOption(help.build())
+        }
+        addHelpOptions(child)
+    }
+}
 /**
  * Builds the command line with all subcommand groups and a handler that logs a safe explanation of each failure and returns exit code 1.
+ * Help and usage errors are never colored.
  *
  * @param root Client instance shared by the subcommands.
  * @return Configured [CommandLine].
  */
 fun clientCommandLine(root: Client = Client()): CommandLine = CommandLine(root).apply {
     addSubcommand("config", ConfigCommands(root)); addSubcommand("connection", ConnectionCommands(root)); addSubcommand("servers", ServerCommands(root)); addSubcommand("instances", InstanceCommands(root)); addSubcommand("mods", ModCommands(root)); addSubcommand("personal", PersonalCommands(root)); addSubcommand("sync", SyncCommands(root)); addSubcommand("auto", AutoCommands(root))
+    addHelpOptions(this)
+    setColorScheme(CommandLine.Help.defaultColorScheme(CommandLine.Help.Ansi.OFF)) // after addSubcommand, so every command gets it
     setExecutionExceptionHandler { ex, _, _ -> logger.error { "Command failed: ${describeFailure(ex, root.configFile)}" }; 1 }
 }
 /**
