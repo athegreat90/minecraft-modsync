@@ -27,6 +27,7 @@ published automatically from `main` as `v<version>-dev.<UTC timestamp>.<sha>` (s
 
 - A long publication history no longer pushes the mods off the server page. **Server mods** now comes first, links at the top jump to the mods and to the history, and the history opens on request with five attempts per page and the complete detail of each attempt. **Re-evaluate now** and the temporary provider failure moved to the top of the page.
 - Switching from one server page directly to another now loads the other server and drops the filters, open forms, messages and late answers of the previous one.
+- The `modsync-client-tui` start scripts no longer print JVM native-access warnings on launch. At its prompt, `help` now lists the client commands and `exit` leaves like `quit`.
 
 - Mod updates now counts every installed mod once, including unavailable and blocked results, across all pages and filters.
 

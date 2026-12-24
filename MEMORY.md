@@ -1021,3 +1021,8 @@ Catalog and personal profile requests share a 40-second budget per request acros
 ## 2026-12-24 - Readable client output (0.25.0)
 
 - Decision: `servers list`, `mods list` and `sync apply --dry-run` print plain text for people; `--json` exists only on those three. The server list is passed through unparsed, and the dry-run JSON is the `plan.operations` array (owner decision), printed after all apply checks. Live `sync apply --json` is refused before any work. Values are untrusted: `CliOutput` replaces control and format characters and counts every code point from U+1100 on as two columns.
+
+## 2026-12-24 - TUI native access, help and exit (0.25.1)
+
+- Decision: native access is granted in two places because there are two launch paths. The separate `modsync-client-tui` distribution needs it as a default in its own start scripts, while `modsync interactive` starts a child JVM from the `lib` directory, bypasses those scripts and already passes the option. The ordinary client gets neither the option nor JLine.
+- Decision: only a line holding just `help` is rewritten, to `--help`; `help` or `exit` as an argument is forwarded unchanged.

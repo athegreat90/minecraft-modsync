@@ -1,11 +1,13 @@
 package de.alexandermora.modsync.client.tui
 
+import de.alexandermora.modsync.client.clientCommandLine
 import org.jline.reader.EndOfFileException
 import org.jline.reader.UserInterruptException
 import org.jline.reader.impl.DefaultParser
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -15,7 +17,14 @@ class InteractiveTest {
     private val executed = mutableListOf<List<String>>()
 
     /** Feeds [inputs] (a string is a line, a Throwable is raised by the reader) and returns the console output. */
-    private fun session(vararg inputs: Any, status: Int = 0): String {
+    private fun session(
+        vararg inputs: Any,
+        status: Int = 0,
+        execute: (Array<String>) -> Int = {
+            executed += it.toList()
+            status
+        }
+    ): String {
         val queue = ArrayDeque(inputs.toList())
         val out = ByteArrayOutputStream()
         val original = System.out
@@ -29,10 +38,7 @@ class InteractiveTest {
                     }
                 },
                 parse = { parser.parse(it, it.length).words() },
-                execute = {
-                    executed += it.toList()
-                    status
-                }
+                execute = execute
             )
         } finally {
             System.setOut(original)
@@ -42,7 +48,37 @@ class InteractiveTest {
 
     @Test
     fun printsTheBannerOnStart() {
-        assertTrue(session("quit").contains("Minecraft ModSync. Enter CLI commands without the modsync prefix; quit exits."))
+        val banner = "Minecraft ModSync. Enter CLI commands without the modsync prefix; help lists commands, exit or quit leaves."
+        assertTrue(session("quit").contains(banner))
+    }
+
+    @Test
+    fun helpRunsTheRegularHelpOptionAndKeepsTheSession() {
+        session("  help  ", "doctor", "quit")
+        assertEquals(listOf(listOf("--help"), listOf("doctor")), executed)
+    }
+
+    @Test
+    fun helpListsTheClientCommandsOnStandardOutput() {
+        val statuses = mutableListOf<Int>()
+        val out = session("help", "quit", execute = { args -> clientCommandLine().execute(*args).also { statuses += it } })
+        assertEquals(listOf(0), statuses)
+        assertContains(out, "Usage: modsync [")
+        for (command in listOf("servers", "instances", "sync")) {
+            assertTrue(Regex("(?m)^\\s+$command\\s").containsMatchIn(out), "help does not list $command")
+        }
+    }
+
+    @Test
+    fun exitEndsTheSessionWithoutRunningAnything() {
+        session("  exit  ", "doctor")
+        assertEquals(emptyList(), executed)
+    }
+
+    @Test
+    fun helpAndExitAsArgumentsAreForwardedUnchanged() {
+        session("help sync", "config set help exit", "quit")
+        assertEquals(listOf(listOf("help", "sync"), listOf("config", "set", "help", "exit")), executed)
     }
 
     @Test
