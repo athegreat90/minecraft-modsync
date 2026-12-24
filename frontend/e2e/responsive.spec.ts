@@ -159,6 +159,141 @@ for (const theme of THEMES) {
   }
 }
 
+for (const theme of THEMES) {
+  test.describe(`WP13 in ${theme}`, () => {
+    test('AC01: the server mods actions column stays near the filename column at 3440x1440', async ({ page }) => {
+      await page.setViewportSize({ width: 3440, height: 1440 });
+      await open(page, '/ui/servers/s1', theme);
+      const first = page.locator('#mods-table th:first-child');
+      const last = page.locator('#mods-table th:last-child');
+      await expect(first).toBeVisible();
+
+      const distance = (await last.boundingBox())!.x - (await first.boundingBox())!.x;
+
+      expect(distance, 'px from the filename column start to the actions column start').toBeLessThanOrEqual(1600);
+    });
+
+    test('AC02: a mod id stays on one line at 1440x900', async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      // Only the list read is changed: the summary and single registrations have their own paths.
+      await page.route((url) => url.pathname === '/ui/api/user-created-mods', async (route) => {
+        if (route.request().method() !== 'GET') {
+          await route.fallback();
+          return;
+        }
+        const response = await route.fetch();
+        const rows = (await response.json()) as { modIds: string[] }[];
+        rows[0] = { ...rows[0], modIds: ['alreadyowned'] };
+        await route.fulfill({ response, json: rows });
+      });
+      await open(page, '/ui/user-created', theme);
+      const cell = page.locator('main tbody tr').first().locator('td[data-label="Mod ids"]');
+      await expect(cell).toHaveText('alreadyowned');
+
+      const lines = await cell.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
+      });
+
+      expect(lines, 'rendered lines of the id').toBe(1);
+    });
+
+    test('AC03: the signed-in header is at most 96px high at 320x568', async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 568 });
+      await open(page, '/ui/', theme);
+      const header = page.locator('header');
+      await expect(header.getByRole('button', { name: 'Menu' })).toBeVisible();
+      // The height only counts once the session is shown.
+      await expect(page.getByText('admin', { exact: true }).first()).toBeAttached();
+
+      expect((await header.boundingBox())!.height, 'header height in px').toBeLessThanOrEqual(96);
+    });
+
+    test('AC04: the drawer switches the theme, keeps it and still holds every link at 320x568', async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 568 });
+      // Not `open()`: its init script would restore the starting theme on reload.
+      await page.goto('/ui/login');
+      await page.evaluate((id) => localStorage.setItem('modsync.theme', id), theme);
+      await page.goto('/ui/');
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      const menu = page.getByRole('button', { name: 'Menu' });
+      const drawer = page.getByRole('navigation', { name: 'Main' });
+      await menu.click();
+
+      for (const name of ['Servers', 'My mods', 'Users', 'Account']) {
+        await expect(drawer.getByRole('link', { name, exact: true })).toBeVisible();
+      }
+      const switcher = drawer.getByRole('group', { name: 'Theme' });
+      await expect(switcher).toBeVisible();
+
+      const other = theme === 'dark' ? 'amoled' : 'dark';
+      // The radios are visually hidden: their labels are what a person clicks.
+      await switcher.locator('label', { hasText: other === 'amoled' ? 'AMOLED' : 'Dark' }).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', other);
+
+      await page.reload();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', other);
+      await menu.click();
+      await expect(switcher.getByRole('radio', { name: other === 'amoled' ? /AMOLED/ : /Dark/ })).toBeChecked();
+    });
+
+    const BACK_LINKS = [
+      // Parents are written without a trailing slash, which is ignored when comparing.
+      { name: 'server detail', detail: '/ui/servers/s1?q=mod-0', parent: '/ui' },
+      { name: 'user detail', detail: '/ui/users/u1?from=wp13', parent: '/ui/users' },
+      { name: 'mod updates', detail: '/ui/servers/s1/updates?from=wp13', parent: '/ui/servers/s1' },
+    ];
+    for (const route of BACK_LINKS) {
+      test(`AC05: ${route.name} has one back link above the title, and history returns`, async ({ page }) => {
+        await open(page, route.detail, theme);
+        const main = page.getByRole('main');
+        const title = main.getByRole('heading', { level: 1 });
+        await expect(title).toBeVisible();
+        const heading = await title.innerText();
+        const back = main.getByRole('link', { name: /^back\b/i });
+        await expect(back).toHaveCount(1);
+        const precedesTitle = await back.evaluate((link) => {
+          const h1 = document.querySelector('main h1')!;
+          return (link.compareDocumentPosition(h1) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+        });
+        expect(precedesTitle, 'the back link comes before the h1').toBe(true);
+
+        await back.click();
+        await expect(page).toHaveURL((url) => url.pathname.replace(/\/$/, '') === route.parent);
+        await expect(title).not.toHaveText(heading);
+
+        await page.goBack();
+        await expect(page).toHaveURL((url) => url.pathname + url.search === route.detail);
+        await expect(title).toHaveText(heading);
+      });
+    }
+
+    test('server load failure retains one top parent link', async ({ page }) => {
+      await page.route('**/ui/api/servers/s1', (route) =>
+        route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: '{}',
+        }),
+      );
+      await open(page, '/ui/servers/s1', theme);
+      const main = page.getByRole('main');
+      await expect(main.getByRole('heading', { name: 'Server unavailable' })).toBeVisible();
+      const back = main.getByRole('link', { name: /^Back/ });
+      await expect(back).toHaveCount(1);
+      const precedesTitle = await back.evaluate((link) => {
+        const h1 = document.querySelector('main h1')!;
+        return (link.compareDocumentPosition(h1) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+      });
+      expect(precedesTitle, 'the back link comes before the h1').toBe(true);
+
+      await back.click();
+      await expect(page).toHaveURL((url) => url.pathname.replace(/\/$/, '') === '/ui');
+    });
+  });
+}
+
 test.describe('theme behaviour', () => {
   test('AMOLED paints true black and the choice survives a reload', async ({ page }) => {
     await page.goto('/ui/account');

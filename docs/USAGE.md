@@ -660,7 +660,7 @@ To turn it off, recreate the container without `compose.curseforge.yaml`. Publis
 
 ### Managing users
 
-Open **Users** in the dashboard header (`/ui/users`).
+Open **Users** in the dashboard navigation (`/ui/users`): the sidebar on wide screens, or **Menu** on narrower ones. On phones narrower than 576 px, **Menu** also holds your user name and the theme switch.
 
 - **Find accounts:** search by username fragment and filter by role or status. The list shows 25 accounts per page.
 - **Create a user:** choose **Create user**, enter a username (letters, digits, `_`, `.`, `-`, up to 100 characters) and a password of 16 to 256 characters twice. New accounts always get the `CLIENT` role. Pass the password to the player through a secure channel.

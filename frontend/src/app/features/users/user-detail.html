@@ -1,3 +1,4 @@
+<p><a class="ms-link-target" routerLink="/users">Back to users</a></p>
 @if (error()) {
   <p class="alert alert-danger" role="alert">{{ error() }}</p>
 }
@@ -90,7 +91,6 @@
       </div>
     </div>
   }
-  <p><a routerLink="/users">Back to users</a></p>
 } @else if (!error()) {
   <p class="text-body-secondary" role="status">Loading account…</p>
 }
