@@ -1012,3 +1012,8 @@ Catalog and personal profile requests share a 40-second budget per request acros
 ## 2026-12-23 - Target sizes and inline panel keyboard (0.24.2)
 
 - Decision: Escape is bound to each inline panel, never to the document, and is ignored while a manual publication is pending. **Classify** starts on Classification instead of Reason, with Reason still kept in view.
+
+## 2026-12-24 - Responsive layout polish (0.24.3)
+
+- Decision: the shell caps content at 100rem. Below `sm`, the user name and a second theme switcher live in the drawer and CSS shows one of the two, so resizing needs no script. **Sign out** stays in the header.
+- Decision: detail pages have one Back link above the title, also while loading or after a failed load, so the server load error no longer repeats the link.

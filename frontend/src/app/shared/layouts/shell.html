@@ -1,6 +1,6 @@
 <a class="visually-hidden-focusable" href="#main">Skip to content</a>
 <div class="d-flex flex-column min-vh-100">
-  <header class="d-flex flex-wrap align-items-center gap-2 gap-md-3 px-3 py-2 bg-body-tertiary border-bottom">
+  <header class="ms-header d-flex align-items-center gap-2 gap-md-3 py-2 bg-body-tertiary border-bottom">
     <button
       class="btn btn-outline-secondary d-lg-none"
       type="button"
@@ -11,10 +11,9 @@
       Menu
     </button>
     <span class="h5 mb-0 text-secondary">ModSync</span>
-    <span class="ms-auto"></span>
-    <ms-theme-switcher compact />
-    <span class="text-body-secondary text-break">{{ sessions.session()?.username }}</span>
-    <form method="post" action="/logout" (submit)="signOut()" (window:pageshow)="signingOut.set(false)">
+    <div class="ms-auto d-none d-sm-block"><ms-theme-switcher compact /></div>
+    <span class="d-none d-sm-block text-body-secondary text-break">{{ sessions.session()?.username }}</span>
+    <form class="ms-auto ms-sm-0" method="post" action="/logout" (submit)="signOut()" (window:pageshow)="signingOut.set(false)">
       <input type="hidden" name="_csrf" [value]="csrf" />
       <button class="btn btn-outline-secondary" type="submit" msLoading msLoadingLabel="Signing out…" [msPending]="signingOut()">Sign out</button>
     </form>
@@ -27,8 +26,13 @@
         <a class="nav-link" routerLink="/users" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="closeDrawer()">Users</a>
         <a class="nav-link" routerLink="/account" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="closeDrawer()">Account</a>
       </div>
+      <!-- Below sm the header has no room for these. -->
+      <div class="d-sm-none border-top p-3">
+        <p class="text-body-secondary text-break">{{ sessions.session()?.username }}</p>
+        <ms-theme-switcher compact />
+      </div>
     </nav>
-    <main id="main" class="flex-grow-1 min-w-0 p-3 p-md-4">
+    <main id="main" class="ms-content flex-grow-1 min-w-0 p-3 p-md-4">
       @if (sessions.refused()) {
         <div class="alert alert-danger d-flex flex-wrap align-items-center gap-2" role="alert" tabindex="-1" #refusalAlert>
           <p class="mb-0 me-auto">The server refused the request. Your session is still active. Reload the page to see its current state before you try again.</p>

@@ -83,6 +83,35 @@ a.badge,
   display: inline-block;
 }
 
+// Below sm the header stays on one row with tighter spacing; from sm it may wrap.
+.ms-header {
+  padding-inline: 0.5rem;
+
+  @include media-breakpoint-down(sm) {
+    .btn {
+      --bs-btn-padding-x: 0.5rem;
+    }
+  }
+
+  @include media-breakpoint-up(sm) {
+    flex-wrap: wrap;
+    padding-inline: 1rem;
+  }
+}
+
+// Page content stops growing on very wide screens, so a table's actions stay near its first column.
+.ms-content {
+  max-width: 100rem;
+  margin-inline: auto;
+}
+
+// My mods has seven columns: from xl a short mod id keeps one line, a long one still wraps.
+.ms-mod-ids {
+  @include media-breakpoint-up(xl) {
+    min-width: 9rem;
+  }
+}
+
 // Sidebar from lg up; below lg the nav is a collapsible panel under the header.
 .ms-sidebar {
   border-bottom: 1px solid var(--ms-border);

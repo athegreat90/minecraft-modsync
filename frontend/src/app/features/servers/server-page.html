@@ -1,3 +1,4 @@
+<p><a class="ms-link-target" routerLink="/">Back to servers</a></p>
 @if (error()) {
   <p class="alert alert-danger" role="alert">{{ error() }}</p>
 }
@@ -394,7 +395,7 @@
   <h1>Server unavailable</h1>
   <div class="alert alert-danger" role="alert">
     <p class="text-break">Server {{ id() }} could not be loaded. {{ loadFailure() }}</p>
-    <p class="mb-0">Retry, or go back to the <a class="alert-link" routerLink="/">server list</a>.</p>
+    <p class="mb-0">Retry, or go back to the server list with the link above.</p>
   </div>
   <button class="btn btn-primary" type="button" (click)="retry()">Retry</button>
 } @else {

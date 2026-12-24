@@ -80,7 +80,7 @@
         @for (mod of list; track mod.id) {
           <tr>
             <td data-label="Name" class="text-break">{{ mod.displayName }}</td>
-            <td data-label="Mod ids" class="text-break">{{ mod.modIds.join(', ') }}</td>
+            <td data-label="Mod ids" class="ms-mod-ids text-break">{{ mod.modIds.join(', ') }}</td>
             <td data-label="Applies to" class="text-break">{{ scope(mod) }} ({{ mod.loader }})</td>
             <td data-label="Classification">{{ mod.classification ? (mod.classification | msLabel) : 'Not decided' }}</td>
             <td data-label="Last seen">
