@@ -523,6 +523,20 @@ On Windows use `.\gradlew.bat` and `python` instead of `python3`.
 | Dashboard sign-in ends on "The page was out of date" | The login form was loaded before the CSRF token changed, usually because the login page was open in a second tab | Sign in again from the fresh page and keep one tab on the login page |
 | Windows: replacing `modsync.exe` or the TUI folder fails with "Permission denied" / "Device or resource busy" | The program or its JVM is still running (the TUI runs as a separate `java.exe` from `tui\lib`) | Rename a running `modsync.exe` first (Windows allows it), then copy the new file; end the TUI's `java.exe` before swapping its folder. Check downloads against `SHA256SUMS` of the release |
 | Agent can't read mods | UID 10001 lacks access or wrong mount | Fix permissions; mount `MINECRAFT_SERVERS_PATH` |
+| A scan or plan fails naming a JAR, ending in `[JAR_…]` | One file in the mods folder could not be accepted; nothing is scanned or planned | Find the code below, fix that file and run again |
+
+**JAR error codes.** The message names the file (basename only), says how to recover and ends with a stable code in brackets. Scripts should match the code, not the wording: take the last `[JAR_…]` of the error line, for example with the regular expression `\[(JAR_[A-Z_]+)\]$`. The code is part of the error log line; standard output, JSON documents and exit codes are unchanged.
+
+| Code | Meaning | Fix |
+|---|---|---|
+| `JAR_EMPTY` | The file has zero bytes | Download it again |
+| `JAR_TRUNCATED` | The file starts like a JAR but is cut off | Download it again, or wait for the copy to finish |
+| `JAR_UNREADABLE` | The archive is damaged, or the file could not be read | Check the file and the disk; replace it |
+| `JAR_PERMISSION_DENIED` | The user running ModSync may not read it | Fix the file permissions |
+| `JAR_METADATA_INVALID` | Its TOML or Fabric JSON metadata is malformed | Replace it with a fixed build |
+| `JAR_UNSAFE_NAME` | The name is unsafe, or the file is a symbolic link | Rename it, or replace the link with a regular file |
+| `JAR_TOO_LARGE` | It exceeds the size limit (512 MiB) | Use a smaller build or move it out of the folder |
+| `JAR_CHANGED_DURING_SCAN` | It was modified while being scanned | Stop whatever writes to the folder, then retry |
 
 ## 10. Cheat sheet
 

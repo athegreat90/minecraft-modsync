@@ -1,8 +1,10 @@
 package de.alexandermora.modsync.server
 
+import com.sun.net.httpserver.HttpServer
 import de.alexandermora.modsync.domain.ModEntry
 import de.alexandermora.modsync.domain.ModInfo
 import de.alexandermora.modsync.domain.PublicationPolicy
+import de.alexandermora.modsync.modrinth.Modrinth
 import de.alexandermora.modsync.protocol.SnapshotBatch
 import de.alexandermora.modsync.protocol.wire
 import de.alexandermora.modsync.server.manifest.ManifestService
@@ -10,23 +12,34 @@ import de.alexandermora.modsync.server.publication.AutoPublicationService
 import de.alexandermora.modsync.server.usercreated.UserCreatedMod
 import de.alexandermora.modsync.server.usercreated.UserCreatedService
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import org.springframework.beans.factory.config.BeanDefinitionCustomizer
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.context.WebServerApplicationContext
+import org.springframework.context.ApplicationContextInitializer
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.support.GenericApplicationContext
 import org.springframework.jdbc.core.JdbcTemplate
+import java.net.InetSocketAddress
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.Timestamp
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.function.Supplier
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Verifies the user-created registry through its dashboard API against a running server and MariaDB. */
+/** Verifies the user-created registry through its dashboard API against a running server and MariaDB; only Modrinth is a local stand-in. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class UserCreatedIntegrationTest {
     private val database = SharedMariaDb.forClass(UserCreatedIntegrationTest::class.java)
@@ -38,19 +51,44 @@ class UserCreatedIntegrationTest {
     private lateinit var base: String
     private val adminPassword = "fixture-only-bootstrap-password"
 
+    /** The hashes named by each identification request the Modrinth stand-in received. */
+    private val lookups = ConcurrentLinkedQueue<List<String>>()
+
+    /** A loopback Modrinth that answers every identification with a confirmed omission. */
+    private val upstream: HttpServer =
+        HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { exchange ->
+                val identification = exchange.requestMethod == "POST" && exchange.requestURI.path == "/version_files"
+                if (identification) {
+                    val request = Json.parseToJsonElement(exchange.requestBody.readAllBytes().decodeToString()).jsonObject
+                    lookups.add(request.getValue("hashes").jsonArray.map { it.jsonPrimitive.content })
+                }
+                val answer = "{}".toByteArray()
+                exchange.sendResponseHeaders(if (identification) 200 else 404, answer.size.toLong())
+                exchange.responseBody.use { it.write(answer) }
+            }
+            start()
+        }
+
     @BeforeAll fun start() {
         val passwordFile = state.resolve("bootstrap-password")
         Files.writeString(passwordFile, adminPassword)
+        val modrinth = Modrinth(URI("http://127.0.0.1:${upstream.address.port}/"))
         context =
-            SpringApplicationBuilder(ServerApplication::class.java).run(
-                "--server.port=0",
-                "--server.servlet.session.cookie.secure=false",
-                "--spring.datasource.url=${database.jdbcUrl}",
-                "--spring.datasource.username=${database.username}",
-                "--spring.datasource.password=${database.password}",
-                "--modsync.bootstrap-password-file=$passwordFile",
-                "--modsync.maintenance=false"
-            )
+            SpringApplicationBuilder(ServerApplication::class.java)
+                .initializers(
+                    ApplicationContextInitializer<GenericApplicationContext> { ctx ->
+                        ctx.registerBean("isolatedModrinth", Modrinth::class.java, Supplier { modrinth }, BeanDefinitionCustomizer { it.isPrimary = true })
+                    }
+                ).run(
+                    "--server.port=0",
+                    "--server.servlet.session.cookie.secure=false",
+                    "--spring.datasource.url=${database.jdbcUrl}",
+                    "--spring.datasource.username=${database.username}",
+                    "--spring.datasource.password=${database.password}",
+                    "--modsync.bootstrap-password-file=$passwordFile",
+                    "--modsync.maintenance=false"
+                )
         base = "http://127.0.0.1:${requireNotNull((context as WebServerApplicationContext).webServer).port}"
         db = context.getBean(JdbcTemplate::class.java)
         admin = TestBrowser(base)
@@ -58,8 +96,12 @@ class UserCreatedIntegrationTest {
     }
 
     @AfterAll fun stop() {
-        context.close()
-        state.toFile().deleteRecursively()
+        try {
+            if (::context.isInitialized) context.close()
+        } finally {
+            upstream.stop(0)
+            state.toFile().deleteRecursively()
+        }
     }
 
     private fun jar(hash: Char, vararg ids: String, name: String = "${ids.first()}-1.jar") =
@@ -149,6 +191,7 @@ class UserCreatedIntegrationTest {
         assertEquals(rebuilt.sha512, artifact.sha512)
         assertEquals(null, artifact.url)
         assertEquals(rebuilt.sha512, context.getBean(UserCreatedService::class.java).get(mod.id).lastSeenSha512)
+        assertTrue(lookups.none { first.sha512 in it || rebuilt.sha512 in it })
     }
 
     @Test fun registrationIsIdempotentGuardsModIdsAndCanBeDisabledAndRemoved() {
@@ -160,6 +203,9 @@ class UserCreatedIntegrationTest {
 
         val mod = wire.decodeFromString<UserCreatedMod>(register(server, mine).body())
         assertEquals("REVIEW_REQUIRED", awaitOutcome(server))
+        // Only the unregistered file is looked up; the registered file's private hash never leaves the server.
+        assertEquals(setOf(listOf(overlapping.sha512)), lookups.filter { overlapping.sha512 in it }.toSet())
+        assertTrue(lookups.none { mine.sha512 in it })
         assertEquals(mod.id, wire.decodeFromString<UserCreatedMod>(register(server, mine).body()).id)
         val overlap = register(server, overlapping)
         assertEquals(409, overlap.statusCode(), overlap.body())

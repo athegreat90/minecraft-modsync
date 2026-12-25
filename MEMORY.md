@@ -1034,3 +1034,7 @@ Catalog and personal profile requests share a 40-second budget per request acros
 ## 2026-12-24 - Bootstrap allowlists for the initial bundle (0.25.3)
 
 - Decision: reduce the initial bundle through Sass only. Grid classes, utility values per breakpoint and button variants are allowlisted in `_bootstrap.scss` and built with Bootstrap's own mixins; budgets, dependencies, templates and routes are unchanged. A template that needs a new class must add it to the lists, because a missing class fails silently.
+
+## 2026-12-25 - Stable JAR error codes (0.25.4)
+
+- Decision: `JarScanException` carries a `code` and repeats it as a final ` [JAR_…]` suffix, so clients, TUI and agent get it through the message they already print; no wire or JSON format changes. Empty and truncated files are told apart from other damage using the bytes already hashed, not the ZIP library's error text or a second read. Aggregate limits (file count, metadata budget, directory changes) and metadata-size and entry-count limits keep their previous uncoded errors.
