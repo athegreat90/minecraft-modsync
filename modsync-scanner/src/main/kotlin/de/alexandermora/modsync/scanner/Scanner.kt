@@ -12,6 +12,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
+import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
 /**
@@ -64,12 +65,14 @@ class Scanner(
                 val evidence = mutableListOf<Evidence>()
                 val (before, hashes) =
                     reading(path) {
-                        require(!Files.isSymbolicLink(path) && path.toRealPath().parent == root) { "Symlinks are not accepted" }
+                        requireJar(!Files.isSymbolicLink(path) && path.toRealPath().parent == root, path, JarFailure.JAR_UNSAFE_NAME) { "Symlinks are not accepted" }
                         val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-                        require(attributes.isRegularFile && attributes.size() <= maxJarBytes && safeFileName(path.fileName.toString())) { "Unsafe or oversized JAR" }
+                        requireJar(safeFileName(path.fileName.toString()), path, JarFailure.JAR_UNSAFE_NAME) { "Unsafe JAR name" }
+                        requireJar(attributes.isRegularFile, path, JarFailure.JAR_UNREADABLE) { "Not a regular file" }
+                        requireJar(attributes.size() <= maxJarBytes, path, JarFailure.JAR_TOO_LARGE) { "Oversized JAR" }
                         attributes to hash(path)
                     }
-                reading(path) {
+                reading(path, hashes.ends::zipFailure) {
                     ZipFile(path.toFile()).use { zip ->
                         require(zip.size() <= 100000) { "Archive has too many entries" }
                         for (name in listOf("META-INF/neoforge.mods.toml", "META-INF/mods.toml", "fabric.mod.json", "META-INF/jarjar/metadata.json")) {
@@ -85,7 +88,8 @@ class Scanner(
                     }
                 }
                 val after = reading(path) { Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS) }
-                require(before.size() == after.size() && before.lastModifiedTime() == after.lastModifiedTime() && before.fileKey() == after.fileKey()) { "JAR changed during scan; snapshot discarded" }
+                val unchanged = before.size() == after.size() && before.lastModifiedTime() == after.lastModifiedTime() && before.fileKey() == after.fileKey()
+                requireJar(unchanged, path, JarFailure.JAR_CHANGED_DURING_SCAN) { "JAR changed during scan; snapshot discarded" }
                 val distinctMods = mods.distinctBy { it.id }
                 ModEntry(
                     path.fileName.toString(),
@@ -127,17 +131,25 @@ class Scanner(
      * Validation failures (`require`) pass through unchanged.
      *
      * @param path JAR being read.
+     * @param zipFailure How to report a [ZipException], as judged from the bytes already hashed; only called on one.
      * @param block The read.
      * @return Whatever [block] returns.
      */
-    private fun <T> reading(path: Path, block: () -> T): T =
+    private fun <T> reading(path: Path, zipFailure: () -> JarFailure = { JarFailure.JAR_UNREADABLE }, block: () -> T): T =
         try {
             block()
+        } catch (e: ZipException) {
+            throw JarScanException(path.fileName.toString(), e, zipFailure())
         } catch (e: IOException) {
             throw JarScanException(path.fileName.toString(), e)
         } catch (e: UncheckedIOException) {
             throw JarScanException(path.fileName.toString(), e)
         }
+
+    /** Like `require`, for a check that concerns one JAR: the failure names it and carries its stable code. */
+    private fun requireJar(valid: Boolean, path: Path, failure: JarFailure, reason: () -> String) {
+        if (!valid) throw JarScanException(path.fileName.toString(), IllegalArgumentException(reason()), failure)
+    }
 
     /**
      * Parses one metadata entry and reports malformed content as a [JarScanException] that keeps the parser failure as cause.
@@ -179,21 +191,23 @@ class Scanner(
     private fun hash(path: Path): FileHashes {
         val sha512 = MessageDigest.getInstance("SHA-512")
         val sha1 = if (curseForgeHashes) curseForgeSha1() else null
+        val ends = ArchiveEnds()
         var total = 0L
         var kept = 0L
         forEachChunk(path, openStream) { buffer, count ->
             total += count
-            require(total <= maxJarBytes)
+            requireJar(total <= maxJarBytes, path, JarFailure.JAR_TOO_LARGE) { "Oversized JAR" }
             sha512.update(buffer, 0, count)
+            ends.update(buffer, count)
             if (sha1 != null) {
                 sha1.update(buffer, 0, count)
                 kept += keptBytes(buffer, count)
             }
         }
-        if (sha1 == null) return FileHashes(sha512.digest().toHex())
+        if (sha1 == null) return FileHashes(sha512.digest().toHex(), ends)
         val fingerprint = CurseForgeFingerprint(kept)
         forEachChunk(path, openStream, fingerprint::update)
-        return FileHashes(sha512.digest().toHex(), sha1.digest().toHex(), fingerprint.value())
+        return FileHashes(sha512.digest().toHex(), ends, sha1.digest().toHex(), fingerprint.value())
     }
 
     /**
@@ -207,7 +221,7 @@ class Scanner(
         require(entry.size in 0..MAX_METADATA_BYTES) { "Metadata exceeds limit" }
         val bytes = zip.getInputStream(entry).use { it.readNBytes(MAX_METADATA_BYTES + 1) }
         if (bytes.size.toLong() != entry.size) {
-            throw java.util.zip.ZipException("Entry size does not match its declared uncompressed size")
+            throw ZipException("Entry size does not match its declared uncompressed size")
         }
         require(bytes.size <= MAX_METADATA_BYTES)
         return bytes
@@ -241,24 +255,43 @@ fun fileHash(path: Path): String {
     return digest.digest().toHex()
 }
 
+/** Why one JAR was refused. The constant names are the public codes: never rename one. */
+internal enum class JarFailure {
+    JAR_EMPTY,
+    JAR_TRUNCATED,
+    JAR_UNREADABLE,
+    JAR_PERMISSION_DENIED,
+    JAR_METADATA_INVALID,
+    JAR_UNSAFE_NAME,
+    JAR_TOO_LARGE,
+    JAR_CHANGED_DURING_SCAN
+}
+
 /**
- * A JAR in the mods directory could not be read.
+ * A JAR in the mods directory could not be accepted.
  *
- * The message names only a sanitized, bounded file name and a recovery action, so it is safe to show on one
- * line. The original exception stays available as [cause]. It is an [IllegalArgumentException] so existing
- * handlers show the message and never mistake a local failure for an unavailable server.
+ * The message names only a sanitized, bounded file name, a recovery action and, in brackets at its end, the
+ * stable [code], so it is safe to show on one line. The original exception stays available as [cause]. It is an
+ * [IllegalArgumentException] so existing handlers show the message and never mistake a local failure for an
+ * unavailable server.
  *
  * @property fileName Sanitized basename of the offending JAR.
+ * @property code Stable machine-readable reason, for example `JAR_UNREADABLE`.
  */
-class JarScanException(rawFileName: String, cause: Throwable, malformedMetadata: Boolean = false) :
-    IllegalArgumentException(describe(rawFileName, cause, malformedMetadata), cause) {
-    val fileName: String = displayName(rawFileName)
+class JarScanException internal constructor(raw: String, cause: Throwable, failure: JarFailure) : IllegalArgumentException("${describe(raw, cause, failure)} [${failure.name}]", cause) {
+    constructor(rawFileName: String, cause: Throwable, malformedMetadata: Boolean = false) :
+        this(rawFileName, cause, classify(cause, malformedMetadata))
+
+    val fileName: String = displayName(raw)
+    val code: String = failure.name
 
     private companion object {
         // Accepted JAR names are at most 240 characters, so this keeps the full name (version suffix and extension) distinguishable.
         const val MAX_NAME_CODE_POINTS = 240
 
-        fun displayName(raw: String): String {
+        fun displayName(path: String): String {
+            // Both separators on every OS: a Linux file name may itself spell out a Windows path.
+            val raw = path.substring(path.lastIndexOfAny(charArrayOf('/', '\\')) + 1)
             val out = StringBuilder()
             var count = 0
             var index = 0
@@ -277,23 +310,79 @@ class JarScanException(rawFileName: String, cause: Throwable, malformedMetadata:
             return out.toString()
         }
 
-        fun describe(raw: String, cause: Throwable, malformedMetadata: Boolean): String {
+        /** A permission failure may arrive wrapped; the walk is bounded because a cause chain may loop. */
+        fun classify(cause: Throwable, malformedMetadata: Boolean): JarFailure {
+            val denied = generateSequence(cause) { it.cause }.take(8).any { it is AccessDeniedException }
+            return when {
+                malformedMetadata -> JarFailure.JAR_METADATA_INVALID
+                denied -> JarFailure.JAR_PERMISSION_DENIED
+                else -> JarFailure.JAR_UNREADABLE
+            }
+        }
+
+        /** A damaged archive and a plain read failure share `JAR_UNREADABLE` but not the advice. */
+        fun describe(raw: String, cause: Throwable, failure: JarFailure): String {
             val name = displayName(raw)
-            return if (malformedMetadata) {
-                "Mod JAR '$name' has malformed mod metadata. Replace it or re-download it, or move it out of the mods directory, then run again."
-            } else if (cause is AccessDeniedException) {
-                "Cannot read mod JAR '$name': permission denied. Check that the file is readable by the user running modsync, then run again."
-            } else if (cause is java.util.zip.ZipException) {
-                "Mod JAR '$name' is corrupt or not a valid archive. Replace it or re-download it, or move it out of the mods directory, then run again."
-            } else {
-                "Cannot read mod JAR '$name'. Check that the file exists and is readable, replace or re-download it if it is damaged, then run again."
+            val replace = "Replace it or re-download it, or move it out of the mods directory, then run again."
+            val corrupt = "Mod JAR '$name' is corrupt or not a valid archive. $replace"
+            val unreadable = "Cannot read mod JAR '$name'. Check that the file exists and is readable, replace or re-download it if it is damaged, then run again."
+            val denied = "Cannot read mod JAR '$name': permission denied. Check that the file is readable by the user running modsync, then run again."
+            val unsafe = "Mod JAR '$name' has an unsafe file name or is a symbolic link. Rename it or move it out of the mods directory, then run again."
+            val changed = "Mod JAR '$name' changed during the scan. Wait until nothing is writing to the mods directory, then run again."
+            return when (failure) {
+                JarFailure.JAR_EMPTY, JarFailure.JAR_TRUNCATED -> corrupt
+                JarFailure.JAR_UNREADABLE -> if (cause is ZipException) corrupt else unreadable
+                JarFailure.JAR_PERMISSION_DENIED -> denied
+                JarFailure.JAR_METADATA_INVALID -> "Mod JAR '$name' has malformed mod metadata. $replace"
+                JarFailure.JAR_UNSAFE_NAME -> unsafe
+                JarFailure.JAR_TOO_LARGE -> "Mod JAR '$name' exceeds the size limit. $replace"
+                JarFailure.JAR_CHANGED_DURING_SCAN -> changed
             }
         }
     }
 }
 
 /** Digests of one scanned file; the CurseForge ones are null unless the scanner was asked for them. */
-private class FileHashes(val sha512: String, val sha1: String? = null, val fingerprint: Long? = null)
+private class FileHashes(val sha512: String, val ends: ArchiveEnds, val sha1: String? = null, val fingerprint: Long? = null)
+
+/** Keeps the first and last bytes of a stream, enough to tell an empty or cut-off archive from a damaged one. */
+private class ArchiveEnds {
+    private val head = ByteArray(LOCAL_HEADER.size)
+    private val tail = ByteArray(CHUNK_BYTES + END_RECORD_BYTES)
+    private var size = 0
+    private var total = 0L
+
+    fun update(buffer: ByteArray, count: Int) {
+        if (total < head.size) buffer.copyInto(head, total.toInt(), 0, minOf(count, head.size - total.toInt()))
+        total += count
+        val keep = minOf(size, tail.size - count)
+        tail.copyInto(tail, 0, size - keep, size)
+        buffer.copyInto(tail, keep, 0, count)
+        size = keep + count
+    }
+
+    /** Cut off means it starts like an archive but no end record closes exactly at the last byte. */
+    fun zipFailure(): JarFailure =
+        when {
+            total == 0L -> JarFailure.JAR_EMPTY
+            head.contentEquals(LOCAL_HEADER) && !hasEndRecord() -> JarFailure.JAR_TRUNCATED
+            else -> JarFailure.JAR_UNREADABLE
+        }
+
+    private fun hasEndRecord(): Boolean =
+        (size - END_RECORD_BYTES downTo 0).any { i ->
+            END_SIGNATURE.indices.all { tail[i + it] == END_SIGNATURE[it] } &&
+                i + END_RECORD_BYTES + (tail[i + 20].toInt() and 0xff) + (tail[i + 21].toInt() and 0xff) * 256 == size
+        }
+
+    private companion object {
+        const val END_RECORD_BYTES = 22
+        val LOCAL_HEADER = byteArrayOf(0x50, 0x4b, 0x03, 0x04)
+        val END_SIGNATURE = byteArrayOf(0x50, 0x4b, 0x05, 0x06)
+    }
+}
+
+private const val CHUNK_BYTES = 65536
 
 /**
  * Streams a file in 64 KiB chunks without following symlinks.
@@ -307,7 +396,7 @@ private fun forEachChunk(
     open: (Path) -> InputStream = { Files.newInputStream(it, NOFOLLOW_LINKS) },
     consume: (ByteArray, Int) -> Unit
 ) = open(path).use { input ->
-    val buffer = ByteArray(65536)
+    val buffer = ByteArray(CHUNK_BYTES)
     while (true) {
         val count = input.read(buffer)
         if (count < 0) break

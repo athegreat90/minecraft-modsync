@@ -22,6 +22,7 @@ class FailureLineTest {
         assertEquals(false, expected)
         assertTrue(line.startsWith("Scan failed: JarScanException: Mod JAR 'broken.jar' is corrupt"), line)
         assertTrue(line.contains("Replace it or re-download it"), line)
+        assertTrue(line.endsWith("then run again. [JAR_UNREADABLE]"), line)
         assertFalse(line.contains("server unavailable") || line.contains("END header"), line)
     }
 
@@ -34,13 +35,13 @@ class FailureLineTest {
         assertEquals("Scan failed: JarScanException: ${error.message}", line)
         assertTrue(line.length > 300, line)
         assertTrue(line.contains("'$name'"), line)
-        assertTrue(line.endsWith("then run again."), line)
+        assertTrue(line.endsWith("then run again. [JAR_PERMISSION_DENIED]"), line)
         assertFalse(line.contains("/home/user") || line.contains("secret") || line.contains("\n"), line)
 
         val commandLine = commandFailureLine(error)
         assertEquals(
             "Agent command failed: Cannot read mod JAR '$name': permission denied. " +
-                "Check that the file is readable by the user running modsync, then run again.",
+                "Check that the file is readable by the user running modsync, then run again. [JAR_PERMISSION_DENIED]",
             commandLine
         )
         assertFalse(

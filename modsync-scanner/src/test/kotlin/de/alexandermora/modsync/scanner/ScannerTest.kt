@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.util.zip.*
 import kotlin.test.*
 
@@ -44,6 +45,85 @@ class ScannerTest {
         assertIs<ZipException>(failure.cause)
         assertFalse(failure.message!!.contains(dir.toString()), failure.message)
         assertFalse(failure.message!!.contains("ZipException"), failure.message)
+        assertCode(failure, "JAR_UNREADABLE")
+    }
+
+    /** The stable code closes the prose, after the recovery action, and is exposed as a property. */
+    private fun assertCode(failure: JarScanException, code: String) {
+        assertTrue(failure.message!!.endsWith("then run again. [$code]"), failure.message)
+        assertEquals(code, failure.code)
+    }
+
+    /** An intact end record separates a damaged archive from a cut-off one. */
+    @Test fun `damaged central directory is unreadable rather than truncated`() {
+        val p = jar("damaged.jar", "modLoader=\"javafml\"")
+        val bytes = Files.readAllBytes(p)
+        val buf =
+            java.nio.ByteBuffer
+                .wrap(bytes)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val central = (0..bytes.size - 4).single { buf.getInt(it) == 0x02014b50 }
+        buf.putInt(central, 0)
+        Files.write(p, bytes)
+        val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+        assertIs<ZipException>(failure.cause)
+        assertCode(failure, "JAR_UNREADABLE")
+    }
+
+    @Test fun `wrapped permission failure keeps its code and cause`() {
+        val cause = java.io.UncheckedIOException(java.nio.file.AccessDeniedException("/home/user/mods/a.jar"))
+        val failure = JarScanException("a.jar", cause)
+        assertSame(cause, failure.cause)
+        assertFalse(failure.message!!.contains("/home/user"), failure.message)
+        assertCode(failure, "JAR_PERMISSION_DENIED")
+    }
+
+    @Test fun `jar modified during the scan is discarded with its code`() {
+        jar("moving.jar", "modLoader=\"javafml\"")
+        val scanner =
+            Scanner(512L * 1024 * 1024, 10000, false) {
+                Files.setLastModifiedTime(it, FileTime.fromMillis(0))
+                Files.newInputStream(it)
+            }
+        val failure = assertFailsWith<JarScanException> { scanner.scan(dir) }
+        assertEquals("moving.jar", failure.fileName)
+        assertCode(failure, "JAR_CHANGED_DURING_SCAN")
+    }
+
+    @Test fun `zero byte and header only jars have their own codes`() {
+        val valid = Files.readAllBytes(jar("valid.jar", "modLoader=\"javafml\""))
+        Files.delete(dir.resolve("valid.jar"))
+        for ((bytes, code) in listOf(ByteArray(0) to "JAR_EMPTY", valid.copyOf(24) to "JAR_TRUNCATED")) {
+            val path = Files.write(dir.resolve("sample.jar"), bytes)
+            val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+            assertEquals("sample.jar", failure.fileName)
+            assertIs<ZipException>(failure.cause)
+            assertFalse(failure.message!!.contains(dir.toString()), failure.message)
+            assertCode(failure, code)
+            Files.delete(path)
+        }
+    }
+
+    @Test fun `oversized jar names its basename, recovery and code`() {
+        jar("a-good.jar", "modLoader=\"javafml\"")
+        jar("big.jar", "modLoader=\"javafml\"\n# hunter2 " + "x".repeat(4000))
+        val limit = Files.size(dir.resolve("a-good.jar"))
+        val failure = assertFailsWith<JarScanException> { Scanner(maxJarBytes = limit).scan(dir) }
+        assertEquals("big.jar", failure.fileName)
+        assertTrue(failure.message!!.contains("'big.jar'"), failure.message)
+        assertFalse(failure.message!!.contains("hunter2") || failure.message!!.contains(dir.toString()), failure.message)
+        assertCode(failure, "JAR_TOO_LARGE")
+    }
+
+    @Test fun `unsafe jar name is sanitized and coded`() {
+        org.junit.jupiter.api.Assumptions
+            .assumeFalse(System.getProperty("os.name").startsWith("Windows"), "Windows cannot create this file name")
+        jar("bad:\nname.jar", "modLoader=\"javafml\"")
+        val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+        assertEquals("bad:?name.jar", failure.fileName)
+        assertTrue(failure.message!!.contains("'bad:?name.jar'"), failure.message)
+        assertFalse(failure.message!!.contains('\n') || failure.message!!.contains(dir.toString()), failure.message)
+        assertCode(failure, "JAR_UNSAFE_NAME")
     }
 
     @Test fun `truncated jar fails the whole scan even beside valid jars`() {
@@ -53,6 +133,7 @@ class ScannerTest {
         jar("c-good.jar", "modLoader=\"javafml\"")
         val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
         assertEquals("b-truncated.jar", failure.fileName)
+        assertCode(failure, "JAR_TRUNCATED")
     }
 
     @Test fun `unreadable jar reports permission guidance deterministically`() {
@@ -64,6 +145,7 @@ class ScannerTest {
         assertTrue(failure.message!!.contains("readable"), failure.message)
         assertIs<java.nio.file.AccessDeniedException>(failure.cause)
         assertFalse(failure.message!!.contains(dir.toString()), failure.message)
+        assertCode(failure, "JAR_PERMISSION_DENIED")
     }
 
     /** Writes a DEFLATED metadata entry whose central-directory header declares [declared] bytes instead of the real size. */
@@ -167,6 +249,7 @@ class ScannerTest {
         assertTrue(failure.message!!.contains("Replace it or re-download it"), failure.message)
         assertNotNull(failure.cause)
         assertFalse(failure.message!!.contains("hunter2") || failure.message!!.contains(dir.toString()), failure.message)
+        assertCode(failure, "JAR_METADATA_INVALID")
     }
 
     @Test fun `toml metadata with a wrong field type names the jar and keeps the cause`() {
@@ -176,6 +259,7 @@ class ScannerTest {
         assertTrue(failure.message!!.contains("malformed mod metadata"), failure.message)
         assertTrue(failure.message!!.contains("Replace it or re-download it"), failure.message)
         assertIs<org.tomlj.TomlInvalidTypeException>(failure.cause)
+        assertCode(failure, "JAR_METADATA_INVALID")
     }
 
     @Test fun `oversized manifest keeps its limit error instead of malformed metadata`() {
@@ -205,6 +289,30 @@ class ScannerTest {
         assertTrue(failure.message!!.contains("malformed mod metadata"), failure.message)
         assertFalse(failure.message!!.contains("hunter2"), failure.message)
         assertNotNull(failure.cause)
+        assertCode(failure, "JAR_METADATA_INVALID")
+    }
+
+    @Test fun `path like names keep only their last component on every os`() {
+        for (raw in listOf("C:\\sensitive\\hunter2\\broken.jar", "/sensitive/hunter2/broken.jar", "C:\\sensitive/hunter2\\broken.jar")) {
+            val cause = java.io.IOException("$raw token=s3cret")
+            val failure = JarScanException(raw, cause)
+            assertEquals("broken.jar", failure.fileName)
+            assertSame(cause, failure.cause)
+            assertTrue(failure.message!!.contains("'broken.jar'"), failure.message)
+            assertFalse(listOf("sensitive", "hunter2", "s3cret", "C:", "\\", "/").any { it in failure.message!! }, failure.message)
+            assertCode(failure, "JAR_UNREADABLE")
+        }
+    }
+
+    @Test fun `scanned file named like a windows path does not disclose its folders`() {
+        org.junit.jupiter.api.Assumptions
+            .assumeFalse(System.getProperty("os.name").startsWith("Windows"), "Windows cannot create this file name")
+        jar("C:\\sensitive\\folder\\broken.jar", "modLoader=\"javafml\"")
+        val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+        assertEquals("broken.jar", failure.fileName)
+        assertEquals("Unsafe JAR name", assertIs<IllegalArgumentException>(failure.cause).message)
+        assertFalse(failure.message!!.contains("sensitive") || failure.message!!.contains("folder\\"), failure.message)
+        assertCode(failure, "JAR_UNSAFE_NAME")
     }
 
     @Test fun `crafted file name cannot inject lines or grow without bound`() {
@@ -239,7 +347,7 @@ class ScannerTest {
             org.junit.jupiter.api.Assumptions
                 .assumeFalse(System.getProperty("os.name").startsWith("Windows"), "Symlink creation requires Windows privileges; validate on a privileged platform runner")
             Files.createSymbolicLink(dir.resolve("escape.jar"), target)
-            assertFails { Scanner().scan(dir) }
+            assertCode(assertFailsWith<JarScanException> { Scanner().scan(dir) }, "JAR_UNSAFE_NAME")
         } finally {
             Files.delete(target)
         }

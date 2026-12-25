@@ -4,6 +4,7 @@ import de.alexandermora.modsync.domain.Manifest
 import de.alexandermora.modsync.domain.OperationKind
 import de.alexandermora.modsync.domain.PlanOperation
 import de.alexandermora.modsync.domain.SyncPlan
+import de.alexandermora.modsync.fixtures.Fixtures
 import de.alexandermora.modsync.fixtures.TestHttpsServer
 import de.alexandermora.modsync.fixtures.TestReply
 import de.alexandermora.modsync.protocol.Capabilities
@@ -24,6 +25,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -138,20 +141,52 @@ class CliMessagesTest {
         )
     }
 
-    /** A corrupt JAR fails `mods scan` and `sync plan` with its basename and a recovery action, and plans nothing. */
+    /** A corrupt JAR fails `mods scan`, `mods list --json` and `sync plan` with its basename, a recovery action and a code, and plans nothing. */
     @Test
     fun corruptJarIsActionable() {
         val serverId = UUID.randomUUID().toString()
         val manifest = Manifest(serverId, 1, "1.21.1", "neoforge", null, emptyList(), "2026-01-01T00:00:00Z", "d")
         startServer { path -> if (path.endsWith("/manifest")) wire.encodeToString(Manifest.serializer(), manifest) else "[]" }
-        Files.writeString(Files.createDirectories(instance.resolve("mods")).resolve("broken.jar"), "broken")
+        val mods = Files.createDirectories(instance.resolve("mods"))
+        // A valid JAR sorted first: a partial inventory would show up on standard output.
+        val valid = Files.readAllBytes(Fixtures.jar(mods.resolve("a-good.jar"), "good"))
+        val broken = mods.resolve("broken.jar")
         val plan = home.resolve("plan.json")
-        val scan = cli("mods", "scan", "--instance", "main")
-        assertFails(scan, "'broken.jar'", "Replace it or re-download it")
-        assertFalse(scan.third.contains(home.toString()), scan.third)
-        assertFails(cli("sync", "plan", "--instance", "main", "--server", serverId, "--out", plan.toString()), "'broken.jar'", "Replace it or re-download it")
-        assertFalse(Files.exists(plan))
+        val samples =
+            listOf(
+                "broken hunter2".toByteArray() to "JAR_UNREADABLE",
+                ByteArray(0) to "JAR_EMPTY",
+                valid.copyOf(24) to "JAR_TRUNCATED",
+                jarBytes("META-INF/neoforge.mods.toml", "secretToken = = \"hunter2\"") to "JAR_METADATA_INVALID",
+                jarBytes("META-INF/neoforge.mods.toml", "mods = 123") to "JAR_METADATA_INVALID",
+                jarBytes("fabric.mod.json", "{\"id\": hunter2") to "JAR_METADATA_INVALID"
+            )
+        for ((bytes, code) in samples) {
+            Files.write(broken, bytes)
+            val results =
+                listOf(
+                    cli("mods", "scan", "--instance", "main"),
+                    cli("mods", "list", "--instance", "main", "--json"),
+                    cli("sync", "plan", "--instance", "main", "--server", serverId, "--out", plan.toString())
+                )
+            for (result in results) {
+                assertFails(result, "'broken.jar'", "then run again. [$code]")
+                assertEquals("", result.second)
+                assertFalse(result.third.contains(home.toString()) || result.third.contains("hunter2"), result.third)
+            }
+            assertFalse(Files.exists(plan))
+        }
         assertFails(cli("sync", "cached", "--server", serverId), "Nothing is cached")
+    }
+
+    private fun jarBytes(entry: String, content: String): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use {
+            it.putNextEntry(ZipEntry(entry))
+            it.write(content.toByteArray())
+            it.closeEntry()
+        }
+        return bytes.toByteArray()
     }
 
     /** A blocked plan file is refused with and without `--dry-run`, saying how to recover. */
