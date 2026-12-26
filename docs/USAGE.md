@@ -537,6 +537,10 @@ On Windows use `.\gradlew.bat` and `python` instead of `python3`.
 | `JAR_UNSAFE_NAME` | The name is unsafe, or the file is a symbolic link | Rename it, or replace the link with a regular file |
 | `JAR_TOO_LARGE` | It exceeds the size limit (512 MiB) | Use a smaller build or move it out of the folder |
 | `JAR_CHANGED_DURING_SCAN` | It was modified while being scanned | Stop whatever writes to the folder, then retry |
+| `JAR_TOO_MANY_ENTRIES` | The archive has more than 100,000 entries | Replace it or re-download it, or move it out of the folder |
+| `JAR_METADATA_TOO_LARGE` | A metadata entry the scanner reads, including the manifest when it is needed, exceeds 1 MiB | Replace it or re-download it, or move it out of the folder |
+
+These codes concern a single JAR. Limits on the folder as a whole (more than 10,000 JARs, more than 2 MiB of metadata in total) and a change to the list of JARs during the scan have no `JAR_` code.
 
 ## 10. Cheat sheet
 

@@ -1038,3 +1038,7 @@ Catalog and personal profile requests share a 40-second budget per request acros
 ## 2026-12-25 - Stable JAR error codes (0.25.4)
 
 - Decision: `JarScanException` carries a `code` and repeats it as a final ` [JAR_…]` suffix, so clients, TUI and agent get it through the message they already print; no wire or JSON format changes. Empty and truncated files are told apart from other damage using the bytes already hashed, not the ZIP library's error text or a second read. Aggregate limits (file count, metadata budget, directory changes) and metadata-size and entry-count limits keep their previous uncoded errors.
+
+## 2026-12-25 - Per-JAR entry and metadata limit codes (0.25.5)
+
+- Decision: report per-JAR limits through the same safe diagnostic path as other rejected archives. More than 100,000 entries yields `JAR_TOO_MANY_ENTRIES`; a scanned metadata entry over 1 MiB (including a manifest lookup) yields `JAR_METADATA_TOO_LARGE`. This supersedes the 0.25.4 note for these two cases only. Folder-wide limits and directory changes stay uncoded. Thresholds, existing codes and CLI output formats are unchanged.
