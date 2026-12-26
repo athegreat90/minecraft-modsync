@@ -262,19 +262,51 @@ class ScannerTest {
         assertCode(failure, "JAR_METADATA_INVALID")
     }
 
-    @Test fun `oversized manifest keeps its limit error instead of malformed metadata`() {
-        val p = dir.resolve("big-manifest.jar")
-        ZipOutputStream(Files.newOutputStream(p)).use {
-            it.putNextEntry(ZipEntry("META-INF/neoforge.mods.toml"))
-            it.write("[[mods]]\nmodId=\"big\"\nversion=\"\${file.jarVersion}\"".toByteArray())
-            it.closeEntry()
-            it.putNextEntry(ZipEntry("META-INF/MANIFEST.MF"))
-            it.write(ByteArray(1048576 + 1) { 'a'.code.toByte() })
-            it.closeEntry()
+    private fun archive(name: String, vararg entries: Pair<String, ByteArray>) {
+        ZipOutputStream(Files.newOutputStream(dir.resolve(name))).use {
+            for ((entryName, content) in entries) {
+                it.putNextEntry(ZipEntry(entryName))
+                it.write(content)
+                it.closeEntry()
+            }
         }
-        val failure = assertFailsWith<IllegalArgumentException> { Scanner().scan(dir) }
-        assertEquals(IllegalArgumentException::class, failure::class)
-        assertEquals("Metadata exceeds limit", failure.message)
+    }
+
+    /** A scanner limit names the jar and the recovery, and keeps the original reason as its cause. */
+    private fun assertLimit(failure: JarScanException, fileName: String, code: String, reason: String) {
+        assertEquals(fileName, failure.fileName)
+        assertTrue(failure.message!!.contains("'$fileName'"), failure.message)
+        assertTrue(failure.message!!.contains("Replace it or re-download it"), failure.message)
+        assertFalse(failure.message!!.contains("malformed mod metadata"), failure.message)
+        assertFalse(failure.message!!.contains("hunter2") || failure.message!!.contains(dir.toString()), failure.message)
+        val cause = assertNotNull(failure.cause)
+        assertEquals(IllegalArgumentException::class, cause::class)
+        assertEquals(reason, cause.message)
+        assertCode(failure, code)
+    }
+
+    @Test fun `jar with too many entries names its basename, recovery and code`() {
+        val empty = ByteArray(0)
+        archive("crowded.jar", *Array(100001) { "$it" to empty })
+        val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+        assertLimit(failure, "crowded.jar", "JAR_TOO_MANY_ENTRIES", "Archive has too many entries")
+    }
+
+    @Test fun `oversized fabric metadata names its basename, recovery and code`() {
+        val content = "hunter2".toByteArray().copyOf(1048576 + 1)
+        archive("big-fabric.jar", "fabric.mod.json" to content)
+        val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+        assertLimit(failure, "big-fabric.jar", "JAR_METADATA_TOO_LARGE", "Metadata exceeds limit")
+    }
+
+    @Test fun `oversized manifest keeps its limit error instead of malformed metadata`() {
+        archive(
+            "big-manifest.jar",
+            "META-INF/neoforge.mods.toml" to "[[mods]]\nmodId=\"big\"\nversion=\"\${file.jarVersion}\"".toByteArray(),
+            "META-INF/MANIFEST.MF" to ByteArray(1048576 + 1) { 'a'.code.toByte() }
+        )
+        val failure = assertFailsWith<JarScanException> { Scanner().scan(dir) }
+        assertLimit(failure, "big-manifest.jar", "JAR_METADATA_TOO_LARGE", "Metadata exceeds limit")
     }
 
     @Test fun `malformed fabric json metadata names the jar and hides the metadata`() {

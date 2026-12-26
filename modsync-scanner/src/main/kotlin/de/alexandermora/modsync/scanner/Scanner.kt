@@ -74,10 +74,10 @@ class Scanner(
                     }
                 reading(path, hashes.ends::zipFailure) {
                     ZipFile(path.toFile()).use { zip ->
-                        require(zip.size() <= 100000) { "Archive has too many entries" }
+                        requireJar(zip.size() <= 100000, path, JarFailure.JAR_TOO_MANY_ENTRIES) { "Archive has too many entries" }
                         for (name in listOf("META-INF/neoforge.mods.toml", "META-INF/mods.toml", "fabric.mod.json", "META-INF/jarjar/metadata.json")) {
                             val entry = zip.getEntry(name) ?: continue
-                            val bytes = readBounded(zip, entry)
+                            val bytes = readBounded(path, zip, entry)
                             metadataBytes += bytes.size
                             require(metadataBytes <= 2 * 1024 * 1024) { "Inventory metadata exceeds scanner memory budget" }
                             val text = bytes.toString(Charsets.UTF_8)
@@ -161,7 +161,7 @@ class Scanner(
         try {
             return ModMetadataParser.parse(name, text) {
                 try {
-                    manifestVersion(zip)
+                    manifestVersion(path, zip)
                 } catch (e: IllegalArgumentException) {
                     lookupFailure = e
                     throw e
@@ -213,12 +213,13 @@ class Scanner(
     /**
      * Reads a metadata entry with the per-file size limit.
      *
+     * @param path JAR being read, named if the entry is too large.
      * @param zip Open archive.
      * @param entry Entry to read.
      * @return The entry content, at most 1 MiB.
      */
-    private fun readBounded(zip: ZipFile, entry: ZipEntry): ByteArray {
-        require(entry.size in 0..MAX_METADATA_BYTES) { "Metadata exceeds limit" }
+    private fun readBounded(path: Path, zip: ZipFile, entry: ZipEntry): ByteArray {
+        requireJar(entry.size in 0..MAX_METADATA_BYTES, path, JarFailure.JAR_METADATA_TOO_LARGE) { "Metadata exceeds limit" }
         val bytes = zip.getInputStream(entry).use { it.readNBytes(MAX_METADATA_BYTES + 1) }
         if (bytes.size.toLong() != entry.size) {
             throw ZipException("Entry size does not match its declared uncompressed size")
@@ -230,11 +231,12 @@ class Scanner(
     /**
      * Reads the `Implementation-Version` of the JAR manifest, used to resolve `${file.jarVersion}`.
      *
+     * @param path JAR being read.
      * @param zip Open archive.
      * @return The manifest version, or null when the manifest or the attribute is missing.
      */
-    private fun manifestVersion(zip: ZipFile): String? =
-        zip.getEntry("META-INF/MANIFEST.MF")?.let { ModMetadataParser.implementationVersion(readBounded(zip, it).toString(Charsets.UTF_8)) }
+    private fun manifestVersion(path: Path, zip: ZipFile): String? =
+        zip.getEntry("META-INF/MANIFEST.MF")?.let { ModMetadataParser.implementationVersion(readBounded(path, zip, it).toString(Charsets.UTF_8)) }
 
     private companion object {
         const val MAX_METADATA_BYTES = 1048576
@@ -264,7 +266,9 @@ internal enum class JarFailure {
     JAR_METADATA_INVALID,
     JAR_UNSAFE_NAME,
     JAR_TOO_LARGE,
-    JAR_CHANGED_DURING_SCAN
+    JAR_CHANGED_DURING_SCAN,
+    JAR_TOO_MANY_ENTRIES,
+    JAR_METADATA_TOO_LARGE
 }
 
 /**
@@ -337,6 +341,8 @@ class JarScanException internal constructor(raw: String, cause: Throwable, failu
                 JarFailure.JAR_UNSAFE_NAME -> unsafe
                 JarFailure.JAR_TOO_LARGE -> "Mod JAR '$name' exceeds the size limit. $replace"
                 JarFailure.JAR_CHANGED_DURING_SCAN -> changed
+                JarFailure.JAR_TOO_MANY_ENTRIES -> "Mod JAR '$name' has too many archive entries. $replace"
+                JarFailure.JAR_METADATA_TOO_LARGE -> "Mod JAR '$name' has a metadata entry that exceeds the size limit. $replace"
             }
         }
     }
