@@ -1,10 +1,10 @@
 package de.alexandermora.modsync.server
 
-import ch.qos.logback.classic.Level
 import com.zaxxer.hikari.HikariDataSource
 import de.alexandermora.modsync.domain.Artifact
 import de.alexandermora.modsync.domain.PersonalProfile
 import de.alexandermora.modsync.server.profile.ProfileService
+import org.apache.logging.log4j.Level
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito
 import org.springframework.transaction.PlatformTransactionManager

@@ -139,6 +139,38 @@ def candidates(commits, released, running, attempted, now, failures=None):
     head = commits[-1] if commits else None
     return sorted(eligible, key=lambda sha: (sha != head, attempted.get(sha,0)))
 
+RELEASE_ENTRY = "qualification-safe-jvm.yaml"
+HOLD_PATTERN = "^ModSync-Qualification: phase6-no-release$"
+
+
+def dispatch_history(repo):
+    """Keep old attempts across workflow retirement. Never dispatch from a truncated snapshot."""
+    def stamp(second):
+        return dt.datetime.fromtimestamp(second, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def read(start, end):
+        url = f"repos/{repo}/actions/runs?event=workflow_dispatch&per_page=100"
+        if end is not None:
+            url += f"&created={stamp(start)}..{stamp(end)}"
+        pages = json.loads(run("gh", "api", "--paginate", "--slurp", url))
+        total = pages[0]["total_count"]
+        if total >= 1000:
+            # GitHub caps filtered searches. Partition by non-overlapping UTC seconds.
+            last = int(dt.datetime.now(dt.timezone.utc).timestamp()) if end is None else end
+            if last <= start:
+                raise ValueError("unsplittable workflow history")
+            mid = (start + last) // 2
+            items = read(start, mid) + read(mid + 1, last)
+        else:
+            items = [item for page in pages for item in page["workflow_runs"]]
+        if len(items) != total or len({item["id"] for item in items}) != total:
+            raise ValueError("inconsistent workflow history")
+        return items
+
+    paths = {".github/workflows/release.yaml", f".github/workflows/{RELEASE_ENTRY}"}
+    return [item for item in read(0, None) if item["path"] in paths]
+
+
 def main():
     repo = os.environ["GITHUB_REPOSITORY"]
     commits = run("git","rev-list","--reverse",f"{RELEASE_FLOOR}^..origin/main").splitlines()
@@ -174,20 +206,18 @@ def main():
                     versions[sha] = ver
                 else:
                     invalid[sha] = err
-    pages = json.loads(run("gh","api","--paginate","--slurp",f"repos/{repo}/actions/workflows/release.yaml/runs?event=workflow_dispatch&per_page=100"))
     running, attempted, failed, failures = set(), {}, {}, {}
-    for page in pages:
-        for item in page["workflow_runs"]:
-            match = re.fullmatch(r"release:([0-9a-f]{40})",item["display_title"])
-            if not match: continue
-            sha=match.group(1)
-            if item["status"] in ("queued","in_progress","waiting","pending","requested"): running.add(sha)
-            if item.get('conclusion') in ('failure', 'timed_out', 'cancelled', 'action_required'):
-                failed.setdefault(sha, item.get('html_url'))
-            if item.get('conclusion') in ('failure', 'timed_out'):
-                failures[sha] = failures.get(sha, 0) + 1
-            at=dt.datetime.fromisoformat(item.get("updated_at", item["created_at"]).replace("Z","+00:00")).timestamp()
-            attempted[sha]=max(at,attempted.get(sha,0))
+    for item in dispatch_history(repo):
+        match = re.fullmatch(r"release:([0-9a-f]{40})",item["display_title"])
+        if not match: continue
+        sha=match.group(1)
+        if item["status"] in ("queued","in_progress","waiting","pending","requested"): running.add(sha)
+        if item.get('conclusion') in ('failure', 'timed_out', 'cancelled', 'action_required'):
+            failed.setdefault(sha, item.get('html_url'))
+        if item.get('conclusion') in ('failure', 'timed_out'):
+            failures[sha] = failures.get(sha, 0) + 1
+        at=dt.datetime.fromisoformat(item.get("updated_at", item["created_at"]).replace("Z","+00:00")).timestamp()
+        attempted[sha]=max(at,attempted.get(sha,0))
     now=dt.datetime.now(dt.timezone.utc).timestamp()
     skipped = unpublishable(commits, released)
     unreleased = [sha for sha in commits if sha not in released and sha not in versions]
@@ -197,8 +227,10 @@ def main():
         for sha in unreleased:
             versions[sha] = source_version(sha)
     replaced = superseded(commits, released, versions)
-    selected=candidates([sha for sha in commits if sha not in skipped and sha not in replaced],released,running,attempted,now,failures)[:20]
+    held = set(run("git", "--no-replace-objects", "log", "--format=%H", "--grep=" + HOLD_PATTERN,
+                   f"{RELEASE_FLOOR}^..origin/main", "--").splitlines())
+    selected=candidates([sha for sha in commits if sha not in skipped and sha not in replaced],released,running | held,attempted,now,failures)[:20]
     for sha in selected:
-        subprocess.run(["gh","workflow","run","release.yaml","--ref","main","-f",f"sha={sha}"],check=True)
-    print(json.dumps({"reachable":len(commits),"released":len(set(commits)&released),"running":len(running),"dispatched":selected,"failed":failed,"invalidReleases":invalid,"unpublishable":skipped,"superseded":sorted(replaced),"remaining":len(set(commits)-released-set(skipped)-replaced)},indent=2))
+        subprocess.run(["gh","workflow","run",RELEASE_ENTRY,"--ref","main","-f",f"sha={sha}"],check=True)
+    print(json.dumps({"reachable":len(commits),"released":len(set(commits)&released),"running":len(running),"dispatched":selected,"failed":failed,"invalidReleases":invalid,"unpublishable":skipped,"superseded":sorted(replaced),"qualificationHolds":sorted(held),"remaining":len(set(commits)-released-set(skipped)-replaced-held)},indent=2))
 if __name__ == "__main__": main()

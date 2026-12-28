@@ -1,9 +1,5 @@
 package de.alexandermora.modsync.server
 
-import ch.qos.logback.classic.Level
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import com.sun.net.httpserver.HttpServer
 import de.alexandermora.modsync.domain.Artifact
 import de.alexandermora.modsync.domain.Classification
@@ -26,12 +22,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.apache.logging.log4j.Level
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.TestInstance
 import org.mockito.Mockito
-import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.config.BeanDefinitionCustomizer
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.context.WebServerApplicationContext
@@ -624,20 +620,11 @@ abstract class ProfileApiHarness {
         logger: String,
         level: Level = Level.DEBUG,
         block: () -> Unit
-    ): List<String> {
-        val target = LoggerFactory.getLogger(logger) as Logger
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
-        val previous = target.level
-        target.level = level
-        target.addAppender(appender)
-        try {
+    ): List<String> =
+        ProfileLogCapture(logger, level).use { capture ->
             block()
-        } finally {
-            target.detachAppender(appender)
-            target.level = previous
+            capture.messages()
         }
-        return appender.list.map { it.formattedMessage }
-    }
 
     /** Replay messages of the profile save written while [block] ran. */
     protected fun replays(block: () -> Unit) = logged("de.alexandermora.modsync.server.profile", Level.INFO, block).filter { it.contains("replaying") }

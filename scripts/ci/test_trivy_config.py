@@ -17,7 +17,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CONFIG = ROOT / ".github" / "trivy.yaml"
 CI = (ROOT / ".github/workflows/ci.yaml").read_text(encoding="utf-8")
-RELEASE = (ROOT / ".github/workflows/release.yaml").read_text(encoding="utf-8")
+RELEASE = (ROOT / ".github/workflows/qualification-safe-jvm.yaml").read_text(encoding="utf-8")
 CENTRAL = "https://repo.maven.apache.org/maven2/"
 PARENT = "org/jacoco/org.jacoco.build/0.8.15/org.jacoco.build-0.8.15.pom"
 AGENT_POM = """<project><modelVersion>4.0.0</modelVersion>

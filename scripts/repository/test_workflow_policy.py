@@ -21,13 +21,13 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertIn("--workflow ci.yaml --branch main", reconcile)
 
     def test_the_release_workflow_is_manual_only(self):
-        release = text("release.yaml")
+        release = text("qualification-safe-jvm.yaml")
         self.assertRegex(release, r"(?m)^on:\n  workflow_dispatch:")
         self.assertNotRegex(release, r"(?m)^  (push|pull_request|schedule|workflow_run):")
 
     def test_gradle_builds_reach_the_maven_mirror_only_through_the_retry_helper(self):
         distributed = (WORKFLOWS.parents[1] / "scripts" / "integration" / "distributed.py").read_text(encoding="utf-8")
-        ci, release = text("ci.yaml"), text("release.yaml")
+        ci, release = text("ci.yaml"), text("qualification-safe-jvm.yaml")
         for content in (ci, release):
             mirror = re.search(r"(?m)^  FALLBACK_MAVEN_MIRROR: (\S+)$", content).group(1)
             self.assertIn(mirror, distributed)
@@ -39,7 +39,7 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertEqual(release.count('python3 "$RUNNER_TEMP/ci-tools/gradle_retry.py" -- gradle '), 2)
 
     def test_release_takes_the_retry_helper_from_the_trusted_workflow_commit(self):
-        release = text("release.yaml")
+        release = text("qualification-safe-jvm.yaml")
         # The released commit may predate the helper, so it is copied from the workflow's own commit before the source checkout.
         trusted = re.findall(
             r"ref: '\$\{\{ github\.sha \}\}'.*\n(?:.*\n){0,3}?.*cp scripts/ci/gradle_retry\.py(?: \.github/trivy\.yaml)? \"\$RUNNER_TEMP/ci-tools/\""
@@ -51,7 +51,7 @@ class WorkflowPolicyTests(unittest.TestCase):
             self.assertNotIn("pull_request_target", path.read_text(encoding="utf-8"), path.name)
 
     def test_the_main_pipeline_does_not_run_sonarqube(self):
-        for name in ("ci.yaml", "release.yaml", "reconcile.yaml"):
+        for name in ("ci.yaml", "qualification-safe-jvm.yaml", "reconcile.yaml"):
             content = text(name).lower()
             for forbidden in ("sonar_token", "sonar_host_url", "sonar-trusted", "sonar-scanner", "sonarqube", "tailscale", "ts_sonar"):
                 self.assertNotIn(forbidden, content, f"{name} must not contain {forbidden}")
@@ -75,7 +75,7 @@ class WorkflowPolicyTests(unittest.TestCase):
             self.assertNotIn(forbidden, scan)
 
     def test_the_native_server_pipeline_stays_off_every_existing_critical_path(self):
-        native = text("native-server.yaml")
+        native = text("qualification-safe-native.yaml")
         self.assertRegex(native, r"(?m)^on:\n  workflow_run:\n    workflows: \[development-release\]\n    types: \[completed\]\n  schedule:\n    - cron: '47 \* \* \* \*'\n  workflow_dispatch:")
         self.assertNotRegex(native, r"(?m)^  (push|pull_request|pull_request_target):")
         self.assertIn("github.event.workflow_run.conclusion == 'success'", native)
@@ -87,17 +87,17 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertRegex(native, r"os: ubuntu-24\.04-arm, arch: arm64")
         self.assertEqual(native.count('python3 "$RUNNER_TEMP/ci-tools/gradle_retry.py" -- gradle '), 1)
         self.assertNotRegex(native, r"(?m)^\s*(- run: |if )?gradle --no-daemon")
-        for existing in ("ci.yaml", "release.yaml", "reconcile.yaml", "sonar-pull-request.yaml"):
+        for existing in ("ci.yaml", "qualification-safe-jvm.yaml", "reconcile.yaml", "sonar-pull-request.yaml"):
             content = text(existing)
             self.assertNotIn("native-server", content, existing)
             self.assertNotIn(":modsync-server:nativeCompile", content, existing)
-        self.assertRegex(text("release.yaml"), r"(?m)^    needs: \[version, validate, integration, native\]$")
+        self.assertRegex(text("qualification-safe-jvm.yaml"), r"(?m)^    needs: \[version, validate, integration, native\]$")
         # The plugin is applied to the server only on request, so check, bootJar and the JVM release gain no AOT or native task.
         server = (WORKFLOWS.parents[1] / "modsync-server" / "build.gradle.kts").read_text(encoding="utf-8")
         self.assertNotIn('id("org.graalvm.buildtools.native")', server.split("dependencies {")[0])
         self.assertIn('if (providers.gradleProperty("nativeServer").isPresent) {\n    apply(plugin = "org.graalvm.buildtools.native")', server.replace("\r\n", "\n"))
         self.assertIn("-PnativeServer :modsync-server:nativeCompile", native)
-        for existing in ("ci.yaml", "release.yaml"):
+        for existing in ("ci.yaml", "qualification-safe-jvm.yaml"):
             self.assertNotIn("nativeServer", text(existing), existing)
 
     def test_all_workflow_actions_are_pinned_to_full_commit_shas(self):

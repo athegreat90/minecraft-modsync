@@ -1,7 +1,5 @@
 package de.alexandermora.modsync.server
 
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.core.read.ListAppender
 import com.zaxxer.hikari.HikariDataSource
 import de.alexandermora.modsync.domain.Artifact
 import de.alexandermora.modsync.domain.PersonalProfile
@@ -19,7 +17,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
-import org.slf4j.LoggerFactory
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.Ordered
 import org.springframework.web.filter.OncePerRequestFilter

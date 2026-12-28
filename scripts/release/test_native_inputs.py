@@ -21,7 +21,7 @@ class NativeInputsTest(unittest.TestCase):
         for excluded in ("modsync-agent/src/A.kt", "modsync-client/build.gradle.kts", "modsync-client-tui/src/B.kt", "README.md", "docs/USAGE.md"):
             self.assertFalse(native_inputs.selected(excluded), excluded)
         for included in ("modsync-server/src/A.kt", "modsync-protocol/src/B.kt", "frontend/src/app/a.ts", "gradle/verification-metadata.xml",
-                         "build.gradle.kts", "docker/server/Dockerfile.native", ".github/workflows/native-server.yaml"):
+                         "build.gradle.kts", "docker/server/Dockerfile.native", ".github/workflows/native-server.yaml", ".github/workflows/qualification-safe-native.yaml"):
             self.assertTrue(native_inputs.selected(included), included)
 
 

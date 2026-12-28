@@ -56,6 +56,12 @@ jobs:
           fi
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           git merge-base --is-ancestor "$sha" origin/main
+          [[ "$(git --no-replace-objects cat-file -t "$sha")" == commit ]]
+          hold=$(git --no-replace-objects log -1 --no-walk --format=%H --grep='^ModSync-Qualification: phase6-no-release$' "$sha" --) || exit 1
+          if [[ -n "$hold" ]]; then
+            echo "::error::Excluded qualification commit"
+            exit 1
+          fi
           git checkout --detach "$sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - id: version

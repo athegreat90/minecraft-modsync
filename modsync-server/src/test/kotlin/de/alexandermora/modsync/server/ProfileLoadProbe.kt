@@ -1,8 +1,5 @@
 package de.alexandermora.modsync.server
 
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import com.zaxxer.hikari.HikariDataSource
 import io.micrometer.core.instrument.MeterRegistry
 import jakarta.persistence.EntityManagerFactory
@@ -12,7 +9,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.hibernate.SessionFactory
-import org.slf4j.LoggerFactory
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.transaction.ConfigurableTransactionManager
 import org.springframework.transaction.PlatformTransactionManager
@@ -149,8 +145,7 @@ class ProfileLoadProbe(
         }
 
     // Attached last, so a constructor that fails earlier leaves no appender behind.
-    private val replays = ListAppender<ILoggingEvent>().apply { start() }
-    private val profileLogger = (LoggerFactory.getLogger("de.alexandermora.modsync.server.profile") as Logger).also { it.addAppender(replays) }
+    private val replays = ProfileLogCapture("de.alexandermora.modsync.server.profile")
 
     /** Adds every delta to [report]; [saved] is the number of successful saves, for per-save ratios. */
     fun report(
@@ -184,7 +179,7 @@ class ProfileLoadProbe(
         val (providerNanos, providerRequests) = provider().let { (n, r) -> (n - providerBefore.first) to (r - providerBefore.second) }
         report.put("providerRequests", providerRequests)
         report.put("providerMillisTotal", providerNanos / 1e6)
-        val messages = replays.list.map { it.formattedMessage }
+        val messages = replays.messages()
         report.put("replays", messages.count { it.contains("replaying") })
         report.put("driftFallbacks", messages.count { it.contains("did not match the stored payload") || it.contains("its payload did not list") || it.contains("does not decode") })
         report.put("staleFallbacks", messages.count { it.contains("stale snapshot") })
@@ -200,7 +195,7 @@ class ProfileLoadProbe(
         try {
             stopSampling()
         } finally {
-            profileLogger.detachAppender(replays)
+            replays.close()
         }
     }
 

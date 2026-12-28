@@ -1,8 +1,7 @@
 package de.alexandermora.modsync.server
 
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.core.read.ListAppender
-import org.slf4j.LoggerFactory
+import org.apache.logging.log4j.LogManager
+import org.apache.logging.log4j.core.LoggerContext
 import java.util.concurrent.AbstractExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -15,9 +14,14 @@ class ProfileLoadProbeTest : ProfileApiHarness() {
     /** A probe whose sampler never stops still detaches its log appender when closed. */
     @Test
     fun aProbeDetachesItsAppenderWhenTheSamplerFails() {
-        val profileLogger = LoggerFactory.getLogger("de.alexandermora.modsync.server.profile") as Logger
+        val loggingContext = LogManager.getContext(false) as LoggerContext
+        val category = "de.alexandermora.modsync.server.profile"
 
-        fun listAppenders() = profileLogger.iteratorForAppenders().asSequence().count { it is ListAppender<*> }
+        fun listAppenders() =
+            loggingContext.configuration.loggers[category]
+                ?.appenders
+                ?.keys
+                ?.count { it.startsWith("profile-capture-") } ?: 0
         val before = listAppenders()
         val stuck =
             object : AbstractExecutorService() {
