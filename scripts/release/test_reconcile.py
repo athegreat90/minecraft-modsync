@@ -60,11 +60,13 @@ class ReleaseTests(unittest.TestCase):
         def command(*args):
             if args[:2] == ('git', 'rev-parse'):
                 return trees[args[2].split(':')[0]]
+            if 'log' in args:
+                return ''
             if args[0] == 'git':
                 return chr(10).join(commits)
             if '/releases?' in args[-1]:
                 return '[[]]'
-            return json.dumps([{'workflow_runs': []}])
+            return json.dumps([{'total_count': 0, 'workflow_runs': []}])
         output = io.StringIO()
         with patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'), patch.object(reconcile, 'run', side_effect=command), patch.object(reconcile.subprocess, 'run') as dispatch, contextlib.redirect_stdout(output):
             reconcile.main()
@@ -87,11 +89,15 @@ class ReleaseTests(unittest.TestCase):
         runs = [{'display_title': 'release:'+commits[1], 'status': 'in_progress', 'created_at': '1970-01-01T00:00:01Z'},
                 {'display_title': 'release:'+commits[0], 'status': 'completed', 'conclusion': 'cancelled', 'created_at': '1970-01-01T00:00:01Z', 'html_url': 'canceled-run'}]
         def command(*args):
+            if 'log' in args:
+                return ''
             if args[0] == 'git':
                 return '\n'.join(commits)
             if '/releases?' in args[-1]:
                 return '[[]]'
-            return json.dumps([{'workflow_runs': runs}])
+            for i, item in enumerate(runs):
+                item.update(id=i, path='.github/workflows/release.yaml')
+            return json.dumps([{'total_count': len(runs), 'workflow_runs': runs}])
         output = io.StringIO()
         with patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'), patch.object(reconcile, 'run', side_effect=command), patch.object(reconcile.subprocess, 'run') as dispatch, contextlib.redirect_stdout(output):
             reconcile.main()
@@ -138,11 +144,13 @@ class ReleaseTests(unittest.TestCase):
                 return "same-tree"
             if args[:2] == ("git", "show"):
                 return 'return f"v0.5.0-dev.{stamp}.{sha}"'
+            if "log" in args:
+                return ""
             if args[0] == "git":
                 return chr(10).join(commits)
             if "/releases?" in args[-1]:
                 return json.dumps([[release]])
-            return json.dumps([{"workflow_runs": []}])
+            return json.dumps([{"total_count": 0, "workflow_runs": []}])
 
         import state
         output = io.StringIO()

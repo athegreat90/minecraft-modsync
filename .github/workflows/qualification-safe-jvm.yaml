@@ -33,6 +33,12 @@ jobs:
         run: |
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git merge-base --is-ancestor "$SOURCE_SHA" origin/main
+          [[ "$(git --no-replace-objects cat-file -t "$SOURCE_SHA")" == commit ]]
+          hold=$(git --no-replace-objects log -1 --no-walk --format=%H --grep='^ModSync-Qualification: phase6-no-release$' "$SOURCE_SHA" --) || exit 1
+          if [[ -n "$hold" ]]; then
+            echo "::error::Excluded qualification commit"
+            exit 1
+          fi
           git checkout --detach "$SOURCE_SHA"
       - id: version
         run: |

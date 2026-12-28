@@ -16,7 +16,7 @@ import sys
 INCLUDED = (
     "modsync-", "frontend/", "build-logic/", "gradle/", "build.gradle.kts", "settings.gradle.kts", "gradle.properties",
     "docs/architecture/openapi.json", "docker/server/Dockerfile.native", "docker/server/entrypoint.sh",
-    "scripts/integration/native_smoke.py", ".github/workflows/native-server.yaml",
+    "scripts/integration/native_smoke.py", ".github/workflows/native-server.yaml", ".github/workflows/qualification-safe-native.yaml",
 )
 EXCLUDED = ("modsync-agent/", "modsync-client/", "modsync-client-tui/")
 
