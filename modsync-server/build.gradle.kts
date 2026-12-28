@@ -22,6 +22,13 @@ dependencies {
     constraints {
         listOf("core", "el", "websocket").forEach { implementation("org.apache.tomcat.embed:tomcat-embed-$it:11.0.29") }
     }
+    implementation("org.springframework.boot:spring-boot-starter-log4j2")
+    modules {
+        module("org.springframework.boot:spring-boot-starter-logging") {
+            replacedBy("org.springframework.boot:spring-boot-starter-log4j2", "Keep a single provider without the Logback vendor test utility")
+        }
+    }
+    testImplementation("org.apache.logging.log4j:log4j-core")
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework.boot:spring-boot-starter-security-oauth2-client")

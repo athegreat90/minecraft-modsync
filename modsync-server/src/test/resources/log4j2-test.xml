@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Standalone filter and adviser tests run without Boot's logging initialization.
+     Follow the stream swapped by OutputCaptureExtension between test invocations. -->
+<Configuration>
+    <Appenders>
+        <Console name="Captured" target="SYSTEM_OUT" follow="true">
+            <PatternLayout pattern="%level %logger %msg%n"/>
+        </Console>
+    </Appenders>
+    <Loggers>
+        <Root level="info">
+            <AppenderRef ref="Captured"/>
+        </Root>
+    </Loggers>
+</Configuration>

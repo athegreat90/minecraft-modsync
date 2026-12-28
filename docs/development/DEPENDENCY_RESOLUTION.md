@@ -99,3 +99,13 @@ Verified with the real binaries (v0.76.2 and v0.77.0, mock repository, no public
 Consequences: a configured source is replaced, so Central is not a fallback; a mirror 429 fails the job (re-run it); the last row is an upstream limitation, not caused by the mirror. It affects only the JaCoCo agent POM, which is a build tool and not shipped. The package inventory of the real tree was identical (18 packages, 0 vulnerabilities, 0 secrets) with Central and with the mirror. Nexus stays out of the scan for the reasons above. The vulnerability database and binary caches are unchanged, except that the Trivy image-DB cache key follows the Trivy version (one cold download after an upgrade).
 
 Rollback: remove the `trivy-config` input from both workflows (and the copy in `release.yaml`) and delete `.github/trivy.yaml`.
+
+## Server logging
+
+The server replaces Boot's default logging starter with its BOM-managed Log4j2 starter.
+The default provider packaged a vendor test utility containing an absolute build-user path.
+Keep one SLF4J provider; do not combine the Log4j2 provider with the reverse SLF4J bridge.
+Check the resolved runtime and test classpaths and run
+`./gradlew :modsync-server:test --tests '*ServerLoggingTest' :modsync-server:bootJar`.
+Inspect the nested libraries in the actual server archive as well: a clean log does not
+establish that packaged bytes are free of absolute user paths.
